@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-shellcheck backend/runtime/*.sh scripts/*.sh scripts/ci/*.sh .github/scripts/*.sh
+shellcheck backend/entrypoint.sh scripts/*.sh scripts/ci/*.sh .github/scripts/*.sh
 bash scripts/check-monitoring.sh
 docker compose -f compose.yaml --env-file .env.example config --format json |
   jq -e '

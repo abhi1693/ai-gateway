@@ -32,10 +32,31 @@ ENV CODEX_HOME=/var/lib/codex
 COPY backend/pyproject.toml backend/uv.lock /opt/codex/
 RUN --mount=from=uv,source=/uv,target=/uv cd /opt/codex && /uv sync --locked --no-dev --no-install-project --python /usr/bin/python3 --no-cache
 ENV PYTHONDONTWRITEBYTECODE=1
-COPY backend/runtime/ /opt/codex/
+COPY backend/*.py backend/config.toml backend/codex-log-retention.cjs backend/entrypoint.sh /opt/codex/
+COPY backend/api/ /opt/codex/api/
+COPY backend/caching/ /opt/codex/caching/
+COPY backend/catalog_sync/ /opt/codex/catalog_sync/
+COPY backend/completion_pipeline/ /opt/codex/completion_pipeline/
+COPY backend/concurrency/ /opt/codex/concurrency/
+COPY backend/config/ /opt/codex/config/
+COPY backend/costs/ /opt/codex/costs/
+COPY backend/identity/ /opt/codex/identity/
+COPY backend/inference/ /opt/codex/inference/
+COPY backend/jobs/ /opt/codex/jobs/
+COPY backend/media/ /opt/codex/media/
+COPY backend/model_registry/ /opt/codex/model_registry/
+COPY backend/models/ /opt/codex/models/
+COPY backend/observability/ /opt/codex/observability/
+COPY backend/price_feeds/ /opt/codex/price_feeds/
+COPY backend/protocols/ /opt/codex/protocols/
+COPY backend/providers/ /opt/codex/providers/
+COPY backend/storage/ /opt/codex/storage/
+COPY backend/migrations/ /opt/codex/migrations/
+ENV MIGRATIONS_DIRECTORY=/opt/codex/migrations
 COPY catalog/ /opt/codex/catalog/
 ENV CATALOG_DIRECTORY=/opt/codex/catalog
 COPY --from=web /frontend/out/ /opt/codex/web/
+ENV WEB_DIRECTORY=/opt/codex/web
 RUN chmod 755 /opt/codex/manage.py /opt/codex/catalog.py && ln -s /opt/codex/manage.py /usr/local/bin/router-admin && ln -s /opt/codex/catalog.py /usr/local/bin/router-models && codex --version
 WORKDIR /workspace
 USER 10001:10001

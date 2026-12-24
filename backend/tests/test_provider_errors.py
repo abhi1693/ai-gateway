@@ -2,8 +2,8 @@
 
 import httpx
 import pytest
-from chat_output import error_details, event_data
-from chat_protocol import provider_hint
+from protocols.chat_output import error_details, event_data
+from protocols.chat_protocol import provider_hint
 
 
 @pytest.mark.parametrize(

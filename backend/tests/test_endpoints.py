@@ -3,7 +3,7 @@ import ssl
 
 import httpx
 import pytest
-from endpoints import CheckedTransport, validate_destination
+from providers.endpoints import CheckedTransport, validate_destination
 
 
 @pytest.mark.parametrize(
@@ -95,7 +95,7 @@ async def test_dispatch_borrows_only_without_explicit_transport(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
     from providers import Capabilities
-    from upstream import ProviderCall
+    from providers.upstream import ProviderCall
 
     sockets = Mock()
     provider = SimpleNamespace(openai_api=False)

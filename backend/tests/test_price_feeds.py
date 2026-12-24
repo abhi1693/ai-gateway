@@ -7,23 +7,23 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
-import database as db
 import httpx
-import insights
 import metadata_worker as worker
 import pytest
+from catalog_sync import insights
+from catalog_sync.model_facts import SyncSettings, public_catalog
 from costs import ledger
 from costs.models import CostCall
 from costs.pricing import REVIEW_TTL, price_book
 from fastapi.testclient import TestClient
-from model_facts import SyncSettings, public_catalog
+from identity.token_policy import Policy
 from model_registry.resolve import Binding
 from model_registry.schema import offering_id
 from price_feeds import FEEDS
 from sqlmodel import select
+from storage import database as db
 from test_alias_execution import CHAT, DIRECT, TRACE, make, provider
 from test_routing import seed
-from token_policy import Policy
 
 NOW = int(datetime(2026, 12, 1, 12, tzinfo=UTC).timestamp())
 CONFIG = SyncSettings(metadata_public_sync=True)
@@ -376,8 +376,8 @@ def portkey_body():
 
 
 async def test_worker_snapshots_are_independent_and_scoped(storage, monkeypatch):
-    from settings import MonitoringSettings
-    from telemetry import Observer
+    from config.settings import MonitoringSettings
+    from observability.telemetry import Observer
 
     monkeypatch.setattr(worker, "time", SimpleNamespace(time=lambda: NOW))
     urls = {v.url: k for k, v in FEEDS.items()}

@@ -7,17 +7,16 @@ from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import patch
 
-import database as db
-import journal
-from costs import budgets, ledger, totals
+from costs import budgets, journal, ledger, totals
 from costs.models import CostBudget, CostCall, CostPeriod
 from costs.totals import CostFilters, report
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
 from sqlalchemy import event, text
 from sqlmodel import select
+from storage import database as db
 from test_alias_execution import AUTH, CHAT, DIRECT, PREVIEW, TRACE, make, provider
 from test_routing import seed
-from token_policy import Policy
 
 D = Decimal
 
@@ -270,7 +269,7 @@ async def test_settlement_reads_state_committed_during_workspace_lock_wait(stora
 
 
 async def test_settlement_preserves_rate_window_and_newer_pending_hold(storage):
-    from token_policy import Meter
+    from identity.token_policy import Meter
 
     await seed(storage, Policy(rpm=2))
     digest = db.digest("air_test")
@@ -287,7 +286,7 @@ async def test_settlement_preserves_rate_window_and_newer_pending_hold(storage):
         meter = Meter(storage, token, workspace.revision)
     meter.started = recent[0]
     meter.stats["total_tokens"] = 7
-    with patch("token_policy.time", wraps=time) as clock:
+    with patch("identity.token_policy.time", wraps=time) as clock:
         clock.time.return_value = now
         await meter.finish()
         assert await meter.begin() == "token_rate_limit"
@@ -573,10 +572,10 @@ async def test_websocket_turns_and_cap(storage, ledger, monkeypatch):
     import json
 
     import gateway
+    from config.settings import Settings
     from fastapi import FastAPI
-    from pool import Account, Limits, Pool
-    from service import Router
-    from settings import Settings
+    from inference.pool import Account, Limits, Pool
+    from inference.service import Router
     from test_routing import AUTH
 
     await seed(storage, Policy())
@@ -841,7 +840,7 @@ async def test_mandatory_reviewer_obeys_its_own_limit(storage):
 async def test_database_usage_matches_meter_for_current_and_expired_buckets(storage):
     import json
 
-    from token_policy import update_usage, window
+    from identity.token_policy import update_usage, window
 
     now = 1_700_000_000.25
     meter = SimpleNamespace(started=now, sent=True)
@@ -872,7 +871,7 @@ async def test_database_usage_matches_meter_for_current_and_expired_buckets(stor
                     },
                 )
                 expected = dict(previous)
-                with patch("token_policy.time", wraps=time) as clock:
+                with patch("identity.token_policy.time", wraps=time) as clock:
                     clock.time.return_value = now
                     update_usage(expected, meter, total, count_request=connection)
                 assert actual == expected
@@ -970,8 +969,8 @@ async def test_metered_execution_feedback_and_idempotent_duplicate(storage):
 
 async def test_queued_job_rejected_before_dispatch_retains_reason(storage):
     import httpx
-    import job_store
-    from service import Router
+    from inference.service import Router
+    from storage import job_store
 
     await seed(storage, Policy())
     async with db.AsyncSession(storage) as s, s.begin():
@@ -1005,7 +1004,7 @@ async def test_queued_job_rejected_before_dispatch_retains_reason(storage):
 
 
 async def test_charge_for_classifier_and_answer(storage):
-    import insights
+    from catalog_sync import insights
     from test_routing import DATA, classifier, seed_intent
 
     await seed_intent(storage, Policy())

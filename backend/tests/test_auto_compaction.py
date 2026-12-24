@@ -3,12 +3,12 @@ import json
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
 from test_alias_execution import AUTH, CHAT, make, provider
 from test_compaction import SUMMARY
 from test_embedding_providers import configure
 from test_native_api import OPENAI, output
 from test_routing import seed
-from token_policy import Policy
 
 HISTORY = [
     {"role": "system", "content": "Be concise."},
@@ -163,8 +163,8 @@ async def test_summary_failure_stops_answer(storage):
 
 
 async def test_background(storage):
-    import job_store
-    from service import Router
+    from inference.service import Router
+    from storage import job_store
 
     await seed(storage, Policy())
     calls = []
@@ -198,7 +198,7 @@ async def test_background(storage):
 
 async def test_sdk_continuation(storage):
     import openai
-    from service import Router
+    from inference.service import Router
 
     await seed(storage, Policy())
     calls = []

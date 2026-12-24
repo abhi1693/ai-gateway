@@ -5,9 +5,9 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import codex_chat
 import pytest
-from pool import Limits
+from inference.pool import Limits
+from protocols import codex_chat
 
 
 def event(method, **params):

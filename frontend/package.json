@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "generate": "orval --config orval.config.ts",
-    "ci:generate": "uv run --project ../backend --locked python ../backend/runtime/export_openapi.py && npm run generate",
+    "ci:generate": "PYTHONPATH=../backend uv run --project ../backend --locked python ../backend/export_openapi.py && npm run generate",
     "ci:test": "bash ../.github/scripts/test-frontend-unit.sh",
     "ci:build": "bash ../.github/scripts/build-frontend.sh",
     "typecheck": "tsc --noEmit",

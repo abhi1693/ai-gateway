@@ -3,13 +3,14 @@
 import asyncio
 import json
 
-import database as db
 import httpx
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
 from openai import AsyncOpenAI, InternalServerError
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_alias_execution import (
     AUTH,
     CHAT,
@@ -24,7 +25,6 @@ from test_alias_execution import (
     update_alias,
 )
 from test_reliability import SINGLE, TRACES, activity
-from token_policy import Policy
 
 
 async def test_default_sdk_does_not_repeat_a_rejected_generation(storage):
@@ -120,8 +120,8 @@ async def test_incomplete_stream_is_an_in_band_failure(storage, contents):
 
 
 def test_distinct_json_constraints_and_saved_validator_lifetime():
-    import policies
-    from settings import Alias
+    from config.settings import Alias
+    from inference import policies
 
     raw = {
         "targets": [{"connection": "a", "model": "m"}],
@@ -490,7 +490,7 @@ async def test_responses_adapter_measures_original_chat_schema(
                 n: {"oauth": "xai", "base_url": GROK_PROXY} for n in ("a", "b")
             },
         }
-    monkeypatch.setattr("service.credential", lambda *args: "synthetic")
+    monkeypatch.setattr("inference.service.credential", lambda *args: "synthetic")
 
     def upstream(request):
         if request.method == "GET":

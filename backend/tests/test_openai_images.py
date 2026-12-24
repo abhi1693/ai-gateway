@@ -4,17 +4,17 @@ import base64
 import io
 import json
 
-import database as db
 import httpx
-import job_store
 import pytest
+from config.settings import OPENAI_BASE, Settings
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
+from inference.service import Router
 from PIL import Image
-from service import Router
-from settings import OPENAI_BASE, Settings
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
+from storage import job_store
 from test_completions import AUTH, CHAT, gateway
-from token_policy import Policy
 
 ASTRA = "gpt-6.3-astra"
 FLARE = "gpt-image-2.5-flare"

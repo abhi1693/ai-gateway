@@ -2,14 +2,14 @@
 
 import json
 
-import database as db
 import httpx
-import openai_search
 import pytest
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
+from inference import openai_search
+from storage import database as db
 from test_alias_execution import AUTH, CHAT, DIRECT, PREVIEW, make, provider
 from test_routing import seed, update_alias
-from token_policy import Policy
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -154,9 +154,9 @@ async def test_openai_hosted_search(storage, monkeypatch, stream):
 
 
 def test_openai_pro_uses_responses_without_search():
+    from config.settings import OPENAI_BASE, Provider, Settings
     from model_registry.resolve import adapter
     from providers.registry import builtin
-    from settings import OPENAI_BASE, Provider, Settings
     from test_completions import AUTH as headers
     from test_completions import gateway
 
@@ -226,7 +226,7 @@ def test_openai_pro_uses_responses_without_search():
 
 
 def test_search_annotations_across_text_parts():
-    from openai_search import annotate
+    from inference.openai_search import annotate
 
     url = "https://example.org/article"
     note = {"type": "url_citation", "url": url, "start_index": 0, "end_index": 2}

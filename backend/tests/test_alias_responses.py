@@ -2,17 +2,17 @@
 
 import json
 
-import database as db
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
 from openai.types.responses import Response
 from sqlmodel import select
+from storage import database as db
 from test_alias_execution import AUTH, TRACE, make
 from test_aliases import A, B
 from test_native_api import OPENAI, OPENAI_COUNT, output, setup_native, upstream
 from test_routing import update_alias
-from token_policy import Policy
 
 BODY = {"model": "test", "input": "hi", "store": True}
 

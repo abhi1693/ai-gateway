@@ -4,18 +4,18 @@ import json
 import secrets
 from contextlib import contextmanager
 
-import database as db
 import httpx
-import playground_store as store
 import pytest
+from api.workspace import workspace_app
 from fastapi.testclient import TestClient
-from service import Router
+from inference.service import Router
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
+from storage import playground_store as store
 from test_account import SCOPE, create, remove
 from test_workspace import ISSUER, ORIGIN, PROVIDER, IdP, Login
-from workspace import workspace_app
 
 ROOT = "/api/workspace/playground"
 CHATS = ROOT + "/chats"

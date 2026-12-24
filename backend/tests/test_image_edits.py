@@ -2,10 +2,9 @@ import base64
 import json
 from io import BytesIO
 
-import content_files
 import httpx
-import image_edits
 import pytest
+from media import content_files, image_edits
 from openai import OpenAI
 from starlette.datastructures import FormData, UploadFile
 from test_image_inputs import INSTRUCTION, LOGO, MASK, SOURCE, generated, picture

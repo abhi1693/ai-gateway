@@ -4,19 +4,18 @@ import json
 import time
 from pathlib import Path
 
-import codex_chat
-import database as db
-import policies
 import pytest
-import routing
+from config.settings import Settings
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pool import Account, Limits, Pool
-from service import Router
-from settings import Settings
+from identity.token_policy import Policy
+from inference import policies, routing
+from inference.pool import Account, Limits, Pool
+from inference.service import Router
+from protocols import codex_chat
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_routing import CHAT, TRACE, seed
-from token_policy import Policy
 
 LUNA = "gpt-6-luna"
 TERRA = "gpt-6.1-terra"

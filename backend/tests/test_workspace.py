@@ -3,20 +3,20 @@ import json
 import time
 from urllib.parse import parse_qs, urlsplit
 
-import database as db
 import httpx
 import jwt
 import pytest
-from auth import Login, challenge
-from browser_sessions import COOKIE
+from api.workspace import FeatureChange, workspace_app
+from config.settings import Provider, Settings
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from identity.auth import Login, challenge
+from identity.browser_sessions import COOKIE
+from inference.service import Router
 from providers import BUILTINS
-from service import Router
-from settings import Provider, Settings
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from workspace import FeatureChange, workspace_app
+from storage import database as db
 
 ORIGIN = "https://router.test"
 ISSUER = "https://login.test"
@@ -383,7 +383,7 @@ async def test_revoke_keeps_token_when_job_cancellation_fails(storage, monkeypat
         assert (owner, token_id) == ("local", identifier)
         raise RuntimeError("cancellation failed")
 
-    monkeypatch.setattr("job_store.cancel_pending", fail_cancel)
+    monkeypatch.setattr("storage.job_store.cancel_pending", fail_cancel)
     with pytest.raises(RuntimeError, match="cancellation failed"):
         await db.mutate(storage, "local", "revoke", name=identifier)
     async with AsyncSession(storage) as session:
@@ -864,7 +864,7 @@ async def test_removing_worker_without_a_home(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
 
     from gateway import Workers
-    from pool import Account, Pool
+    from inference.pool import Account, Pool
 
     workers = Workers(tmp_path, None)
     account = Account("local", "ws://localhost")
@@ -883,8 +883,8 @@ async def test_removing_worker_without_a_home(tmp_path, monkeypatch):
 async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
 
     import gateway
-    import subscriptions
-    from pool import Account
+    from api import subscriptions
+    from inference.pool import Account
 
     workers = gateway.Workers(tmp_path, storage)
     monkeypatch.setattr(gateway, "WORKERS", tmp_path / "workers.json")
@@ -1033,7 +1033,7 @@ async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
 async def test_delegated_provider(storage, monkeypatch, kind):
     from types import SimpleNamespace
 
-    import provider_oauth as oauth
+    from identity import provider_oauth as oauth
     from providers import GROK_PROXY
 
     monkeypatch.setenv("GEMINI_OAUTH_CLIENT_ID", "app")
@@ -1428,9 +1428,9 @@ def test_token_scope_rotation_and_metering(storage, stream):
 
 
 def test_token_account_selection_respects_project_pin():
-    from pool import matches
-    from settings import Project
-    from token_policy import Policy
+    from config.settings import Project
+    from identity.token_policy import Policy
+    from inference.pool import matches
 
     accounts = ["first", "second", "later"]
     p = Policy(connections=["codex/first", "codex/second"])
@@ -1510,7 +1510,7 @@ async def test_provider_choices_and_url_defaults(storage, monkeypatch):
 
 
 async def test_openrouter_authorization(storage):
-    import provider_oauth
+    from identity import provider_oauth
 
     idp = IdP()
     cfg = Login(
@@ -2124,7 +2124,7 @@ async def test_provider_usage_scope_and_read_only_limits(storage):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from pool import READ, Account
+    from inference.pool import READ, Account
 
     idp = IdP()
     pools = {}
@@ -2423,7 +2423,7 @@ async def test_provider_reserved_before_meter_and_released_on_rejection(
     storage, monkeypatch
 ):
 
-    from token_policy import Meter
+    from identity.token_policy import Meter
 
     entered, release = asyncio.Event(), asyncio.Event()
     begin = Meter.begin

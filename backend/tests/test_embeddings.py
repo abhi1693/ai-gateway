@@ -1,11 +1,11 @@
 import json
 
-import database as db
 import httpx
 import pytest
 from costs.models import CostCall
 from fastapi.testclient import TestClient
 from sqlmodel import select
+from storage import database as db
 from test_alias_execution import AUTH, Policy, make, seed
 
 PATH = "/v1/embeddings"
@@ -72,7 +72,7 @@ async def test_embeddings(storage, target):
     ],
 )
 def test_invalid_input(payload):
-    from embeddings import parse
+    from protocols.embeddings import parse
 
     with pytest.raises(ValueError):
         parse(json.dumps({"model": "a/m", **payload}))
@@ -202,7 +202,7 @@ async def test_sdk_batch(storage):
 
 @pytest.mark.parametrize("vector", [[float("nan")], [True], [], [0.1], "invalid"])
 def test_malformed_output(vector):
-    from embeddings import validate
+    from protocols.embeddings import validate
 
     with pytest.raises(ValueError):
         validate(
@@ -224,7 +224,7 @@ def test_malformed_output(vector):
     ],
 )
 async def test_official_catalog_and_delivery(storage, service, model):
-    from settings import OPENAI_BASE, OPENROUTER_BASE
+    from config.settings import OPENAI_BASE, OPENROUTER_BASE
 
     await seed(storage, Policy(connections=["provider/a"]))
     base = OPENAI_BASE if service == "openai" else OPENROUTER_BASE

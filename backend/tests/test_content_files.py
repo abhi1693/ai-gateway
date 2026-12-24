@@ -1,7 +1,7 @@
 """Attachment validation, prompt echoes and provider response projection."""
 
-import content_files as files
 import pytest
+from media import content_files as files
 
 
 def test_prompt_echo_omits_attachment_content():

@@ -171,10 +171,10 @@ def test_cache_admin_scope_references_and_restores(storage):
 
 
 async def test_cache_admin_unavailable_and_probe_isolation(storage):
-    import database as db
     from caching.config import Cache, Connection
     from caching.store import Record
     from sqlmodel.ext.asyncio.session import AsyncSession
+    from storage import database as db
 
     cache = Cache()
     conn = Connection.model_validate(DRAFT)
@@ -226,10 +226,10 @@ async def test_cache_admin_import_preview_rejects_deleted_binding(storage, monke
     import json
     from types import SimpleNamespace
 
-    import database as db
     import manage
     import pytest
     from sqlmodel.ext.asyncio.session import AsyncSession
+    from storage import database as db
     from test_aliases import A, setup
 
     await setup(storage, {})

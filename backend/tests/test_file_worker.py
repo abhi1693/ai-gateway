@@ -5,7 +5,7 @@ import csv
 import io
 
 import pytest
-from content_files import FileProblem, worker
+from media.content_files import FileProblem, worker
 
 
 async def round_trip(ext: str, text: str) -> str:

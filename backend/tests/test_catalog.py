@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from pool import Account, Limits, ModelMissing, Pool
-from settings import OPENROUTER_BASE, Provider, Settings
+from config.settings import OPENROUTER_BASE, Provider, Settings
+from inference.pool import Account, Limits, ModelMissing, Pool
 
 import catalog
 
@@ -290,7 +290,7 @@ async def test_disabled_model_stays_hidden_in_inventory_snapshot():
     import json
     from types import SimpleNamespace
 
-    from insights import inventory_payload
+    from catalog_sync.insights import inventory_payload
 
     account = Account("personal", "ws://test")
     account.rpc = AsyncMock(

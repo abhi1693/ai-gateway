@@ -5,9 +5,9 @@ import socket
 
 import httpx
 import uvicorn
-from service import Router
+from api.workspace import workspace_app
+from inference.service import Router
 from test_workspace import ISSUER, IdP, Login
-from workspace import workspace_app
 
 
 async def run_browser(

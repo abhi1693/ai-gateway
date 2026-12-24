@@ -3,10 +3,10 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import database as db
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
+from storage import database as db
 
 
 @pytest.fixture

@@ -1,18 +1,18 @@
 import json
 import time
 
-import database as db
 import httpx
-import insights
 import pytest
-import routing
+from catalog_sync import insights
+from config.settings import Alias, FeatureFlags, FeaturePolicy, Settings
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
+from inference import routing
+from inference.service import Router
 from pydantic import ValidationError
-from service import Router
-from settings import Alias, FeatureFlags, FeaturePolicy, Settings
 from sqlmodel.ext.asyncio.session import AsyncSession
-from token_policy import Policy
+from storage import database as db
 
 DATA = {"model": "test", "messages": [{"role": "user", "content": "hi"}]}
 AUTH = {"Authorization": "Bearer air_test"}
@@ -498,8 +498,8 @@ async def test_intent_fails_closed(storage, case, status):
 
 @pytest.mark.parametrize("content", ["null", "[]", "true", "0.9", '"routine"'])
 def test_intent_rejects_non_object_json(content):
-    import intent
     from fastapi import HTTPException
+    from inference import intent
 
     choice = {"message": {"content": content}, "finish_reason": "stop"}
     with pytest.raises(HTTPException) as exc:
@@ -509,7 +509,7 @@ def test_intent_rejects_non_object_json(content):
 
 
 def test_intent_changes_winner():
-    import intent
+    from inference import intent
 
     cfg = config(strategy="intent", decision={"connection": "a", "model": "m"})
     for task, expected in [("reasoning", "a"), ("routine", "b"), ("balanced", "b")]:
@@ -545,7 +545,7 @@ def test_intent_requires_explicit_valid_connection():
 
 
 def test_intent_prefers_confirmed_capability_on_tie():
-    import intent
+    from inference import intent
 
     cfg = config(strategy="intent", decision={"connection": "a", "model": "m"})
     probabilities = {k: float(k == "extraction") for k in intent.QUESTIONS}
@@ -584,7 +584,7 @@ def test_intent_prefers_confirmed_capability_on_tie():
     ],
 )
 def test_intent_lead(routine, reasoning, expected):
-    import intent
+    from inference import intent
 
     probabilities = {
         "reasoning": reasoning,
@@ -603,7 +603,7 @@ def test_intent_lead(routine, reasoning, expected):
 
 
 def test_email_subscription_tie():
-    import intent
+    from inference import intent
 
     result = intent.parse(
         "/v1/systemone",
@@ -656,7 +656,7 @@ def test_email_subscription_tie():
 
 
 def test_poem_jev_scores_keep_raw_confidence():
-    import intent
+    from inference import intent
 
     values = {"reasoning": 0.08, "research": 0.03, "extraction": 0.03, "routine": 0.42}
     result = intent.parse(
@@ -1076,7 +1076,7 @@ def test_cooling_precedes_busy_and_uses_earliest_recovery():
     ],
 )
 def test_candidate_exclusion_priority(batch, failed, effort, cooling, busy, reason):
-    from eligibility import CandidateChecks
+    from inference.eligibility import CandidateChecks
     from providers import Capabilities
 
     cfg = config()
@@ -1103,7 +1103,7 @@ def test_candidate_exclusion_priority(batch, failed, effort, cooling, busy, reas
 async def test_alias_discovery_keeps_evaluator_out_of_answer_sources():
     from unittest.mock import AsyncMock, Mock
 
-    from discovery import alias_sources
+    from catalog_sync.discovery import alias_sources
 
     cfg = config(
         targets=[{"connection": "a", "catalog": True}],
@@ -1125,9 +1125,9 @@ async def test_alias_discovery_keeps_evaluator_out_of_answer_sources():
 async def test_alias_catalogs_share_lookup_and_check_both_auxiliary_models():
     from unittest.mock import AsyncMock
 
-    from discovery import alias_catalogs
+    from catalog_sync.discovery import alias_catalogs
+    from config.settings import DecisionModel, Evaluator
     from fastapi import HTTPException
-    from settings import DecisionModel, Evaluator
 
     lookup = AsyncMock(return_value={"classify"})
     decision = DecisionModel(connection="a", model="classify")
@@ -1176,7 +1176,7 @@ async def test_ranking_refreshes_only_after_new_classification(cached):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 
-    from completions import _rank_candidates
+    from inference.completions import _rank_candidates
 
     run = SimpleNamespace(
         assessment="routine" if cached else None,
@@ -1197,8 +1197,7 @@ async def test_pinned_candidate_skips_rotation_and_uses_its_own_metadata(monkeyp
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    import affinity
-    import alias_graph
+    from inference import affinity, alias_graph
 
     first = routing.Candidate(connection="a", target="a", model="m", status="selected")
     pinned = first.model_copy(
@@ -1218,9 +1217,9 @@ async def test_pinned_candidate_skips_rotation_and_uses_its_own_metadata(monkeyp
 
 
 async def test_admission_prepares_scope_and_reuses_locked_policy(storage, monkeypatch):
-    import journal
+    from costs import journal
+    from identity.token_policy import Meter
     from test_alias_execution import DIRECT, make, provider
-    from token_policy import Meter
 
     await seed(storage, Policy(rpm=1))
     events = []
@@ -1251,8 +1250,8 @@ async def test_admission_prepares_scope_and_reuses_locked_policy(storage, monkey
 
 @pytest.mark.parametrize("read", [True, False])
 async def test_authorization_skips_activity_and_rechecks_policy(storage, read):
+    from identity.token_policy import Meter
     from sqlalchemy import inspect
-    from token_policy import Meter
 
     await seed(storage, Policy(rpm=10000))
     digest = db.digest("air_test")

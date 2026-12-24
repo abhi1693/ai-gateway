@@ -4,13 +4,13 @@ import base64
 import json
 import struct
 
-import database as db
 import httpx
 import pytest
 from costs.models import CostCall
 from fastapi.testclient import TestClient
 from providers.registry import builtin
 from sqlmodel import select
+from storage import database as db
 from test_alias_execution import AUTH, Policy, make, seed
 from test_embeddings import PATH
 

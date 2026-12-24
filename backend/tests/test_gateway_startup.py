@@ -1,5 +1,6 @@
 """Exercise process-wide GC changes in a disposable interpreter."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -23,7 +24,7 @@ import gateway
 def start(mode):
     with (
         patch.object(sys, "argv", ["gateway.py", mode]),
-        patch("console.configure"),
+        patch("api.console.configure"),
         patch.object(asyncio, "run", side_effect=lambda coroutine: coroutine.close()),
     ):
         runpy.run_path("gateway.py", run_name="__main__")
@@ -46,7 +47,8 @@ gc.collect()
 assert ref() is None
 """,
         ],
-        cwd=Path(__file__).resolve().parents[1] / "runtime",
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
         check=True,
         timeout=30,
     )

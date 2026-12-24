@@ -114,9 +114,9 @@ async def test_turn(storage, service):
 
 
 async def test_switch_and_conflict(storage):
-    import database as db
-    from service import Router
+    from inference.service import Router
     from sqlmodel import select
+    from storage import database as db
 
     await setup_native(storage)
     async with db.AsyncSession(storage) as s, s.begin():

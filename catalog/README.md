@@ -19,17 +19,17 @@ An exact match on a trusted provider can rule out a known incompatible operation
 
 ## Add a built-in adapter
 
-Create a module named after the provider ID in [the providers package](../backend/runtime/providers/). Subclass [Definition](../backend/runtime/providers/base.py) and register one instance in [BUILTINS](../backend/runtime/providers/registry.py). The inherited `list_models()` method uses the connection’s authenticated client, follows bounded pagination and returns the visible model IDs. The base class also handles chat filtering, operation support, capability discovery and model facts. Override only the behavior the provider needs. For example, [Mistral](../backend/runtime/providers/mistral.py) adds a chat filter and [Gemini](../backend/runtime/providers/gemini.py) adds access errors and token limits.
+Create a module named after the provider ID in [the providers package](../backend/providers/). Subclass [Definition](../backend/providers/base.py) and register one instance in [BUILTINS](../backend/providers/registry.py). The inherited `list_models()` method uses the connection’s authenticated client, follows bounded pagination and returns the visible model IDs. The base class also handles chat filtering, operation support, capability discovery and model facts. Override only the behavior the provider needs. For example, [Mistral](../backend/providers/mistral.py) adds a chat filter and [Gemini](../backend/providers/gemini.py) adds access errors and token limits.
 
 ## Add model behavior
 
-Add an ordinary model to the reviewed catalog using the steps below. The gateway creates a [Model](../backend/runtime/models/base.py) for each upstream ID in its provider and channel. Pricing, descriptions and limits stay in the catalog and runtime feeds.
+Add an ordinary model to the reviewed catalog using the steps below. The gateway creates a [Model](../backend/models/base.py) for each upstream ID in its provider and channel. Pricing, descriptions and limits stay in the catalog and runtime feeds.
 
-When a family needs different request handling, put its subclass in [the models package](../backend/runtime/models/) and register it on its provider. Use `model_type` for the default class, `model_families` for ordered matches and `subscription_model` for a separate subscription channel. For example, [Astra](../backend/runtime/models/astra.py) inherits GPT behavior and adds hosted media defaults. Keep origin checks on the provider and test the same ID on a custom endpoint.
+When a family needs different request handling, put its subclass in [the models package](../backend/models/) and register it on its provider. Use `model_type` for the default class, `model_families` for ordered matches and `subscription_model` for a separate subscription channel. For example, [Astra](../backend/models/astra.py) inherits GPT behavior and adds hosted media defaults. Keep origin checks on the provider and test the same ID on a custom endpoint.
 
 ## Edit the catalog
 
-1. Check `providers.yaml` and the provider’s module in [the providers package](../backend/runtime/providers/). The adapter owns the name, upstream URL and implemented methods. All built-in adapters need a profile, including self-hosted services that have no universal inventory.
+1. Check `providers.yaml` and the provider’s module in [the providers package](../backend/providers/). The adapter owns the name, upstream URL and implemented methods. All built-in adapters need a profile, including self-hosted services that have no universal inventory.
 2. Edit or add a file under `models/`. Each file covers one provider. Quote review dates and aspect ratios. Use a new canonical ID when a release changes identity. A second service hosting the same release should reference it with `extends`.
 3. Check the facts against the provider's own service documentation. Do not infer prices from similarly named models, use zero for missing values, or assign a new review date to unverified rows.
 4. Run the offline check, review the diff and publish. A worker with the directory mounted checks for changed files automatically. Prepare changes outside the mounted directory when updating several interdependent files. Pin the active revision before copying them if needed.
@@ -66,7 +66,7 @@ models:
 
 ### Capabilities and prices
 
-Use the [strict schema](../backend/runtime/model_registry/schema.py) for the full list of fields. The declared operation distinguishes chat, speech synthesis, audio chat, transcription, realtime interaction, image or video generation, embeddings, decisions, reranking, document extraction and moderation. Record both input and output formats. An audio input alone does not establish speech synthesis. The router derives additional supported media paths from its own adapters. Hosted rendering needs explicit permission on the connection.
+Use the [strict schema](../backend/model_registry/schema.py) for the full list of fields. The declared operation distinguishes chat, speech synthesis, audio chat, transcription, realtime interaction, image or video generation, embeddings, decisions, reranking, document extraction and moderation. Record both input and output formats. An audio input alone does not establish speech synthesis. The router derives additional supported media paths from its own adapters. Hosted rendering needs explicit permission on the connection.
 
 Omit facts you cannot verify. An explicit false records unsupported behavior. Specify `dimensions` for embedding vector width, `context` for the token window and `input_limit` and `output_limit` for separate limits. Capabilities can cover reasoning efforts, structured output, batch support, image editing, masks and reference images. Dates use ISO precision appropriate to the source.
 
@@ -78,14 +78,14 @@ Prices are USD per million tokens by default. Characters are per million, search
 
 ### Add a public price source
 
-Keep downloaded prices in the worker's PostgreSQL snapshots. To add a source, register its fixed HTTPS URL and parser in [price_feeds](../backend/runtime/price_feeds/__init__.py) in fallback order. Map its provider names to trusted gateway IDs and use the [shared rate helpers](../backend/runtime/price_feeds/rates.py) to validate units and exact model IDs. Each entry gets its own refresh timestamp and freshness metric. Exercise unit conversion, ambiguous IDs and any thresholds with synthetic data in [the feed tests](../backend/tests/test_price_feeds.py). See [Synced prices](../docs/costs.md#synced-prices) for precedence and supported uses.
+Keep downloaded prices in the worker's PostgreSQL snapshots. To add a source, register its fixed HTTPS URL and parser in [price_feeds](../backend/price_feeds/__init__.py) in fallback order. Map its provider names to trusted gateway IDs and use the [shared rate helpers](../backend/price_feeds/rates.py) to validate units and exact model IDs. Each entry gets its own refresh timestamp and freshness metric. Exercise unit conversion, ambiguous IDs and any thresholds with synthetic data in [the feed tests](../backend/tests/test_price_feeds.py). See [Synced prices](../docs/costs.md#synced-prices) for precedence and supported uses.
 
 ## Validate, publish and recover
 
 From the repository root, validate without PostgreSQL or network access after installing the locked backend dependencies.
 
 ```sh
-PYTHONPATH=backend/runtime uv run --project backend --locked python -m model_registry check
+PYTHONPATH=backend uv run --project backend --locked python -m model_registry check
 ```
 
 In Compose the migration and worker containers mount this directory read-only. The release image also includes these manifests for deployments without the mount. In Kubernetes publish updated files in the next image or mount a trusted directory on both jobs. `CATALOG_DIRECTORY` defaults to the bundled directory in the image. `CATALOG_REFRESH_SECONDS` defaults to 300. `METADATA_PUBLIC_SYNC=false` disables optional online reference lookups independently.

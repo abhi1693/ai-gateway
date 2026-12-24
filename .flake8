@@ -1,6 +1,6 @@
 [flake8]
 max-line-length = 88
-extend-exclude = backend/runtime/migrations
+extend-exclude = backend/migrations
 # Black owns wrapping, slice spacing and blank lines between overloads and protocol methods.
 extend-ignore = E203,E301,E302,E501,W503
 # These entry points set their import path before importing checkout modules.

@@ -4,8 +4,8 @@ import json
 
 import httpx
 import pytest
+from config.settings import OPENROUTER_BASE, Settings
 from fastapi.testclient import TestClient
-from settings import OPENROUTER_BASE, Settings
 from test_completions import AUTH, CHAT, gateway
 from test_image_inputs import (
     INSTRUCTION,

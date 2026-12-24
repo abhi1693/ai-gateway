@@ -4,9 +4,9 @@ import asyncio
 import time
 
 import httpx
+from config.settings import Settings
 from gateway import gateway
-from pool import Account, Limits, Pool
-from settings import Settings
+from inference.pool import Account, Limits, Pool
 
 from catalog import codex_models
 

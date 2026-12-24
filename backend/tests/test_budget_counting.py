@@ -4,14 +4,14 @@ import asyncio
 import json
 from decimal import Decimal
 
-import database as db
 import httpx
 import pytest
 from costs import controls
 from costs.models import CostBudget, CostCall, CostPeriod
 from fastapi.testclient import TestClient
+from observability.telemetry import PHASES
 from sqlmodel import select
-from telemetry import PHASES
+from storage import database as db
 from test_native_api import (
     ANTHROPIC_COUNT,
     AUTH,
@@ -281,7 +281,7 @@ async def test_tracking_never_counts(storage):
 @pytest.mark.parametrize("protocol", ["chat", "responses", "messages"])
 def test_custom_endpoint_never_counts(protocol):
     from completion_pipeline.counting import supported
-    from settings import Provider
+    from config.settings import Provider
 
     provider = Provider(base_url="https://example.com/v1")
     assert not supported(provider, protocol, {})

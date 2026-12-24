@@ -3,16 +3,16 @@
 import json
 from urllib.parse import parse_qs
 
-import database as db
 import httpx
-import job_store
 import pytest
-import searxng
 from fastapi.testclient import TestClient
-from service import Router
+from identity.token_policy import Policy
+from inference import searxng
+from inference.service import Router
+from storage import database as db
+from storage import job_store
 from test_alias_execution import CHAT, DIRECT, PREVIEW, make, provider
 from test_routing import AUTH, DATA, seed, update_alias
-from token_policy import Policy
 
 OPTIONS = {"provider": "searxng"}
 

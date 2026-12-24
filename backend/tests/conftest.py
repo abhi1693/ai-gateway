@@ -1,13 +1,13 @@
 import os
 
-import database as db
 import pytest
-from settings import Settings
+from config.settings import Settings
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 
 
 @pytest.fixture

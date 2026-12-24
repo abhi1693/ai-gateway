@@ -116,7 +116,7 @@ async def test_playground_browser(storage, monkeypatch):
             }
         ]
 
-    monkeypatch.setattr("searxng.search", search)
+    monkeypatch.setattr("inference.searxng.search", search)
     calls = []
 
     async def handler(req):

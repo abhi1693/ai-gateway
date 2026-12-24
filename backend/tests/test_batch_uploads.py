@@ -2,13 +2,13 @@ import hashlib
 import json
 from unittest.mock import AsyncMock
 
-import batch_uploads
-import database as db
 import httpx
 import pytest
 from fastapi import HTTPException, Request
-from service import Router
+from inference.service import Router
+from jobs import batch_uploads
 from sqlmodel import select
+from storage import database as db
 from test_batches import AUTH, Policy, item, seed
 
 PATH = "/v1/uploads"

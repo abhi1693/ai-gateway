@@ -26,7 +26,7 @@ jobs:
       lint-command: bash scripts/check-python.sh
       test-command: bash .github/scripts/test-backend.sh
       validation-command: |
-        PYTHONPATH=backend/runtime uv run --project backend --locked python -m model_registry check
+        PYTHONPATH=backend uv run --project backend --locked python -m model_registry check
         uv run --project backend --locked python scripts/benchmark.py examples/benchmark.json
       test-results-path: reports/
       test-results-name: backend-${{ github.run_attempt }}

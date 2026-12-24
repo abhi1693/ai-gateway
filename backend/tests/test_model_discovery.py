@@ -1,9 +1,9 @@
 """Request capabilities must describe one permitted delivery path at a time."""
 
-from discovery import summarize
+from catalog_sync.discovery import summarize
+from config.settings import FeaturePolicy
 from models.capabilities import Capabilities
 from models.discovery import discover_profile
-from settings import FeaturePolicy
 
 
 def test_disabling_image_generation_preserves_chat_on_a_mixed_model():

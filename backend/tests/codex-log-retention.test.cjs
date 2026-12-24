@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const test = require("node:test");
-const { retain, maintain, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS } = require("../runtime/codex-log-retention.cjs");
+const { retain, maintain, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS } = require("../codex-log-retention.cjs");
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "router-log-retention-"));
@@ -73,7 +73,7 @@ test("maintenance preserves authentication and other state", async (t) => {
 
 test("the retention CLI rejects an arbitrary absolute directory", (t) => {
   const { directory } = fixture(t);
-  const script = require.resolve("../runtime/codex-log-retention.cjs");
+  const script = require.resolve("../codex-log-retention.cjs");
   const result = spawnSync(process.execPath, [script, directory], { encoding: "utf8", timeout: 5000 });
   assert.ifError(result.error);
   assert.notEqual(result.status, 0);

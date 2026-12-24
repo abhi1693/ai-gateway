@@ -7,8 +7,8 @@ import secrets
 import sys
 
 sys.path.insert(0, "/opt/codex")
-import database
-from settings import Settings
+from config.settings import Settings
+from storage import database
 
 os.umask(0o077)
 os.environ.setdefault(

@@ -4,10 +4,10 @@ import json
 
 import httpx
 import pytest
-from claude_messages import translate
-from claude_output import MessagesStream
+from config.settings import Settings
 from fastapi.testclient import TestClient
-from settings import Settings
+from protocols.claude_messages import translate
+from protocols.claude_output import MessagesStream
 from test_completions import AUTH, CHAT, gateway
 
 MODEL = "claude-test"

@@ -6,17 +6,17 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from async_work import TLS
-from chat_output import Stream, public_result
-from completions import Admission
+from concurrency.async_work import TLS
+from config.settings import Project, Provider, Settings
 from fastapi.testclient import TestClient
 from gateway import gateway as make_gateway
+from inference.completions import Admission
+from media.video_delivery import VideoError
+from protocols.chat_output import Stream, public_result
+from providers.upstream import ProviderCall
 from pydantic import ValidationError
-from settings import Project, Provider, Settings
 from starlette.datastructures import Headers
 from starlette.testclient import WebSocketDenialResponse
-from upstream import ProviderCall
-from video_delivery import VideoError
 
 CHAT = "/v1/chat/completions"
 AUTH = {"Authorization": "Bearer " + "a" * 32}
@@ -246,7 +246,7 @@ def test_public_result_accepts_usage_only_for_streams():
 
 @pytest.mark.parametrize("terminal", ["data: [DONE]\n\n", b"data: [DONE]\n\n"])
 async def test_priming_empty_stream_closes_source(terminal):
-    from measurements import Observation
+    from observability.measurements import Observation
 
     closed = asyncio.Event()
 
@@ -501,7 +501,7 @@ async def test_codex_chat_uses_account_gates_and_streams_final_answer_only(
 ):
     import time
 
-    from pool import Account, Limits, Pool
+    from inference.pool import Account, Limits, Pool
     from websockets.asyncio.server import serve
 
     async def fake(ws):
@@ -765,7 +765,7 @@ def test_catalog_failure_never_sends_prompt_to_another_provider(tmp_path):
     "stream,search", [(True, False), (False, False), (False, True)]
 )
 def test_grok_oauth_routes_by_model_backend(stream, search, monkeypatch):
-    import searxng
+    from inference import searxng
     from providers import GROK_PROXY
 
     if search:
@@ -981,10 +981,10 @@ def test_provider_catalog_and_chat_contract(name, base):
 
 
 async def metered(storage, cfg, dispatch=None, pool=None):
-    import database as db
     from fastapi import FastAPI
-    from service import Router
+    from inference.service import Router
     from sqlmodel.ext.asyncio.session import AsyncSession
+    from storage import database as db
 
     async with AsyncSession(storage) as session, session.begin():
         row = await session.get(db.Workspace, "local")
@@ -1122,8 +1122,7 @@ def test_explicit_alias_can_mix_subscription_and_key_accounts():
 
 
 def test_search_translation_does_not_enable_shell_or_network():
-    import codex_chat
-    import grok_responses
+    from protocols import codex_chat, grok_responses
 
     normal, _ = codex_chat.translate(DATA, DATA["model"])
     assert normal["config"]["web_search"] == "disabled"
@@ -1223,7 +1222,7 @@ async def test_alias_features_all_models_and_direct_requests(storage):
 async def test_subscription_alias_features(storage):
     import time
 
-    from pool import Account, Limits, Pool
+    from inference.pool import Account, Limits, Pool
 
     accounts = [
         Account(n, "ws://test", limits=Limits(False), checked=time.monotonic())
@@ -1406,7 +1405,7 @@ def test_unrequested_tools_are_not_returned(tmp_path, stream):
 
 
 def test_codex_uri_annotation_is_removed_only_from_schema_nodes():
-    import codex_chat
+    from protocols import codex_chat
 
     uri = {"type": "string", "format": "uri", "description": "Full source URL"}
     literal = {"format": "uri"}
@@ -1450,7 +1449,7 @@ def test_codex_uri_annotation_is_removed_only_from_schema_nodes():
 async def test_codex_reasoning_levels_per_account(ledger, storage):
     import time
 
-    from pool import Account, Limits, Pool
+    from inference.pool import Account, Limits, Pool
 
     accounts = [
         Account(n, "ws://test", limits=Limits(False), checked=time.monotonic())
@@ -1524,7 +1523,7 @@ async def test_codex_reasoning_levels_per_account(ledger, storage):
     ],
 )
 async def test_codex_sanitized_error(detail, expected, status):
-    import codex_chat
+    from protocols import codex_chat
 
     error = codex_chat.rejection({"message": detail + " PRIVATE user data"})
     assert error.code == expected
@@ -1545,7 +1544,7 @@ async def test_codex_sanitized_error(detail, expected, status):
 async def test_codex_preparation_releases_reservation_on_admission_failure():
     from types import SimpleNamespace
 
-    from upstream import ProviderCall
+    from providers.upstream import ProviderCall
 
     account = SimpleNamespace(name="a", active=2)
     pool = SimpleNamespace(acquire=AsyncMock(return_value=account))
@@ -1572,7 +1571,7 @@ async def test_codex_preparation_releases_reservation_on_admission_failure():
 async def test_codex_preparation_validates_before_reserving_and_defers_unmetered():
     from types import SimpleNamespace
 
-    from upstream import ProviderCall
+    from providers.upstream import ProviderCall
 
     pool = SimpleNamespace(acquire=AsyncMock())
     async with AsyncExitStack() as stack:
@@ -1590,7 +1589,7 @@ async def test_codex_preparation_validates_before_reserving_and_defers_unmetered
 def test_codex_usage_counts_current_turn_once(limit, code):
     from types import SimpleNamespace
 
-    import codex_chat
+    from protocols import codex_chat
 
     current = {"tokens": 8}
     alias = SimpleNamespace(max_tokens_per_call=limit, max_total_tokens=11)
@@ -1619,7 +1618,7 @@ def test_codex_usage_counts_current_turn_once(limit, code):
 def test_codex_unknown_web_action_reserves_search_until_resolved():
     from types import SimpleNamespace
 
-    import codex_chat
+    from protocols import codex_chat
 
     alias = SimpleNamespace(max_web_operations=2, max_searches=1)
     run = SimpleNamespace(alias=alias, operations=0, search_attempts=0)
@@ -1647,7 +1646,7 @@ async def test_codex_rejects_unexpected_permissions_before_turn(monkeypatch, pro
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
-    import codex_chat
+    from protocols import codex_chat
 
     account = SimpleNamespace(name="a", url="ws://local", active=1)
     pool = SimpleNamespace(
@@ -1686,8 +1685,8 @@ async def test_codex_rejects_unexpected_permissions_before_turn(monkeypatch, pro
 async def test_codex_routed_turn_rechecks_grant_without_spending_reset_credits():
     from types import SimpleNamespace
 
-    import codex_chat
-    from pool import Limits
+    from inference.pool import Limits
+    from protocols import codex_chat
 
     pool = SimpleNamespace(before_turn=AsyncMock())
     account = SimpleNamespace(limits=Limits(exhausted=True, reset=1))
@@ -1701,7 +1700,7 @@ async def test_codex_routed_turn_rechecks_grant_without_spending_reset_credits()
 
 
 def test_codex_stream_tracks_interleaved_answers_and_ignores_late_deltas():
-    from codex_chat import _TurnText
+    from protocols.codex_chat import _TurnText
 
     text = _TurnText()
 
@@ -1734,7 +1733,7 @@ def test_codex_stream_tracks_interleaved_answers_and_ignores_late_deltas():
 
 
 def test_codex_stream_rejects_rewritten_prefix():
-    from codex_chat import _TurnText
+    from protocols.codex_chat import _TurnText
 
     text = _TurnText()
     item = {"type": "agentMessage", "id": "a", "phase": "final_answer"}
@@ -1746,7 +1745,7 @@ def test_codex_stream_rejects_rewritten_prefix():
 
 @pytest.mark.parametrize("image_bytes", [0, 1])
 def test_codex_stream_enforces_combined_byte_limit(monkeypatch, image_bytes):
-    import codex_chat
+    from protocols import codex_chat
 
     monkeypatch.setattr(codex_chat, "OUTPUT_LIMIT", 2 + image_bytes)
     text = codex_chat._TurnText()
@@ -1770,8 +1769,8 @@ def test_codex_stream_enforces_combined_byte_limit(monkeypatch, image_bytes):
 async def test_empty_codex_turn_preserves_worker_error(turn_error, expected, cause):
     from unittest.mock import Mock
 
-    import codex_chat
-    from codex_images import TurnImages
+    from media.codex_images import TurnImages
+    from protocols import codex_chat
 
     meter = Mock()
     with pytest.raises(codex_chat.Rejection) as error:
@@ -1809,7 +1808,7 @@ def test_direct_chat_option_errors_match_preflight(tmp_path, options, code):
 
 @pytest.mark.parametrize("stream", [True, False])
 def test_alias_normalization_removes_gateway_only_fields(stream):
-    from chat_protocol import normalize_chat_options
+    from protocols.chat_protocol import normalize_chat_options
 
     data = {
         **DATA,
@@ -1843,7 +1842,7 @@ async def test_video_failure_records_gateway_status_and_preserves_provider_statu
     monkeypatch, code, status
 ):
     monkeypatch.setattr(
-        "openai_video.generate", AsyncMock(side_effect=VideoError(code, 403))
+        "media.openai_video.generate", AsyncMock(side_effect=VideoError(code, 403))
     )
     meter = SimpleNamespace(observation=SimpleNamespace())
     async with AsyncExitStack() as stack:
@@ -1883,10 +1882,12 @@ async def test_video_completion_preserves_clip_and_optional_usage(
     usage = {"total_tokens": 17}
     if provider == "openai_hosted":
         monkeypatch.setattr(
-            "openai_video.generate", AsyncMock(return_value=(clip, usage))
+            "media.openai_video.generate", AsyncMock(return_value=(clip, usage))
         )
     else:
-        monkeypatch.setattr("openrouter_video.generate", AsyncMock(return_value=clip))
+        monkeypatch.setattr(
+            "media.openrouter_video.generate", AsyncMock(return_value=clip)
+        )
 
     async with AsyncExitStack() as stack:
         call = ProviderCall(DATA["model"], None, None, stack)
@@ -1924,7 +1925,7 @@ async def test_codex_turn_failure_classification(
             yield "partial answer"
         raise error
 
-    monkeypatch.setattr("codex_chat.generate", generate)
+    monkeypatch.setattr("protocols.codex_chat.generate", generate)
     observation = SimpleNamespace(dispatched=dispatched, token=lambda: None)
     meter = SimpleNamespace(observation=observation, stats={}, searches=set())
     async with AsyncExitStack() as stack:
@@ -1943,8 +1944,8 @@ async def test_named_subscription_only_refreshes_configured_budget(
     import time
     from unittest.mock import MagicMock
 
-    import codex_chat
-    from pool import Account, Pool
+    from inference.pool import Account, Pool
+    from protocols import codex_chat
     from test_codex_events import event, started
 
     account = Account("a", "ws://test")
@@ -2010,7 +2011,7 @@ async def test_named_subscription_only_refreshes_configured_budget(
 async def test_subscription_budget_blocks_direct_and_skips_alias_target(storage):
     import time
 
-    from pool import Account, Pool
+    from inference.pool import Account, Pool
     from test_alias_execution import provider
 
     account = Account("a", "ws://unused")

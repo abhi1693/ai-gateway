@@ -10,11 +10,10 @@ from unittest.mock import AsyncMock, Mock, call
 
 import gateway
 import httpx
-import private_refresh
 import pytest
-import service
-import subscriptions
-import workspace
+from api import subscriptions, workspace
+from catalog_sync import private_refresh
+from inference import service
 from pydantic import SecretStr
 
 OWNER = "a" * 32

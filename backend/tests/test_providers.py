@@ -2,9 +2,9 @@
 
 import httpx
 import pytest
+from config.settings import OPENAI_BASE, Provider
 from providers import BUILTINS, Definition, catalog, definition
 from providers.vllm import VLLM
-from settings import OPENAI_BASE, Provider
 
 
 def test_builtin_registry_resolves_each_adapter_by_id_and_url():

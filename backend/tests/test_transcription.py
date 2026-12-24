@@ -8,12 +8,12 @@ import httpx
 import pytest
 from costs.receipts import estimate
 from fastapi.testclient import TestClient
+from media.transcription import PATH
 from openai import OpenAI
 from test_alias_execution import AUTH, Policy, make, seed
 from test_embedding_providers import configure
 from test_routing import update_alias
 from test_speech import wav
-from transcription import PATH
 
 FILES = {"file": ("private.wav", wav(), "audio/wav")}
 

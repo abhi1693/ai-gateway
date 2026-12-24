@@ -6,17 +6,16 @@ import signal
 import time
 from unittest.mock import AsyncMock, Mock
 
-import async_work
-import auth
-import endpoints
 import httpx
 import jwt
 import metadata_worker
-import openai_video
-import openrouter_video
 import pytest
+from concurrency import async_work
 from cryptography.hazmat.primitives.asymmetric import rsa
-from video_delivery import VideoError
+from identity import auth
+from media import openai_video, openrouter_video
+from media.video_delivery import VideoError
+from providers import endpoints
 
 
 def test_oidc_requires_unique_matching_key_and_valid_signature():

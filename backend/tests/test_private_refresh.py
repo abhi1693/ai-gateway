@@ -4,8 +4,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-import private_refresh as jobs
 import pytest
+from catalog_sync import private_refresh as jobs
 
 
 @pytest.mark.parametrize("kind,limit", [("inventory", 2), ("quota", 8)])
@@ -75,8 +75,8 @@ async def test_quota_discovery_retries_and_cancellation_stops_workers(monkeypatc
 async def test_inventory_refresh_checks_registration_before_provider_io(
     storage, monkeypatch
 ):
-    import database as db
     from sqlmodel.ext.asyncio.session import AsyncSession
+    from storage import database as db
 
     async with AsyncSession(storage) as session, session.begin():
         row = await session.get(db.Workspace, "local")

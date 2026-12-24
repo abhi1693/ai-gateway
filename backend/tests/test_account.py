@@ -3,8 +3,8 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-import database as db
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_workspace import ORIGIN, PROVIDER, IdP, app
 
 ROOT = "/api/account/workspaces"
@@ -196,7 +196,7 @@ def test_account_two_tabs_token_isolation_and_deletion(storage):
 
 
 async def test_account_profile_shows_workspace_token_status_without_grants(storage):
-    from token_policy import window
+    from identity.token_policy import window
 
     idp = IdP()
     now = int(time.time())
@@ -364,7 +364,7 @@ def test_deleted_between_authorization_and_data_load(storage, monkeypatch):
 
 
 async def test_account_activity_logs_scope_rollups_and_cursor(storage):
-    import rollups
+    from observability import rollups
 
     idp = IdP()
     now = time.time()

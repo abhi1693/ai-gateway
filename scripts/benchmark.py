@@ -17,10 +17,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Run from a checkout with the backend environment. Share the exact bounded
 # schema checks used by the web evaluator, including for direct baselines.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "runtime"))
-from contracts import unique_object
-from policies import LIMIT_FIELDS
-from replay_checks import accepted, compile_checks
+backend = Path(__file__).resolve().parents[1] / "backend"
+sys.path.insert(0, str(backend))
+from inference.policies import LIMIT_FIELDS
+from inference.replay_checks import accepted, compile_checks
+from protocols.contracts import unique_object
 
 
 class Strict(BaseModel):

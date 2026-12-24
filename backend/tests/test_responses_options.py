@@ -3,11 +3,11 @@
 import json
 
 import httpx
-import job_store
 import pytest
+from inference.service import Router
 from protocols.completion import FunctionCalls
 from protocols.registry import parse
-from service import Router
+from storage import job_store
 from test_alias_execution import AUTH
 from test_aliases import A, B
 from test_native_api import OPENAI, RESP, output, setup_native, upstream

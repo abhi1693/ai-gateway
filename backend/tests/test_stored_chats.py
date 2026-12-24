@@ -1,11 +1,11 @@
 import json
 
-import database as db
 import httpx
 import pytest
+from inference.service import Router
 from openai import AsyncOpenAI
-from service import Router
 from sqlmodel import select
+from storage import database as db
 from test_alias_execution import AUTH, CHAT, DATA, DIRECT, Policy, provider, seed
 from test_embedding_providers import configure
 from test_native_api import events, output
@@ -247,8 +247,8 @@ async def test_alias_stream_and_cache(storage):
 
 @pytest.mark.parametrize("error", ["chat_storage_limit", "chat_storage_unavailable"])
 async def test_stream_storage_failure(storage, monkeypatch, error):
-    import stored_chats
     from sqlalchemy.exc import SQLAlchemyError
+    from storage import stored_chats
 
     await seed(storage, Policy())
 
@@ -274,7 +274,7 @@ async def test_stream_storage_failure(storage, monkeypatch, error):
 def test_stream_assembly():
     from types import SimpleNamespace
 
-    from stored_chats import Recording
+    from storage.stored_chats import Recording
 
     recording = Recording(None, SimpleNamespace(id="chatcmpl-test"), None)
 
@@ -354,7 +354,7 @@ async def test_storage_does_not_delay_first_chunk(storage):
 
 
 async def test_malformed_stored_chat_is_unavailable(storage):
-    import response_store
+    from storage import response_store
 
     await seed(storage, Policy())
     router = Router(storage, transport=httpx.MockTransport(provider([], "Hello")))

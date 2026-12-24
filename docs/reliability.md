@@ -8,7 +8,7 @@ Run the [checkout test commands](../README.md#deployment-and-tests) with Docker,
 
 ```sh
 bash scripts/check-python.sh
-shellcheck backend/runtime/*.sh scripts/*.sh scripts/ci/*.sh
+shellcheck backend/entrypoint.sh scripts/*.sh scripts/ci/*.sh
 bash scripts/check-monitoring.sh
 docker compose --env-file .env.example config --quiet
 kubectl kustomize deploy >/dev/null

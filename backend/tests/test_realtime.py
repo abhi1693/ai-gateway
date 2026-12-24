@@ -2,13 +2,13 @@ import asyncio
 import json
 from unittest.mock import AsyncMock
 
-import database as db
 import pytest
-import realtime
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from service import Router
+from inference.service import Router
+from protocols import realtime
 from starlette.websockets import WebSocketDisconnect
+from storage import database as db
 from test_costs import budget
 from test_embedding_providers import configure
 from test_routing import AUTH

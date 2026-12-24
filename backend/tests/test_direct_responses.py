@@ -130,9 +130,9 @@ async def test_no_implicit_downgrade(storage):
 async def test_direct_account(storage, monkeypatch):
     import time
 
-    import codex_chat
-    from pool import Account, Limits, Pool
-    from settings import Settings
+    from config.settings import Settings
+    from inference.pool import Account, Limits, Pool
+    from protocols import codex_chat
     from test_completions import metered
 
     account = Account("a", "ws://test", limits=Limits(False), checked=time.monotonic())

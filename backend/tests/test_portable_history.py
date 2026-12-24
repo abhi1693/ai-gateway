@@ -4,7 +4,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from response_store import expand_input
+from storage.response_store import expand_input
 from test_alias_execution import AUTH, make
 from test_aliases import A, B
 from test_native_api import OPENAI, output, setup_native, upstream

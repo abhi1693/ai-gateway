@@ -5,24 +5,23 @@ import io
 import json
 import time
 
-import codex_chat
-import content_files
-import database as db
 import httpx
-import job_store
 import pytest
-import replay_checks
-import routing
-from chat_protocol import image_output_blocks
-from evaluation import Trial
+from config.settings import OPENAI_BASE, Alias, Settings
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
+from inference import replay_checks, routing
+from inference.evaluation import Trial
+from inference.service import Router
+from media import content_files
 from PIL import Image
-from service import Router
-from settings import OPENAI_BASE, Alias, Settings
+from protocols import codex_chat
+from protocols.chat_protocol import image_output_blocks
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
+from storage import job_store
 from test_completions import AUTH, CHAT, gateway
 from test_openai_images import ASTRA, FLARE, TARGET, client, png, request
-from token_policy import Policy
 
 
 def fixture_image(color, fmt="PNG", size=(20, 12), *, animated=False):
@@ -529,7 +528,7 @@ def test_chat_and_codex_receive_ordered_media_and_reject_unavailable_options():
 async def test_codex_edit_turn_and_automatic_image_controls(ledger, tmp_path):
     from uuid import uuid4
 
-    from pool import Account, Limits, Pool
+    from inference.pool import Account, Limits, Pool
     from websockets.asyncio.server import serve
 
     returned = SOURCE.split(",")[1]

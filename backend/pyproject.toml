@@ -48,7 +48,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["runtime"]
+pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
@@ -56,10 +56,14 @@ asyncio_default_fixture_loop_scope = "function"
 strict = true
 warn_unreachable = true
 python_version = "3.14"
-mypy_path = "$MYPY_CONFIG_FILE_DIR/runtime"
+mypy_path = "$MYPY_CONFIG_FILE_DIR"
 explicit_package_bases = true
-exclude = ['(^|/)runtime/migrations/']
-files = ["runtime"]
+exclude = ['(^|/)migrations/']
+files = [
+    "gateway.py", "metadata_worker.py", "migrate.py", "manage.py", "catalog.py", "export_openapi.py",
+    "api", "caching", "catalog_sync", "completion_pipeline", "concurrency", "config", "costs", "identity", "inference", "jobs", "media", "model_registry",
+    "models", "observability", "price_feeds", "protocols", "providers", "storage",
+]
 
 # XlsxWriter ships inline annotations without a py.typed marker.
 [[tool.mypy.overrides]]
@@ -69,11 +73,11 @@ follow_untyped_imports = true
 [tool.black]
 target-version = ["py312"]
 line-length = 88
-force-exclude = '/runtime/migrations/'
+force-exclude = '/migrations/'
 
 [tool.isort]
 profile = "black"
 py_version = 312
 line_length = 88
 src_paths = [".."]
-extend_skip_glob = ["*/runtime/migrations/*"]
+extend_skip_glob = ["*/migrations/*"]

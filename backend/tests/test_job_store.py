@@ -2,17 +2,17 @@
 
 import time
 
-import database as db
 import httpx
-import job_store
 import pytest
-import workspace_jobs
+from api import workspace_jobs
 from fastapi import Depends, FastAPI, Request
-from job_runner import LostClaim
-from service import Router
+from identity.token_policy import Policy
+from inference.service import Router
+from jobs.job_runner import LostClaim
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
+from storage import job_store
 from test_routing import seed
-from token_policy import Policy
 
 
 @pytest.fixture

@@ -1,6 +1,7 @@
 """Behavior is scoped to the trusted provider, channel and exact model family."""
 
 import pytest
+from config.settings import OPENAI_BASE, OPENROUTER_BASE, Provider
 from models import Capabilities, Model
 from models.astra import Astra
 from models.codex import CodexModel
@@ -8,7 +9,6 @@ from models.gpt import GPT
 from models.gpt_image import GPTImage
 from models.search import SearchGPT
 from providers import definition
-from settings import OPENAI_BASE, OPENROUTER_BASE, Provider
 
 
 @pytest.mark.parametrize(

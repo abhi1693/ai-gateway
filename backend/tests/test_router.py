@@ -3,14 +3,14 @@ import json
 import time
 from unittest.mock import AsyncMock, Mock
 
-import database
 import pytest
+from config.settings import Settings
 from fastapi.testclient import TestClient
 from gateway import configure, gateway, health
-from pool import CONSUME, READ, Account, Limits, Pool
+from inference.pool import CONSUME, READ, Account, Limits, Pool
 from pydantic import ValidationError
-from settings import Settings
 from starlette.testclient import WebSocketDenialResponse
+from storage import database
 
 
 def quota(usage=100, wait=7200, credits=2):
@@ -276,7 +276,7 @@ async def test_direct_account_keeps_required_checks(case):
 
 
 async def test_direct_account_must_still_list_model_and_remain_available():
-    from pool import ModelMissing
+    from inference.pool import ModelMissing
 
     a = worker("a", quota())
     pool = Pool([a], None, False)
@@ -298,9 +298,9 @@ async def test_direct_account_must_still_list_model_and_remain_available():
 
 
 def test_subscription_budget_requires_fresh_matching_windows(monkeypatch):
-    from pool import quota_delay
+    from inference.pool import quota_delay
 
-    monkeypatch.setattr("pool.time.time", lambda: 1000)
+    monkeypatch.setattr("inference.pool.time.time", lambda: 1000)
     report = {
         "source": "subscription",
         "checked_at": 990,
@@ -341,9 +341,9 @@ async def test_relay_forwards_worker_json_as_text(binary: bool, ledger) -> None:
 
 
 async def test_device_login_without_home_discarded(storage, tmp_path, monkeypatch):
+    from api.subscriptions import Pending, Subscriptions
     from fastapi import HTTPException
     from gateway import Workers
-    from subscriptions import Pending, Subscriptions
 
     workers = Workers(tmp_path, storage)
     manager = Subscriptions(storage, workers)
@@ -368,7 +368,7 @@ async def test_device_login_without_home_discarded(storage, tmp_path, monkeypatc
 
 
 async def test_device_login_requires_home_before_connecting(monkeypatch):
-    import subscriptions
+    from api import subscriptions
 
     connect = Mock()
     monkeypatch.setattr(subscriptions, "connect", connect)
@@ -381,7 +381,7 @@ async def test_device_login_requires_home_before_connecting(monkeypatch):
 
 @pytest.mark.parametrize("invalid", [None, "login", "account"])
 async def test_device_login_worker_replies(tmp_path, monkeypatch, invalid):
-    import subscriptions
+    from api import subscriptions
 
     worker = AsyncMock()
     monkeypatch.setattr(subscriptions, "connect", Mock(return_value=worker))

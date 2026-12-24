@@ -10,14 +10,14 @@ import tracemalloc
 from collections import Counter
 from contextlib import asynccontextmanager
 
-import console
-import database as db
 import httpx
-import monitoring
-import telemetry
-from settings import MonitoringSettings
+from api import console
+from config.settings import MonitoringSettings
+from identity.token_policy import Policy, describe
+from observability import monitoring, telemetry
 from sqlalchemy import event, func, select, text
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_alias_execution import (
     AUTH,
     CHAT,
@@ -29,7 +29,6 @@ from test_alias_execution import (
     provider,
 )
 from test_routing import seed, update_alias
-from token_policy import Policy, describe
 
 
 @asynccontextmanager

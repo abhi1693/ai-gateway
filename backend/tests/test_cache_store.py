@@ -19,8 +19,8 @@ from caching.store import (
     VectorIndex,
     vector_candidates,
 )
+from config.settings import CachePolicy
 from pydantic import ValidationError
-from settings import CachePolicy
 
 
 def test_cache_settings_ignore_environment(monkeypatch):

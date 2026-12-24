@@ -1,13 +1,13 @@
 import base64
 from unittest.mock import AsyncMock
 
-import content_files
-import database as db
 import httpx
-import job_store
 import pytest
+from inference.service import Router
+from media import content_files
 from openai import AsyncOpenAI
-from service import Router
+from storage import database as db
+from storage import job_store
 from test_embedding_providers import configure
 from test_routing import AUTH, update_alias
 
@@ -56,7 +56,7 @@ async def test_video(storage, monkeypatch, service, model):
     raw = b"mock output"
     clip = content_files.media_part("mp4", base64.b64encode(raw).decode())
     generate = AsyncMock(return_value=(clip, {}) if service == "openai" else clip)
-    monkeypatch.setattr(service + "_video.generate", generate)
+    monkeypatch.setattr("media." + service + "_video.generate", generate)
     router = Router(storage, transport=httpx.MockTransport(send))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH

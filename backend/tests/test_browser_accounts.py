@@ -3,9 +3,9 @@
 import time
 from urllib.parse import parse_qs, urlsplit
 
-import database as db
-from browser_sessions import COOKIE, FLOW
+from identity.browser_sessions import COOKIE, FLOW
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_account import account, create, headers
 from test_workspace import ISSUER, ORIGIN, IdP, app
 

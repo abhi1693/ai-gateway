@@ -4,21 +4,19 @@ import asyncio
 import json
 import time
 
-import analytics
-import circuits
-import database as db
-import failover
 import httpx
-import job_store
-import monitoring
 import pytest
-from aggregates import Aggregate
-from chat_output import events
 from fastapi.testclient import TestClient
-from service import Router
+from identity.token_policy import Policy
+from inference import circuits, failover
+from inference.service import Router
+from observability import analytics, monitoring
+from observability.aggregates import Aggregate
+from protocols.chat_output import events
+from storage import database as db
+from storage import job_store
 from test_alias_execution import AUTH, CHAT, DATA, SCHEMA, TRACE, VALID, make, provider
 from test_aliases import ROOT, A, B, recorder, setup
-from token_policy import Policy
 
 ROUTE = {"strategy": "failover", "targets": [A, B]}
 SESSION = {"X-AI-Session": "private-session-id"}
@@ -94,7 +92,7 @@ def test_one_nonempty_or_invalid_choice_prevents_empty_response_retry(choice):
 def test_media_retry_policy(cause, options, expected):
     from types import SimpleNamespace
 
-    from settings import Alias
+    from config.settings import Alias
 
     alias = Alias(**ROUTE, **options)
     meter = SimpleNamespace(

@@ -6,10 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
-import openrouter_audio
 import pytest
+from media import openrouter_audio
+from observability.usage import Usage
 from test_speech import PCM, wav
-from usage import Usage
 
 
 def stream(*events, done=True):

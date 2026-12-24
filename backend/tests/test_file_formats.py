@@ -7,8 +7,8 @@ import json
 import zipfile
 from unittest.mock import Mock
 
-import file_worker as worker
 import pytest
+from media import file_worker as worker
 from PIL import Image
 from test_file_worker import mp4_box, video_track
 

@@ -5,13 +5,13 @@ from decimal import Decimal as D
 from types import SimpleNamespace
 
 import pytest
-from chat_output import capture_usage
 from costs import ledger
 from costs.catalog import catalog_pricing
 from costs.pricing import Pricing, conditions, decimal, price_book, usd
 from model_registry.schema import Price
+from observability.usage import Usage
+from protocols.chat_output import capture_usage
 from pydantic import ValidationError
-from usage import Usage
 
 
 def rate(
@@ -458,7 +458,7 @@ def test_capture_merges_media_and_cache_counters_across_stream_formats():
 
 
 def test_mixed_media_conditions_share_input_modes_without_copying_content():
-    import content_files
+    from media import content_files
 
     data = {
         "service_tier": "priority",

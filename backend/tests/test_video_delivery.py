@@ -6,12 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import httpx
-import openai_video as hosted
-import openrouter_video as native
 import pytest
-import video_delivery as delivery
+from media import openai_video as hosted
+from media import openrouter_video as native
+from media import video_delivery as delivery
+from media.video_delivery import VideoError
 from test_file_worker import mp4_box, video_track
-from video_delivery import VideoError
 
 CLIP = (
     mp4_box(b"ftyp", bytes(8))

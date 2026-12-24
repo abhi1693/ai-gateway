@@ -5,24 +5,23 @@ import json
 import logging
 import time
 
-import analytics
-import console
-import database as db
 import httpx
-import journal
-import monitoring
 import pytest
-import rollups
-import telemetry
-from auth import Login
+from api import console
+from api.workspace import workspace_app
+from catalog_sync.model_facts import SyncSettings
+from config.settings import MonitoringSettings
+from costs import journal
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from gateway import health
-from model_facts import SyncSettings
-from service import Router
-from settings import MonitoringSettings
+from identity.auth import Login
+from identity.token_policy import Policy
+from inference.service import Router
+from observability import analytics, monitoring, rollups, telemetry
 from sqlalchemy import delete, insert, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_alias_execution import SCHEMA, VALID, provider
 from test_routing import (
     AUTH,
@@ -35,8 +34,6 @@ from test_routing import (
     update_alias,
 )
 from test_workspace import ISSUER, ORIGIN, PROVIDER, IdP
-from token_policy import Policy
-from workspace import workspace_app
 
 BASE = "/api/workspace/monitoring"
 JOBS = "/api/workspace/logs"
@@ -759,7 +756,7 @@ def test_invalid_monitoring_config_is_rejected(config):
 def test_bounded_delivery_and_trace_queues_never_block(storage):
     from types import SimpleNamespace
 
-    from timeline import Timeline
+    from observability.timeline import Timeline
 
     observer = telemetry.Observer(
         storage,
@@ -796,7 +793,7 @@ def test_bounded_delivery_and_trace_queues_never_block(storage):
 def test_socket_sessions_and_gate_outcomes_are_separate_from_jobs(storage, ledger):
     from fastapi import WebSocket
     from gateway import relay
-    from pool import Pool
+    from inference.pool import Pool
     from test_router import quota, spends, worker
 
     observer = telemetry.Observer(storage, MonitoringSettings(metrics_token=""))
@@ -866,7 +863,7 @@ async def test_early_disconnect_is_counted_once(storage):
 
 
 def test_outcome_warnings_need_evidence_and_coverage():
-    from aggregates import Aggregate
+    from observability.aggregates import Aggregate
 
     baseline = (
         Aggregate()
@@ -955,7 +952,7 @@ async def test_five_minute_series_does_not_collapse_a_summarized_hour(storage):
 
 
 def test_private_page_mapping_and_repeated_lifespan(storage, monkeypatch, tmp_path):
-    import web
+    from api import web
 
     monkeypatch.setattr(web, "ROOT", tmp_path / "web")
     root = tmp_path / "web"

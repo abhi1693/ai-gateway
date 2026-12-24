@@ -1,15 +1,15 @@
 import json
 
 import httpx
-import job_store
 import pytest
-from service import Router
+from identity.token_policy import Policy
+from inference.service import Router
+from storage import job_store
 from test_alias_execution import AUTH
 from test_aliases import A, B
 from test_embedding_providers import configure
 from test_native_api import OPENAI, RESP, output, setup_native, upstream
 from test_routing import update_alias
-from token_policy import Policy
 
 BODY = {**RESP, "background": True}
 
@@ -110,8 +110,8 @@ async def test_cancel(storage):
 
 @pytest.mark.parametrize("model", ["a/m", "b/m", "test"])
 async def test_sdk_cancel_running(storage, model):
-    import database as db
     from openai import AsyncOpenAI
+    from storage import database as db
 
     await setup_native(storage)
     async with db.AsyncSession(storage) as session, session.begin():

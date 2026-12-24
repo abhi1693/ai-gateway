@@ -5,15 +5,15 @@ import shutil
 import time
 from pathlib import Path
 
-import database as db
 import httpx
-import insights
-import monitoring
 import pytest
-import rollups
+from catalog_sync import insights
+from catalog_sync.model_facts import SyncSettings, identity
+from config.settings import OPENAI_BASE, Provider, Settings
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from model_facts import SyncSettings, identity
+from identity.token_policy import Policy
+from inference.service import Router
 from model_registry import api, measurements, store
 from model_registry.__main__ import history, stats
 from model_registry.choices import model_choices
@@ -21,15 +21,14 @@ from model_registry.resolve import bindings
 from model_registry.review import preview
 from model_registry.schema import Facts, Offering, offering_id, stable_id
 from model_registry.sources import CatalogSettings, read_catalog, read_yaml
+from observability import monitoring, rollups
 from providers import BUILTINS, GROK_PROXY, definition
-from service import Router
-from settings import OPENAI_BASE, Provider, Settings
 from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_account import SCOPE, create
 from test_routing import AUTH, CHAT, DATA, seed
 from test_workspace import ISSUER, IdP, app
-from token_policy import Policy
 
 import catalog
 

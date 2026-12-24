@@ -7,19 +7,19 @@ import weakref
 from collections import Counter
 from types import SimpleNamespace
 
-import alias_graph
-import analytics
-import database as db
 import httpx
 import pytest
+from config.settings import Alias, Settings
 from costs.models import CostCall
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
+from inference import alias_graph
+from observability import analytics
 from pydantic import ValidationError
-from settings import Alias, Settings
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_alias_execution import AUTH, CHAT, DATA, PREVIEW, TRACE, make, provider, seed
-from token_policy import Policy
 
 A = {"connection": "a", "model": "m"}
 B = {"connection": "b", "model": "m"}

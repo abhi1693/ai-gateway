@@ -3,16 +3,16 @@
 import asyncio
 import json
 
-import database as db
 import httpx
 import pytest
 from costs.models import CostCall
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_alias_execution import AUTH, CHAT, DATA, TRACE, make, provider
 from test_aliases import NORMAL, ROOT, A, recorder, setup
-from token_policy import Policy
 
 ON = {"response": {"policy": "on"}}
 BRIEF = {"targets": [A], "cache": ON}
@@ -455,7 +455,7 @@ def enable_workspace(client):
 
 @pytest.mark.parametrize("stream", [True, False])
 async def test_response_cache_playground(storage, monkeypatch, stream):
-    import playground_store
+    from storage import playground_store
     from test_playground import CHATS, SEND, respond, signed_in, submission
 
     calls = []
@@ -586,7 +586,7 @@ async def test_response_cache_limit_and_policy_changes(storage):
 async def test_response_cache_replay_respects_spent_or_pending_token_budget(storage):
     import time
 
-    from token_policy import snapshot, window
+    from identity.token_policy import snapshot, window
 
     policy = Policy(budget=20, period="day")
     await setup(storage, {"test": BRIEF}, policy)
@@ -665,8 +665,7 @@ async def test_response_cache_lost_outer_send(storage, stream):
 
 
 async def test_response_cache_reporting_excludes_replays_from_model_samples(storage):
-    import analytics
-    import monitoring
+    from observability import analytics, monitoring
 
     await setup(storage, {"test": BRIEF})
     with TestClient(make(storage, provider([]))) as c:
@@ -860,7 +859,7 @@ async def test_response_cache_recheck_owner_before_publish(storage, monkeypatch)
 async def test_response_cache_waiter_cancel_and_leader_before_dispatch(
     storage, monkeypatch
 ):
-    from token_policy import Meter
+    from identity.token_policy import Meter
 
     await setup(storage, {"test": BRIEF})
     calls = []
@@ -1016,7 +1015,7 @@ async def test_response_cache_replace_driver_and_reject_replay(storage):
 
 
 async def test_response_cache_sends_bounded_status_metrics(storage):
-    from telemetry import Signals
+    from observability.telemetry import Signals
 
     signals = Signals()
     for status in ["HIT", "COALESCED", "MISS", "BYPASS", "REFRESH", "BAD-USER-DATA"]:
@@ -1302,7 +1301,7 @@ async def test_response_cache_cold_warm(storage):
 
 @pytest.mark.parametrize("nested", [False, True])
 async def test_response_cache_skips_performance_fallback(storage, monkeypatch, nested):
-    import routing
+    from inference import routing
 
     performance = {
         "targets": [A, {"connection": "b", "model": "n"}],

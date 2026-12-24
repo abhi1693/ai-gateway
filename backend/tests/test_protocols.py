@@ -1,7 +1,7 @@
 import pytest
+from config.settings import ANTHROPIC_BASE, OPENAI_BASE, Provider
 from protocols.output import OUTPUTS
 from protocols.registry import ADAPTERS, Native, parse, paths
-from settings import ANTHROPIC_BASE, OPENAI_BASE, Provider
 
 
 @pytest.mark.parametrize(
@@ -73,8 +73,8 @@ def test_rejects_options_outside_protocol(path, body):
 def test_responses_normalizes_parallel_tools_for_another_adapter():
     from copy import deepcopy
 
-    import claude_messages
-    from chat_protocol import _native_payload
+    from protocols import claude_messages
+    from protocols.chat_protocol import _native_payload
 
     schema = {"type": "object", "properties": {}}
     tool = {"type": "function", "name": "lookup", "strict": True, "parameters": schema}
@@ -122,7 +122,7 @@ def test_responses_normalizes_parallel_tools_for_another_adapter():
 
 
 def test_responses_history_without_new_tools():
-    from chat_protocol import _native_payload, validate_payload
+    from protocols.chat_protocol import _native_payload, validate_payload
 
     body = {
         "model": "m",
@@ -196,9 +196,9 @@ def test_parallel_calls_cannot_bypass_message_limit():
 async def test_responses_json_scheduling(monkeypatch, length, offloaded):
     import json
 
-    import async_work
-    import chat_protocol
+    from concurrency import async_work
     from fastapi import Request
+    from protocols import chat_protocol
     from protocols.output import deliver
 
     calls = []
@@ -237,8 +237,8 @@ async def test_responses_json_scheduling(monkeypatch, length, offloaded):
 async def test_protocol_rejects_missing_terminal_response(kind):
     import json
 
-    import grok_responses
     import httpx
+    from protocols import grok_responses
 
     event = json.dumps({"type": kind})
     upstream = httpx.Response(200, content=f"data: {event}\n\n")

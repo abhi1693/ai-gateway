@@ -1,14 +1,13 @@
 import json
 
-import batch_store
 import httpx
-import job_store
 import pytest
-from database import InferenceJob
 from fastapi import HTTPException
-from service import Router
+from identity.token_policy import Policy
+from inference.service import Router
+from storage import batch_store, job_store
+from storage.database import InferenceJob
 from test_routing import AUTH, DATA, seed, update_alias
-from token_policy import Policy
 
 PATH = "/v1/batches"
 
@@ -141,8 +140,8 @@ async def test_batch_atomic_cancel(storage):
 async def test_batch_limits_and_isolation(storage):
     import asyncio
 
-    import database as db
     from openai import AsyncOpenAI
+    from storage import database as db
 
     await seed(storage, Policy())
     async with db.AsyncSession(storage) as session, session.begin():
@@ -221,8 +220,8 @@ async def test_mixed_batch(storage):
 
 
 async def test_file_metadata(storage):
-    import database as db
     from openai import AsyncOpenAI
+    from storage import database as db
 
     await seed(storage, Policy())
     router = Router(storage)

@@ -1,0 +1,47 @@
+"""Reviewed provider information shared by listings and connection choices."""
+
+from ipaddress import ip_address
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from config.settings import Strict
+from pydantic import Field, field_validator
+
+Description = Annotated[str, Field(min_length=1, max_length=1500)]
+
+
+class Profile(Strict):
+    kind: Literal["direct", "host", "gateway", "local"]
+    description: Description
+    docs: str
+    homepage: str
+    status: str | None = None
+
+    @field_validator("docs", "homepage", "status")
+    @classmethod
+    def public_link(cls, value: str | None) -> str | None:
+        if value is not None:
+            url = urlsplit(value)
+            if (
+                url.scheme != "https"
+                or not url.hostname
+                or url.username is not None
+                or url.password is not None
+                or "\\" in value
+                or any(c.isspace() for c in value)
+                or not value.isprintable()
+            ):
+                raise ValueError("Invalid public link")
+            try:
+                address = ip_address(url.hostname)
+            except ValueError:
+                if "." not in url.hostname or url.hostname.endswith(
+                    (".localhost", ".internal", ".local", ".lan")
+                ):
+                    raise ValueError("Expected a public hostname") from None
+            else:
+                if not address.is_global:
+                    raise ValueError("Expected a public address")
+            if url.port not in (None, 443):
+                raise ValueError("Unexpected source port")
+        return value

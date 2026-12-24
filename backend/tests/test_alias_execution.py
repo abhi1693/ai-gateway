@@ -6,17 +6,19 @@ import json
 import logging
 import weakref
 
-import analytics
-import console
-import contracts
-import database as db
 import httpx
 import pytest
+from api import console
+from config.settings import Alias
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from service import Router
-from settings import Alias
+from identity.token_policy import Policy
+from inference.service import Router
+from observability import analytics
+from observability.usage import Usage
+from protocols import contracts
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_routing import (
     AUTH,
     CHAT,
@@ -27,8 +29,6 @@ from test_routing import (
     seed_intent,
     update_alias,
 )
-from token_policy import Policy
-from usage import Usage
 
 PREVIEW = CHAT + "/validate"
 DIRECT = {**DATA, "model": "a/m"}
@@ -474,7 +474,7 @@ def test_usage_settlement_across_utc_midnight(monkeypatch, count_request):
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
-    import token_policy
+    from identity import token_policy
 
     midnight = datetime(2026, 12, 2, tzinfo=UTC).timestamp()
     monkeypatch.setattr(token_policy, "time", SimpleNamespace(time=lambda: midnight))
@@ -495,7 +495,7 @@ def test_usage_settlement_across_utc_midnight(monkeypatch, count_request):
 def test_retry_after_uses_utc_calendar_boundaries():
     from datetime import UTC, datetime
 
-    from token_policy import until_reset
+    from identity.token_policy import until_reset
 
     for year, month, days in ((2024, 2, 29), (2025, 2, 28), (2026, 12, 31)):
         now = datetime(year, month, 1, 23, 59, 59, tzinfo=UTC).timestamp() + 0.5
@@ -661,8 +661,8 @@ async def test_shared_lease_and_release_across_replicas(storage):
 def test_execution_lease_covers_deadline(batch, deadline_ms, lease_seconds):
     from types import SimpleNamespace
 
-    from execution import Execution
     from fastapi import Request
+    from inference.execution import Execution
 
     request = Request(
         {
@@ -680,8 +680,8 @@ def test_execution_lease_covers_deadline(batch, deadline_ms, lease_seconds):
 def test_alias_budget_distinguishes_missing_usage_from_zero():
     from types import SimpleNamespace
 
-    from execution import Execution
     from fastapi import Request
+    from inference.execution import Execution
 
     request = Request(
         {"type": "http", "headers": [], "token_meter": SimpleNamespace(revision=1)}
@@ -823,7 +823,7 @@ async def test_circuit_breaker_does_not_block_another_member(storage):
 async def test_shared_connections_isolate_owner_revision_and_cookies(monkeypatch):
     from contextlib import AsyncExitStack
 
-    import endpoints
+    from providers import endpoints
 
     seen = []
 
@@ -901,9 +901,9 @@ async def test_preview_apply_export_and_conflict(storage, monkeypatch, capsys):
 
 
 def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(storage):
-    from auth import Login
+    from api.workspace import workspace_app
+    from identity.auth import Login
     from test_workspace import ISSUER, ORIGIN, PROVIDER, IdP
-    from workspace import workspace_app
 
     calls = []
     idp = IdP()
@@ -1104,7 +1104,7 @@ async def test_alias_only_token_permits_internal_classifier_and_evaluator(storag
 
 
 async def test_availability_shares_only_before_dispatch(storage, monkeypatch):
-    import routing
+    from inference import routing
     from sqlalchemy.ext.asyncio import AsyncConnection
 
     rev = await seed(storage, Policy())
@@ -1151,7 +1151,7 @@ async def test_availability_shares_only_before_dispatch(storage, monkeypatch):
 
 
 async def test_availability_retries_failed_checkout():
-    import routing
+    from inference import routing
 
     class Offline:
         attempts = 0
@@ -1173,8 +1173,8 @@ async def test_availability_retries_failed_checkout():
 async def test_concurrent_snapshot_refresh_coalesces_and_reads_current_quota(
     storage, monkeypatch
 ):
-    import routing
-    from token_policy import Meter
+    from identity.token_policy import Meter
+    from inference import routing
 
     rev = await seed(storage, Policy())
     async with AsyncSession(storage) as s:
@@ -1220,9 +1220,9 @@ async def test_codex_operation_budget_is_shared_across_attempts(
 ):
     import time
 
-    import codex_chat
-    from pool import Account, Limits, Pool
-    from settings import Settings
+    from config.settings import Settings
+    from inference.pool import Account, Limits, Pool
+    from protocols import codex_chat
 
     await seed(storage, Policy())
     config = Settings(
@@ -1646,7 +1646,7 @@ async def test_duplicate_request_fields_rejected_before_dispatch(storage):
 async def test_journal_recovers_stale_leases_but_preserves_rate_windows(storage):
     import time
 
-    import journal
+    from costs import journal
 
     now = time.time()
     await seed(storage, Policy())
@@ -1844,7 +1844,7 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
 
 
 async def test_alias_metadata_restricts_features_and_limits(storage, monkeypatch):
-    import routing
+    from inference import routing
 
     await seed(storage, Policy(aliases=["test"], models=["m"]))
     await update_alias(

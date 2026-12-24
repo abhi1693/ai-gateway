@@ -1,10 +1,10 @@
 import json
 
-import database as db
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import select
+from storage import database as db
 from test_alias_execution import AUTH, make
 from test_embedding_providers import configure
 from test_native_api import OPENAI, RESP, output, setup_native, upstream
@@ -196,9 +196,9 @@ async def test_input_pages(storage):
 
 
 async def test_snapshot_fields():
-    import response_store
     from fastapi import HTTPException
     from starlette.datastructures import QueryParams
+    from storage import response_store
 
     read = response_store.read_response
     legacy = b'{"id":"resp_old"}'
@@ -224,8 +224,8 @@ async def test_snapshot_fields():
 
 
 async def test_chain_across_connections(storage):
+    from inference.service import Router
     from openai import AsyncOpenAI
-    from service import Router
     from test_native_api import OPENAI_COUNT, events
 
     await setup_native(storage)
@@ -289,7 +289,7 @@ async def test_chain_across_connections(storage):
 
 
 async def test_continue_function_and_limits(storage):
-    from content_files import TEXT_LIMIT
+    from media.content_files import TEXT_LIMIT
 
     await setup_native(storage)
     calls = []

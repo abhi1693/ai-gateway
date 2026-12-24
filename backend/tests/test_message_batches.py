@@ -1,7 +1,7 @@
 import httpx
-import job_store
 import pytest
-from service import Router
+from inference.service import Router
+from storage import job_store
 from test_alias_execution import AUTH, Policy, provider, seed
 from test_embedding_providers import configure
 from test_native_api import output
@@ -160,7 +160,7 @@ async def test_provider(storage, service):
 
 
 async def test_token_isolation(storage):
-    import database as db
+    from storage import database as db
 
     await seed(storage, Policy())
     async with db.AsyncSession(storage) as session, session.begin():

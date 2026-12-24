@@ -3,16 +3,16 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import database as db
 import httpx
-import insights
-import measurements
 import metadata_worker as worker
 import pytest
+from catalog_sync import insights
+from catalog_sync.model_facts import SyncSettings, identity, native, number
 from fastapi import HTTPException
-from model_facts import SyncSettings, identity, native, number
+from observability import measurements
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 
 CONFIG = SyncSettings(metadata_public_sync=True)
 MODEL = "gpt-sample"
@@ -402,8 +402,8 @@ def test_schema_validation_is_local_and_bounded():
 
 
 async def test_google_resource_names_stay_intact():
-    from model_facts import public_id, reference_id
-    from settings import Provider
+    from catalog_sync.model_facts import public_id, reference_id
+    from config.settings import Provider
 
     from catalog import connection, http_models
 

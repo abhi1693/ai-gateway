@@ -5,13 +5,13 @@ import io
 import json
 import wave
 
-import database as db
 import httpx
 import pytest
 from costs.models import CostCall
 from fastapi.testclient import TestClient
 from openai import OpenAI
 from sqlmodel import select
+from storage import database as db
 from test_alias_execution import AUTH, Policy, make, seed
 from test_embedding_providers import configure
 from test_routing import update_alias
@@ -290,7 +290,7 @@ async def test_dual_speech_catalog_and_alias_policy(storage):
 
 
 def test_streaming_wav_skips_metadata_and_rejects_partial_frames():
-    from audio_delivery import finalize_wav
+    from media.audio_delivery import finalize_wav
 
     raw = streaming_wav()
     metadata = b"JUNK\x05\x00\x00\x00data!\x00"

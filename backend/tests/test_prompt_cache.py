@@ -4,18 +4,18 @@ import json
 import time
 from decimal import Decimal
 
-import database as db
 import httpx
-import insights
 import pytest
+from catalog_sync import insights
+from config.settings import OPENAI_BASE, OPENROUTER_BASE
 from costs.models import CostCall
 from fastapi.testclient import TestClient
-from settings import OPENAI_BASE, OPENROUTER_BASE
+from identity.token_policy import Policy
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_alias_execution import AUTH, CHAT, TRACE, make
 from test_aliases import setup
-from token_policy import Policy
 
 CLAUDE = "anthropic/claude-sonnet-4.5"
 GPT = "gpt-4o-mini"

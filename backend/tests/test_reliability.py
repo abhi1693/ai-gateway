@@ -4,12 +4,13 @@ import asyncio
 import json
 from asyncio import Event
 
-import database as db
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from identity.token_policy import Meter, Policy, describe
 from sqlalchemy.exc import OperationalError
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_alias_execution import (
     AUTH,
     CHAT,
@@ -23,7 +24,6 @@ from test_alias_execution import (
     seed,
     update_alias,
 )
-from token_policy import Meter, Policy, describe
 
 SINGLE = {**DATA, "model": "a/m"}
 TRACES = "/v1/traces"
@@ -438,7 +438,7 @@ async def test_inflight_revocation_and_rotation_cannot_strand_leases(storage, re
     ],
 )
 def test_equal_scores_have_stable_order_across_discovery_orders(strategy):
-    import routing
+    from inference import routing
     from test_routing import config, detail
 
     params = {
@@ -595,7 +595,7 @@ async def test_reread_answer_quota_after_slow_classifier(storage, exhausted):
 async def test_post_classifier_database_failure_is_not_logged_as_client_cancellation(
     storage, monkeypatch
 ):
-    from routing import Snapshots
+    from inference.routing import Snapshots
     from test_routing import classifier, seed_intent
 
     await seed_intent(storage, Policy())
@@ -624,10 +624,10 @@ async def reset_during_refresh(storage, ledger, change):
     import time
     from unittest.mock import AsyncMock
 
+    from config.settings import Settings
     from fastapi import FastAPI
-    from pool import CONSUME, READ, Account, Limits, Pool
-    from service import Router
-    from settings import Settings
+    from inference.pool import CONSUME, READ, Account, Limits, Pool
+    from inference.service import Router
     from test_router import quota
 
     await seed(storage, Policy())
@@ -676,8 +676,8 @@ async def test_reset_reservation_after_slow_quota_read(
 ):
     from unittest.mock import AsyncMock, MagicMock
 
-    import codex_chat
-    from pool import CONSUME, READ
+    from inference.pool import CONSUME, READ
+    from protocols import codex_chat
 
     api, account, actions = await reset_during_refresh(storage, ledger, change)
 
@@ -714,7 +714,7 @@ async def test_socket_revocation_during_quota_refresh_stops_reset_and_turn(
 ):
 
     import gateway
-    from pool import READ
+    from inference.pool import READ
 
     api, account, actions = await reset_during_refresh(storage, ledger, change)
     methods = []

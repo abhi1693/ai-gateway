@@ -4,15 +4,15 @@ import json
 from contextlib import AsyncExitStack
 from copy import deepcopy
 
-import claude_output
 import httpx
 import pytest
-from chat_output import public_result
 from openai import AsyncOpenAI
 from openai.types.responses import Response
+from protocols import claude_output
+from protocols.chat_output import public_result
 from protocols.completion import from_chat
 from protocols.registry import parse
-from upstream import ProviderCall
+from providers.upstream import ProviderCall
 
 
 def chat(content="hi", finish="stop", **extra):

@@ -4,11 +4,11 @@ import asyncio
 import time
 from unittest.mock import patch
 
-import database as db
+from identity.token_policy import Meter, Policy
 from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_routing import seed
-from token_policy import Meter, Policy
 
 
 async def read_window(storage):
@@ -26,7 +26,7 @@ async def meter_for(storage):
 async def test_exact_boundary_retry_and_continuation(storage):
     await seed(storage, Policy(rpm=2))
     meter = await meter_for(storage)
-    with patch("token_policy.time", wraps=time) as clock:
+    with patch("identity.token_policy.time", wraps=time) as clock:
         clock.time.return_value = 1000.25
         assert await meter.begin() is None
         clock.time.return_value = 1010.75
@@ -67,7 +67,7 @@ async def test_concurrent_last_slot_and_disabling_limit(storage):
 async def test_clock_skew_expires_entries_anywhere_in_window(storage):
     await seed(storage, Policy(rpm=2))
     meter = await meter_for(storage)
-    with patch("token_policy.time", wraps=time) as clock:
+    with patch("identity.token_policy.time", wraps=time) as clock:
         for stamp in (1010, 1000, 1060):
             clock.time.return_value = stamp
             assert await meter.begin() is None

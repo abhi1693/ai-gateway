@@ -3,10 +3,10 @@ import json
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
 from test_alias_execution import AUTH, CHAT, make, provider
 from test_native_api import output
 from test_routing import seed
-from token_policy import Policy
 
 PATH = "/v1/responses/compact"
 INPUT = [
@@ -97,7 +97,7 @@ async def test_sdk(storage):
     ],
 )
 async def test_providers(storage, service):
-    import database as db
+    from storage import database as db
     from test_embedding_providers import configure
 
     await configure(storage, service)
@@ -136,7 +136,7 @@ async def test_providers(storage, service):
 
 
 async def test_scope(storage):
-    import database as db
+    from storage import database as db
 
     await seed(storage, Policy())
     async with db.AsyncSession(storage) as session, session.begin():
@@ -226,7 +226,7 @@ async def test_compacted_preflight(storage):
 
 async def test_compact_saved_alias(storage):
     import openai
-    from service import Router
+    from inference.service import Router
 
     await seed(storage, Policy())
     calls = []
@@ -275,9 +275,9 @@ async def test_compact_saved_alias(storage):
 
 
 async def test_compact_background_scope(storage):
-    import database as db
-    import job_store
-    from service import Router
+    from inference.service import Router
+    from storage import database as db
+    from storage import job_store
     from test_native_api import OPENAI, RESP
 
     await seed(storage, Policy())

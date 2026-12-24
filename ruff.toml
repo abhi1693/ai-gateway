@@ -1,5 +1,5 @@
 target-version = "py312"
-extend-exclude = ["backend/runtime/migrations"]
+extend-exclude = ["backend/migrations"]
 
 [lint]
 # isort owns import grouping and ordering.

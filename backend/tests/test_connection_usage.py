@@ -4,9 +4,9 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import connection_usage as usage
 import pytest
-from pool import READ, Account
+from inference.pool import READ, Account
+from observability import connection_usage as usage
 
 
 @pytest.mark.parametrize(

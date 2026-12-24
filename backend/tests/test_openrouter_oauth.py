@@ -6,15 +6,15 @@ import json
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
-import database as db
 import httpx
 import pytest
+from api.workspace import workspace_app
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from provider_oauth import AuthorizationAttempts
+from identity.provider_oauth import AuthorizationAttempts
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_workspace import ISSUER, ORIGIN, IdP, Login
-from workspace import workspace_app
 
 LAN = "http://192.168.1.101:4501"
 ROOT = "/api/workspace/openrouter"

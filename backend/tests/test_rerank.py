@@ -121,7 +121,7 @@ async def test_rerank(storage, service, model):
     ],
 )
 def test_invalid_rankings(rows):
-    from rerank import normalize
+    from protocols.rerank import normalize
 
     with pytest.raises(ValueError):
         normalize({"results": rows}, {"documents": ["a", "b"], "top_n": 1}, None)

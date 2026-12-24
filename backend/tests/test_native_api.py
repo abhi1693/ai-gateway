@@ -2,16 +2,16 @@
 
 import json
 
-import database as db
 import httpx
 import pytest
 from costs.models import CostCall, CostPeriod
 from fastapi.testclient import TestClient
+from identity.token_policy import Policy
 from sqlmodel import select
+from storage import database as db
 from test_alias_execution import AUTH, make
 from test_costs import budget
 from test_routing import seed
-from token_policy import Policy
 
 OPENAI = "/v1/responses"
 CLAUDE = "/v1/messages"
