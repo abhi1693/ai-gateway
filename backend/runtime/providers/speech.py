@@ -1,6 +1,6 @@
 """Speech discovery and OpenAI-compatible transport defaults."""
 
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Protocol, override
 
 import httpx
 from models.capabilities import Capabilities
@@ -12,7 +12,13 @@ if TYPE_CHECKING:
     from token_policy import Meter
 
 
-class SpeechAdapter:
+class SpeechDecoder(Protocol):
+    async def speech_audio(
+        self, raw: bytes, mime: str, fmt: str, meter: "Meter | None"
+    ) -> bytes: ...
+
+
+class SpeechAdapter(SpeechDecoder):
     speech_prefixes: ClassVar[tuple[str, ...]] = ()
     speech_formats: ClassVar[tuple[str, ...]] = ("mp3", "wav")
     speech_options: ClassVar[tuple[str, ...]] = ()
@@ -125,6 +131,7 @@ class SpeechAdapter:
     ) -> dict[str, str]:
         return headers
 
+    @override
     async def speech_audio(
         self, raw: bytes, mime: str, fmt: str, meter: "Meter | None"
     ) -> bytes:

@@ -200,7 +200,7 @@ class Recording:
 
 
 def check(key: str) -> None:
-    if not re.fullmatch("chatcmpl-[0-9]{20}[0-9a-f]{32}", key):
+    if not re.fullmatch(r"(?a)chatcmpl-\d{20}[0-9a-f]{32}", key):
         raise HTTPException(404, "chat_completion_not_found")
 
 
@@ -232,7 +232,7 @@ def decode(row: Record) -> StoredChat:
 def page_options(params: Mapping[str, str]) -> tuple[str, int, dict[str, str]]:
     order = params.get("order", "asc")
     limit = params.get("limit", "20")
-    if order not in ("asc", "desc") or not re.fullmatch("[1-9][0-9]?|100", limit):
+    if order not in ("asc", "desc") or not re.fullmatch(r"(?a)[1-9]\d?|100", limit):
         raise HTTPException(400, "invalid_request")
     tags = {}
     for key, value in params.items():

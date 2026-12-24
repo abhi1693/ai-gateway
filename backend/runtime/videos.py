@@ -54,7 +54,7 @@ def prepare(fields: object) -> dict[str, Any]:
         if "seconds" in fields and "duration" in fields:
             raise ValueError
         seconds = fields.get("seconds", fields.get("duration"))
-        if isinstance(seconds, str) and re.fullmatch("[1-9][0-9]{0,3}", seconds):
+        if isinstance(seconds, str) and re.fullmatch(r"(?a)[1-9]\d{0,3}", seconds):
             seconds = int(seconds)
         if not content_files.video_duration(seconds):
             raise ValueError
@@ -64,7 +64,7 @@ def prepare(fields: object) -> dict[str, Any]:
         if (
             "aspect_ratio" in fields
             or not isinstance(size, str)
-            or not re.fullmatch("[1-9][0-9]{0,3}x[1-9][0-9]{0,3}", size)
+            or not re.fullmatch(r"(?a)[1-9]\d{0,3}x[1-9]\d{0,3}", size)
         ):
             raise ValueError
         w, h = map(int, size.split("x"))

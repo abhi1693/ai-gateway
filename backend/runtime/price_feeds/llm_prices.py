@@ -32,7 +32,7 @@ class LLMPrices(PairedFeed):
             model = row["id"]
             name = row.get("name", "")
             threshold, high = 0, False
-            if match := re.search(r" (≤|>)([1-9][0-9]{0,6})k$", name):
+            if match := re.search(r"(?a) (≤|>)([1-9]\d{0,6})k$", name):
                 threshold = int(match[2]) * 1000
                 high = match[1] == ">"
                 if high:

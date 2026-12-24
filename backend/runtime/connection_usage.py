@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from token_policy import Meter
 
 _SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1, "ms": 0.001}
-_DURATION_PART = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ms|[dhms])")
+_DURATION_PART = re.compile(r"(?a)(\d+(?:\.\d+)?)(ms|[dhms])")
 
 
 def reset_time(value: str, now: float) -> int | None:
@@ -38,7 +38,7 @@ def reset_time(value: str, now: float) -> int | None:
 
 
 def _header_count(value: str) -> int | None:
-    return int(value) if re.fullmatch("[0-9]{1,15}", value) else None
+    return int(value) if re.fullmatch(r"(?a)\d{1,15}", value) else None
 
 
 class UsageWindow(Strict):

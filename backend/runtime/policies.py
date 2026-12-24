@@ -374,7 +374,7 @@ def limits(alias: Alias | None) -> dict[str, int | float | bool | None]:
 def resolve(value: object, path: str) -> object:
     for piece in path.split("/")[1:]:
         key = piece.replace("~1", "/").replace("~0", "~")
-        if isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]{0,6}", key):
+        if isinstance(value, list) and re.fullmatch(r"(?a)0|[1-9]\d{0,6}", key):
             value = value[int(key)]
         elif isinstance(value, dict):
             value = value[key]

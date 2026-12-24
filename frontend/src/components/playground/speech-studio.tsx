@@ -135,6 +135,7 @@ function SpeechForm({
   );
   const [audio, setAudio] = useState<{
     url: string;
+    script: string;
     format: string;
     voice: string;
     speed: string;
@@ -189,7 +190,13 @@ function SpeechForm({
         { ...ctx.options, signal: controller.signal },
       );
       if (!controller.signal.aborted)
-        setAudio({ url: URL.createObjectURL(result), format, voice, speed });
+        setAudio({
+          url: URL.createObjectURL(result),
+          format,
+          voice,
+          speed,
+          script,
+        });
     } catch (e) {
       if (!controller.signal.aborted) notifyError(problem(e));
     } finally {
@@ -331,11 +338,25 @@ function SpeechForm({
             aria-label="Generated speech"
             controls
             src={audio.url}
-          />
+            onLoadedMetadata={({ currentTarget }) => {
+              const track = currentTarget.querySelector("track");
+              const duration = currentTarget.duration;
+              if (!track || !Number.isFinite(duration) || duration <= 0) return;
+              // Providers return the recording without word timings.
+              track.src = captionSource(audio.script, duration);
+              track.track.mode = "hidden";
+            }}
+          >
+            <track key={audio.url} kind="captions" label="Recording script" />
+          </audio>
           <a href={audio.url} download={"speech." + audio.format}>
             <Icon icon={Download} />
             Download {audio.format.toUpperCase()}
           </a>
+          <details>
+            <summary>Recording script</summary>
+            <p>{audio.script}</p>
+          </details>
           <small aria-live="polite">
             {manualPlay && "Playback didn’t start. Press Play to listen. "}
             Download before changing targets or leaving this view.
@@ -343,5 +364,27 @@ function SpeechForm({
         </div>
       )}
     </form>
+  );
+}
+
+// Providers supply one script for the entire recording.
+function captionSource(script: string, duration: number) {
+  const ms = Math.ceil(duration * 1000);
+  const time = [
+    Math.floor(ms / 3600000),
+    Math.floor(ms / 60000) % 60,
+    Math.floor(ms / 1000) % 60,
+  ]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+  const end = time + "." + String(ms % 1000).padStart(3, "0");
+  const text = script
+    .trim()
+    .replace(/\s+/g, " ")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;");
+  return (
+    "data:text/vtt;charset=utf-8," +
+    encodeURIComponent(`WEBVTT\n\n00:00:00.000 --> ${end}\n${text}\n\n`)
   );
 }

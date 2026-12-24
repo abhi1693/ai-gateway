@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 FEATURES = ("image_generation", "image_editing", "image_references", "image_mask")
-RATIO = r"^[1-9][0-9]{0,2}(\.[0-9]{1,3})?:[1-9][0-9]{0,2}(\.[0-9]{1,3})?$"
+RATIO = r"(?a)^[1-9]\d{0,2}(\.\d{1,3})?:[1-9]\d{0,2}(\.\d{1,3})?$"
 MAX_PIXELS = 32 * 1024**2
 
 

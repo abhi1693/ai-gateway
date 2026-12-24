@@ -137,6 +137,21 @@ async function run({ origin, workspace, cookies, job }) {
     assert(player.y >= 0 && player.y + player.height <= 844);
     await capture("speech-mobile", 390, 844);
     await capture("speech");
+    const recording = p.locator(".pg-recording");
+    await get("textbox", "Script").fill("Next draft");
+    await recording.locator("summary").click();
+    assert.equal(
+      await recording.locator("details p").innerText(),
+      "Hello world",
+    );
+    assert.equal(
+      await recording
+        .locator("audio")
+        .evaluate((el) => el.textTracks[0].cues[0].text),
+      "Hello world",
+    );
+    await recording.locator("summary").click();
+    await get("textbox", "Script").fill("Hello world");
     const audio = p.locator(".pg-recording audio");
     await audio.evaluate((el) => {
       el.play = () =>

@@ -43,7 +43,7 @@ def directives(headers: Headers, playground_bypass: bool = False) -> Options:
     directive = single("x-ai-cache", {"bypass", "refresh"})
     ttl = single("x-ai-cache-ttl")
     if ttl is not None and (
-        not re.fullmatch("[0-9]{1,5}", ttl) or not 1 <= int(ttl) <= 86400
+        not re.fullmatch(r"(?a)\d{1,5}", ttl) or not 1 <= int(ttl) <= 86400
     ):
         raise HTTPException(400, "invalid_cache_ttl")
     controls = {

@@ -86,7 +86,7 @@ def context_bounds(
     # The numeric map alone doesn't say which side includes the boundary.
     # Portkey labels both < / >= and <= / > pairs.
     low = mapping["0"]
-    match = re.fullmatch(r"(lt|lte)-([1-9][0-9]{0,6})k", low)
+    match = re.fullmatch(r"(?a)(lt|lte)-([1-9]\d{0,6})k", low)
     if not match:
         raise ValueError("Unsupported context selector")
     size = int(match[2]) * 1000
@@ -183,7 +183,7 @@ class Portkey(PairedFeed):
             if not blocks:
                 continue
             threshold, high = 0, False
-            if match := re.fullmatch(r"(.+)-(lte|gt)-([1-9][0-9]{0,6})k", model):
+            if match := re.fullmatch(r"(?a)(.+)-(lte|gt)-([1-9]\d{0,6})k", model):
                 if "context_tier_map" in row.get("custom_pricing", {}):
                     continue
                 model, high, threshold = (

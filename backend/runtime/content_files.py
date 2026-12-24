@@ -259,7 +259,7 @@ def media_part(ext: str, encoded: str) -> dict[str, Any]:
 def video_ratio(value: object) -> TypeGuard[str]:
     return (
         isinstance(value, str)
-        and re.fullmatch(r"[1-9][0-9]{0,3}:[1-9][0-9]{0,3}", value) is not None
+        and re.fullmatch(r"(?a)[1-9]\d{0,3}:[1-9]\d{0,3}", value) is not None
     )
 
 
@@ -298,7 +298,7 @@ def image_options(data: dict[str, Any], formats: list[str]) -> tuple[int, int]:
         or options.get("action", "generate") not in ("generate", "edit")
         or not isinstance(options.get("size", "auto"), str)
         or not re.fullmatch(
-            r"auto|[1-9][0-9]{1,3}x[1-9][0-9]{1,3}", options.get("size", "auto")
+            r"(?a)auto|[1-9]\d{1,3}x[1-9]\d{1,3}", options.get("size", "auto")
         )
         or options.get("quality", "auto")
         not in ("auto", "low", "medium", "high", "xhigh", "max")

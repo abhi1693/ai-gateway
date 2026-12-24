@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol, override
 
 import httpx
 from async_work import decode
@@ -41,7 +41,13 @@ class EmbeddingExchange:
     original: Payload
 
 
-class EmbeddingAdapter(ABC):
+class VectorDiscovery(Protocol):
+    async def supplemental_vectors(
+        self, client: httpx.AsyncClient, provider: Provider, models: dict[str, str]
+    ) -> set[str]: ...
+
+
+class EmbeddingAdapter(VectorDiscovery, ABC):
     """The default wire format is OpenAI-compatible. Subclasses override differences."""
 
     embeddings: ClassVar[bool] = True
@@ -78,6 +84,7 @@ class EmbeddingAdapter(ABC):
             pass
         return dict.fromkeys(ids, "listed")
 
+    @override
     async def supplemental_vectors(
         self, client: httpx.AsyncClient, provider: Provider, models: dict[str, str]
     ) -> set[str]:

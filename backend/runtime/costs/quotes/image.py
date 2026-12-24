@@ -14,7 +14,7 @@ class ImageQuote(MediaQuote):
         price = rate_amount(rate["usd"])
         if rate["unit"] == "megapixel":
             size = self.options.get("resolution", "")
-            if not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
+            if not re.fullmatch(r"(?a)[1-9]\d{0,4}x[1-9]\d{0,4}", size):
                 raise Unavailable("resolution")
             w, h = map(int, size.split("x"))
             price *= Decimal(w * h) / 1_000_000

@@ -15,7 +15,7 @@ def api(path):
 
 def verify_tag(tag, ref, version):
     if not re.fullmatch(
-        r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?",
+        r"(?a)v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?",
         tag,
     ):
         raise ValueError("Expected a v-prefixed semantic version")

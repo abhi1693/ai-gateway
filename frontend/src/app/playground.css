@@ -1023,6 +1023,11 @@
 .pg-recording small {
   color: var(--muted);
 }
+.pg-recording details p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pg-recording details,
 .pg-recording > small {
   grid-column: 1/-1;
 }

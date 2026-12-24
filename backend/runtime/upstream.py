@@ -702,7 +702,7 @@ class ProviderCall:
                 status,
                 "provider_rejected_request",
                 int(delay)
-                if status == 429 and re.fullmatch("[0-9]{1,8}", delay)
+                if status == 429 and re.fullmatch(r"(?a)\d{1,8}", delay)
                 else None,
                 provider_status=status,
                 provider_error=detail,

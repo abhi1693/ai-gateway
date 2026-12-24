@@ -2,7 +2,7 @@
 
 from collections.abc import Container
 from dataclasses import dataclass, replace
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, Protocol, override
 
 import httpx
 from async_work import compute, decode
@@ -59,8 +59,13 @@ def image_facts(info: dict[str, object], caps: Capabilities) -> None:
     ).model_dump()
 
 
+class AccessCheck(Protocol):
+    async def check_access(self, response: httpx.Response) -> None: ...
+
+
 @dataclass(frozen=True)
 class Definition(
+    AccessCheck,
     EmbeddingAdapter,
     SpeechAdapter,
     TranscriptionAdapter,
@@ -234,6 +239,7 @@ class Definition(
             "extraction",
         )
 
+    @override
     async def check_access(self, response: httpx.Response) -> None:
         response.raise_for_status()
 

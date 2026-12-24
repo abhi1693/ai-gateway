@@ -30,7 +30,7 @@ async def page[T: Resource](
     raw_limit = params.get("limit", str(min(50, maximum)))
     if (
         order not in ("asc", "desc")
-        or not re.fullmatch("[1-9][0-9]{0,4}", raw_limit)
+        or not re.fullmatch(r"(?a)[1-9]\d{0,4}", raw_limit)
         or int(raw_limit) > maximum
     ):
         raise HTTPException(400, "invalid_request")
@@ -75,7 +75,7 @@ def item_page(
     limit = params.get("limit", "20")
     if (
         order not in ("asc", "desc")
-        or not re.fullmatch("[1-9][0-9]?|100", limit)
+        or not re.fullmatch(r"(?a)[1-9]\d?|100", limit)
         or set(params) - {"order", "limit", "after"}
     ):
         raise HTTPException(400, f"invalid_{kind}_request")

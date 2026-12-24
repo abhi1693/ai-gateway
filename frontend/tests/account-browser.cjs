@@ -174,7 +174,7 @@ async function run({ origin, cookies, first }) {
     await p
       .getByRole("searchbox", { name: "Search models" })
       .fill("gpt-image-2");
-    await p.getByRole("heading", { name: /^[0-9]+ models?$/ }).waitFor();
+    await p.getByRole("heading", { name: /^\d+ models?$/ }).waitFor();
     const imageModel = link("GPT Image 2");
     const logo = imageModel
       .locator("xpath=ancestor::td")

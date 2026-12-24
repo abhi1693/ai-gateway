@@ -70,6 +70,10 @@ async def test_video(storage, monkeypatch, service, model):
             "size": "1280x720",
             "seconds": "4",
         }
+        oversized = await c.post(
+            PATH, json={**body, "prompt": "x" * content_files.TEXT_LIMIT}
+        )
+        assert oversized.status_code == 413
         assert (await c.post(PATH, json={**body, "seconds": False})).status_code == 400
         res = await c.post(
             PATH,

@@ -201,7 +201,7 @@ def install(
     async def listing(request: Request) -> JSONResponse:
         params = request.query_params
         limit = params.get("limit", "20")
-        if not re.fullmatch("[1-9][0-9]?|100", limit) or (
+        if not re.fullmatch(r"(?a)[1-9]\d?|100", limit) or (
             "before_id" in params and "after_id" in params
         ):
             return failure(400, "invalid_request")
