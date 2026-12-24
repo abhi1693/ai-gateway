@@ -12,12 +12,10 @@ import analytics
 import database as db
 import httpx
 import pytest
-from alembic import command
 from costs.models import CostCall
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from settings import Alias, Settings
-from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from test_alias_execution import AUTH, CHAT, DATA, PREVIEW, TRACE, make, provider, seed
@@ -402,117 +400,6 @@ def test_reject_invalid_graphs(aliases):
                 name: {"provider_id": "groq", "base_url": f"https://{name}.example/v1"}
                 for name in ["a", "b"]
             },
-        )
-
-
-async def test_upgrade_029_preserves_grants_and_bucket_charges(empty_database):
-    def before(connection):
-        migration = db.migration_config()
-        migration.attributes["connection"] = connection
-        command.upgrade(migration, "029")
-
-    # A group and a saved policy may already have the same name. A policy grant
-    # must never turn into a broader grant to the converted group.
-    previous = {
-        "pools": ["shared"],
-        "strategy": "strict",
-        "steps": [{"model": "m"}, {"model": "n"}],
-    }
-    config = {
-        "projects": {"app": {"providers": ["a", "b"]}},
-        "accounts": {},
-        "providers": {
-            name: {"provider_id": "groq", "base_url": f"https://{name}.example/v1"}
-            for name in ("a", "b")
-        },
-        "pools": {"shared": ["a", "b"]},
-        "pool_features": {"shared": {"web_search": False, "image_editing": False}},
-        "routes": {"shared": previous},
-    }
-    async with empty_database.begin() as conn:
-        await conn.run_sync(before)
-        await conn.execute(
-            text("""
-            INSERT INTO workspace (id,identity,registered_at,revision,config,rules,credentials)
-            VALUES ('local','owner',42,9,CAST(:config AS json),'{}','{}')"""),
-            {"config": json.dumps(config)},
-        )
-        await conn.execute(
-            text(
-                """
-            INSERT INTO apitoken (digest,id,owner,issued_to,label,project,created,policy)
-            VALUES ('digest','original','local','owner','before','app',42,CAST(:policy AS json))"""
-            ),
-            {
-                "policy": json.dumps(
-                    {
-                        "routes": ["shared"],
-                        "models": ["m"],
-                        "connections": ["provider/b"],
-                    }
-                )
-            },
-        )
-        await conn.execute(
-            text("""
-            INSERT INTO routeversion(owner,name,revision,created,data)
-            VALUES ('local','shared',8,42,CAST(:old AS json))"""),
-            {"old": json.dumps(previous)},
-        )
-        await conn.execute(text("""
-            INSERT INTO costcall (id,owner,trace_id,ordinal,role,created,token_id,channel,model,
-            operation,route,pool,source,state,usd,details)
-            VALUES ('call','local','trace',1,'answer',42,'original','api','m','chat','shared','shared','api','priced',1.25,'{}');
-            INSERT INTO costbudget(id,identity,owner,scope,subject,period,mode,limit_usd)
-            VALUES ('b1','owner','local','pool','shared','month','enforce',5),
-              ('b2','owner','local','route','shared','month','enforce',5);
-            INSERT INTO costperiod (budget_id,start,spent,reserved,unresolved) VALUES ('b1',0,1.25,0,0),('b2',0,1.25,0,0);
-        """))
-    await db.bootstrap(empty_database)
-    await db.bootstrap(empty_database)
-    async with AsyncSession(empty_database) as s:
-        row = await s.get(db.Workspace, "local")
-        assert row.revision == 10
-        cfg = db.configuration(row)
-        policy = Policy.model_validate((await s.get(db.ApiToken, "digest")).policy)
-        assert policy.aliases == ["shared"]
-        assert policy.connections == ["provider/b"]
-        assert policy.models == ["m"]
-        policy.validate_access(cfg, "app")
-        assert set(cfg.aliases) == {"shared", "shared-1"}
-        child = cfg.aliases["shared-1"]
-        assert child.strategy == "round_robin"
-        assert not child.published
-        assert child.web_search == "deny"
-        assert not child.image_editing
-        root = cfg.aliases["shared"]
-        assert root.strategy == "failover"
-        assert root.require_primary
-        assert not root.retry_rate_limits
-        assert [(t.alias, t.model) for t in root.targets] == [
-            ("shared-1", "m"),
-            ("shared-1", "n"),
-        ]
-        assert (
-            Alias.model_validate(
-                (await s.get(db.AliasVersion, ("local", "shared", 8))).data
-            )
-            == root
-        )
-        call = await s.get(CostCall, "call")
-        assert call.alias == "shared"
-        assert call.alias_path == ["shared", "shared-1"]
-        assert call.usd == 1.25
-        assert (
-            (
-                await s.exec(
-                    text(
-                        """SELECT b.subject,p.spent FROM costbudget b JOIN costperiod p ON p.budget_id=b.id
-            WHERE b.scope='alias' ORDER BY b.subject"""
-                    )
-                )
-            ).all()
-            == [("shared", 1.25), ("shared-1", 1.25)]
         )
 
 

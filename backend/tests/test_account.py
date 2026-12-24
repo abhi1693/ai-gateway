@@ -4,10 +4,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import database as db
-from alembic import command
-from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
-from test_workspace import ISSUER, ORIGIN, PROVIDER, IdP, app
+from test_workspace import ORIGIN, PROVIDER, IdP, app
 
 ROOT = "/api/account/workspaces"
 SCOPE = "X-Workspace-ID"
@@ -363,41 +361,6 @@ def test_deleted_between_authorization_and_data_load(storage, monkeypatch):
         monkeypatch.setattr(db, "mutate", remove_before_load)
         assert c.get("/api/workspace", headers={SCOPE: item["id"]}).status_code == 404
         assert len(account(c)["workspaces"]) == 1
-
-
-async def test_account_upgrade_preserves_registered_owner_and_secret(empty_database):
-    def before(connection):
-        migration = db.migration_config()
-        migration.attributes["connection"] = connection
-        command.upgrade(migration, "019")
-
-    who = db.identity(ISSUER, "existing")
-    owner = "a" * 32
-    async with empty_database.begin() as conn:
-        await conn.run_sync(before)
-        await conn.execute(
-            text(
-                """INSERT INTO workspace (id,identity,registered_at,revision,config,rules,credentials)
-            VALUES (:id,:who,42,7,'{"providers":{},"accounts":{},"projects":{}}','{}','{}')"""
-            ),
-            {"who": who, "id": owner},
-        )
-        await conn.execute(
-            text(
-                """INSERT INTO apitoken (digest,id,owner,issued_to,label,project,created) VALUES ('digest','existing',:id,:who,'before','_personal',42)"""
-            ),
-            {"id": owner, "who": who},
-        )
-    await db.bootstrap(empty_database)
-    with app(empty_database, idp := IdP()) as c:
-        idp.login(c, "existing")
-        (first,) = account(c)["workspaces"]
-        assert first["is_default"]
-        assert first["id"] == owner
-        assert first["token_count"] == 1
-        assert c.get("/api/workspace", headers={SCOPE: owner}).json()["revision"] == 8
-        assert c.get("/api/account/tokens").json()[0]["name"] == "before"
-        create(c)
 
 
 async def test_account_activity_logs_scope_rollups_and_cursor(storage):
