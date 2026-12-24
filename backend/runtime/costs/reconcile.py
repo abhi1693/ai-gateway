@@ -313,6 +313,29 @@ async def compare(
     )
 
 
+async def _validate_statement(
+    s: AsyncSession, who: str, owner: str, body: Statement, now: int
+) -> None:
+    if (
+        body.start % totals.DAY
+        or body.end % totals.DAY
+        or body.start >= body.end
+        or body.end > now
+        or body.start < totals.calendar_floor(now)
+    ):
+        raise HTTPException(422, "Choose complete UTC days in the retained history.")
+    options = await subjects(s, who, owner)
+    if body.provider not in options["provider"]:
+        raise HTTPException(422, "Choose a recognized provider.")
+    if (
+        body.connection_id
+        and options["service"].get(body.connection_id) != body.provider
+    ):
+        raise HTTPException(
+            422, "Choose an account for this provider in the current workspace."
+        )
+
+
 @overload
 async def statements(engine: AsyncEngine, who: str, owner: str) -> list[Comparison]: ...
 @overload
@@ -342,26 +365,7 @@ async def statements(
             await s.delete(item)
             return None
         if body:
-            if (
-                body.start % totals.DAY
-                or body.end % totals.DAY
-                or body.start >= body.end
-                or body.end > now
-                or body.start < totals.calendar_floor(now)
-            ):
-                raise HTTPException(
-                    422, "Choose complete UTC days in the retained history."
-                )
-            options = await subjects(s, who, owner)
-            if body.provider not in options["provider"]:
-                raise HTTPException(422, "Choose a recognized provider.")
-            if (
-                body.connection_id
-                and options["service"].get(body.connection_id) != body.provider
-            ):
-                raise HTTPException(
-                    422, "Choose an account for this provider in the current workspace."
-                )
+            await _validate_statement(s, who, owner, body, now)
             item = CostStatement(
                 owner=owner,
                 provider=body.provider,

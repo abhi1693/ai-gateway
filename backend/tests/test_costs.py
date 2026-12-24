@@ -465,6 +465,16 @@ def test_workspace_receipts_corrections_controls(storage):
             "end": today,
             "usd": "4.50",
         }
+        for invalid in (
+            {"start": today - 1},
+            {"start": today},
+            {"end": today + 86400},
+            {"provider": "unknown-provider"},
+            {"connection_id": "missing-account"},
+        ):
+            rejected = c.post(root + "/statements", json={**statement, **invalid})
+            assert rejected.status_code == 422, rejected.text
+        assert c.get(root + "/statements").json() == []
         compare = c.post(root + "/statements", json=statement)
         assert compare.status_code == 201, compare.text
         assert D(compare.json()["difference"]) == D("4.5")

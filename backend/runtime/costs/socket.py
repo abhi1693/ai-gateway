@@ -176,11 +176,14 @@ class Socket:
             },
         )
 
+    async def _fail_request(self, request_id: object) -> None:
+        for active_thread, active_turn in self.active.copy().items():
+            if request_id == active_turn.request_id:
+                await self.finish(active_thread, "failed")
+
     async def handle(self, msg: dict[str, Any]) -> None:
         if "error" in msg and "method" not in msg:
-            for active_thread, active_turn in self.active.copy().items():
-                if msg.get("id") == active_turn.request_id:
-                    await self.finish(active_thread, "failed")
+            await self._fail_request(msg.get("id"))
             return
         params = msg.get("params") or {}
         thread = params.get("threadId")

@@ -101,6 +101,15 @@ def _predicate(key: str, field: str, value: str, params: dict[str, Any]) -> str:
     return field + "=:f_" + key
 
 
+def _exact_predicates(f: CostFilters, params: dict[str, Any]) -> list[str]:
+    clauses = []
+    for key in EXACT:
+        if value := getattr(f, key):
+            params["f_" + key] = value
+            clauses.append(key + "=:f_" + key)
+    return clauses
+
+
 def where(f: CostFilters, params: dict[str, Any], *, raw: bool) -> str:
     clauses = []
     for key, expr in DIMS.items():
@@ -112,10 +121,7 @@ def where(f: CostFilters, params: dict[str, Any], *, raw: bool) -> str:
         field = f"({expr})" if raw else f'"{key}"'
         clauses.append(_predicate(key, field, value, params))
     if raw:
-        for key in EXACT:
-            if value := getattr(f, key):
-                params["f_" + key] = value
-                clauses.append(key + "=:f_" + key)
+        clauses.extend(_exact_predicates(f, params))
     return " AND ".join(clauses) or "true"
 
 

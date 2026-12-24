@@ -73,6 +73,32 @@ def reviewed_rates(contract: Contract | None, at: float) -> tuple[Rate, ...]:
     return ()
 
 
+def _provider_rates(
+    contract: Contract | None, insight: dict[str, Any]
+) -> Iterable[Rate]:
+    public = insight.get("public_prices")
+    for direction in PRICE_FIELDS:
+        key = direction + "_usd"
+        source = insight.get("sources", {}).get(key)
+        value = insight.get("values", {}).get(key)
+        if (
+            value is None
+            or source in insight.get("stale", ())
+            or (public and source == public["source"])
+            or (source == "Registry" and contract)
+        ):
+            continue
+        if decimal(value) is not None:
+            yield {
+                "medium": "text",
+                "direction": direction,
+                "unit": "request" if direction == "request" else "token",
+                "usd": value,
+                "source": source or "Provider",
+                "checked": insight.get("times", {}).get(source),
+            }
+
+
 def price_book(
     contract: Contract | None, insight: dict[str, Any], at: float
 ) -> list[Rate]:
@@ -94,28 +120,7 @@ def price_book(
             if r.get("tier"):
                 snapshot["variant"] = True
             rows.append(snapshot)
-    for direction in PRICE_FIELDS:
-        key = direction + "_usd"
-        source = insight.get("sources", {}).get(key)
-        value = insight.get("values", {}).get(key)
-        if (
-            value is None
-            or source in insight.get("stale", ())
-            or (public and source == public["source"])
-            or (source == "Registry" and contract)
-        ):
-            continue
-        if decimal(value) is not None:
-            rows.append(
-                {
-                    "medium": "text",
-                    "direction": direction,
-                    "unit": "request" if direction == "request" else "token",
-                    "usd": value,
-                    "source": source or "Provider",
-                    "checked": insight.get("times", {}).get(source),
-                }
-            )
+    rows.extend(_provider_rates(contract, insight))
     rows.extend(
         {**r, "source": "Override", "checked": insight.get("times", {}).get("Override")}
         for r in (insight.get("overrides") or {}).get("rates") or []

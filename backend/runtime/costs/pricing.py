@@ -49,6 +49,13 @@ __all__ = [
 _REPORTERS = {p.id: p for p in BUILTINS if isinstance(p, ReportedBilling)}
 
 
+def _count_media(data: dict[str, Any], options: dict[str, Any]) -> None:
+    for part in content_files.message_parts(data):
+        medium = content_files.INPUT_MODES.get(part.get("type", ""))
+        if medium is not None and (count_key := MEDIA_COUNTS.get(medium)):
+            options[count_key] = options.get(count_key, 0) + 1
+
+
 def conditions(data: dict[str, Any], protocol: str | None) -> dict[str, Any]:
     """Only allowlisted options and counts. Never copy the request into a receipt."""
     image = data["image"] if isinstance(data.get("image"), dict) else {}
@@ -65,10 +72,7 @@ def conditions(data: dict[str, Any], protocol: str | None) -> dict[str, Any]:
         options["search"] = True
     if type(duration := video.get("duration")) is int and duration > 0:
         options["duration"] = duration
-    for part in content_files.message_parts(data):
-        medium = content_files.INPUT_MODES.get(part.get("type", ""))
-        if medium is not None and (count_key := MEDIA_COUNTS.get(medium)):
-            options[count_key] = options.get(count_key, 0) + 1
+    _count_media(data, options)
     if protocol == "openai_hosted":
         options["hosted"] = True
     if protocol in ("openai_images", "openrouter_images"):
@@ -203,6 +207,21 @@ class Pricing(QuoteCalculator):
             )
         return self.calculate(units, interrupted=interrupted)
 
+    def _non_metered_receipt(
+        self, c: dict[str, int], details: dict[str, Any], interrupted: bool
+    ) -> Receipt:
+        internal = [r for r in self.rates if r.get("source") == "Override"]
+        if self.channel == "local" and internal:
+            bill = Pricing(
+                "api", None, self.operation, internal, self.options, self.day
+            ).calculate(c, interrupted=interrupted)
+            details.update(bill.details, basis="Local allocation")
+            if bill.state in COMPLETE:
+                details["internal_usd"] = money(bill.amount)
+        else:
+            details = {"basis": self.channel, "units": c}
+        return Receipt(self.channel, None, details)
+
     def calculate(self, c: dict[str, int], *, interrupted: bool = False) -> Receipt:
         details: dict[str, Any] = {
             "units": c,
@@ -215,17 +234,7 @@ class Pricing(QuoteCalculator):
         if self.host:
             details["host"] = self.host
         if self.channel in NON_METERED:
-            internal = [r for r in self.rates if r.get("source") == "Override"]
-            if self.channel == "local" and internal:
-                bill = Pricing(
-                    "api", None, self.operation, internal, self.options, self.day
-                ).calculate(c, interrupted=interrupted)
-                details.update(bill.details, basis="Local allocation")
-                if bill.state in COMPLETE:
-                    details["internal_usd"] = money(bill.amount)
-            else:
-                details = {"basis": self.channel, "units": c}
-            return Receipt(self.channel, None, details)
+            return self._non_metered_receipt(c, details, interrupted)
         if self.reported is not None:
             details["basis"] = self.basis
             state = "reported" if self.reported else "free"

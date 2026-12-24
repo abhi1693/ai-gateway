@@ -191,6 +191,12 @@ class _UsageCharges:
             return bool(self.options.get(MEDIA_COUNTS[medium]))
         return medium == self.operation and not self.options.get("hosted")
 
+    def _missing_media_breakdown(self, medium: str, side: str, required: bool) -> bool:
+        if not required or not self._expects_media(medium, side):
+            return False
+        self.missing.append(f"Missing {medium} {side} breakdown")
+        return True
+
     def _media_tokens(
         self, side: str, tokens: int | None, cache: int, require_media_breakdown: bool
     ) -> tuple[int | None, int] | None:
@@ -207,9 +213,9 @@ class _UsageCharges:
                 cache -= cached
                 continue
             if not part:
-                if require_media_breakdown and self._expects_media(medium, side):
-                    self.missing.append(f"Missing {medium} {side} breakdown")
-                    unclassified = True
+                unclassified |= self._missing_media_breakdown(
+                    medium, side, require_media_breakdown
+                )
                 continue
             if cached > cache or cached > part:
                 self.missing.append("Invalid cached media breakdown")

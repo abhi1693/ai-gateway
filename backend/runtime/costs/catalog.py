@@ -31,14 +31,9 @@ def _prices_at(book: QuoteCalculator, inputs: int) -> dict[str, str]:
     return result
 
 
-def catalog_pricing(
-    book: QuoteCalculator, context: int | None = None, *, provider_search: bool = True
-) -> dict[str, Any] | None:
-    """Publish only fields priced across all reachable prompt lengths."""
-    if book.operation == "embedding" and book.channel in NON_METERED:
-        return {"prompt": "0"}
-    if book.channel in NON_METERED:
-        return {"prompt": "0", "completion": "0"}
+def _price_tiers(
+    book: QuoteCalculator, context: int | None
+) -> list[tuple[int, dict[str, str]]]:
     boundaries = {1}
     for rate in book.rates:
         if rate.get("min_context"):
@@ -50,6 +45,18 @@ def catalog_pricing(
         for n in sorted(boundaries)
         if not context or n <= context
     ]
+    return tiers
+
+
+def catalog_pricing(
+    book: QuoteCalculator, context: int | None = None, *, provider_search: bool = True
+) -> dict[str, Any] | None:
+    """Publish only fields priced across all reachable prompt lengths."""
+    if book.operation == "embedding" and book.channel in NON_METERED:
+        return {"prompt": "0"}
+    if book.channel in NON_METERED:
+        return {"prompt": "0", "completion": "0"}
+    tiers = _price_tiers(book, context)
     # A missing tier cannot be expressed as a fallback to the base price.
     common = set.intersection(*(set(prices) for _, prices in tiers))
     if book.operation == "embedding":
