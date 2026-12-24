@@ -201,7 +201,7 @@ async def test_readiness_tracks_restored_schema_and_drain(storage):
         assert client.get("/readyz").status_code == 200
         async with storage.begin() as conn:
             head = await conn.scalar(text("SELECT version_num FROM alembic_version"))
-            await conn.execute(text("UPDATE alembic_version SET version_num='010'"))
+            await conn.execute(text("UPDATE alembic_version SET version_num='stale'"))
         assert client.get("/livez").status_code == 200
         assert client.get("/readyz").status_code == 503
         async with storage.begin() as conn:

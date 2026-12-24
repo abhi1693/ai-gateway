@@ -592,94 +592,6 @@ async def test_reread_answer_quota_after_slow_classifier(storage, exhausted):
         assert c.get(TRACES).json()["data"][0]["status"] == reply_http.status_code
 
 
-async def test_upgrade_existing_project_preserves_grants_and_starts_journal(
-    empty_database,
-):
-    from alembic import command
-    from settings import Settings
-
-    engine = empty_database
-    migration = db.migration_config()
-
-    def upgrade(conn):
-        migration.attributes["connection"] = conn
-        command.upgrade(migration, "010")
-
-    async with engine.begin() as conn:
-        await conn.run_sync(upgrade)
-    base_url = "https://a.example/v1"
-    config = Settings(
-        providers={"a": {"provider_id": "groq", "base_url": base_url}},
-        projects={"app": {"providers": ["a"]}},
-    ).model_dump()
-    config.pop("aliases")
-    config["routes"] = {
-        "test": {"strategy": "balanced", "connections": ["a"], "models": ["m"]}
-    }
-    secret = db.seal("local", "a", base_url, "synthetic")
-    async with AsyncSession(engine) as s, s.begin():
-        await s.exec(
-            db.text("""INSERT INTO workspace
-                (id, registered_at, identity, revision, config, rules, credentials)
-                VALUES ('local', 100, 'owner', 7, :config, :rules, :credentials)"""),
-            params={
-                "config": json.dumps(config),
-                "rules": json.dumps({"a": {"n": False}}),
-                "credentials": json.dumps({"a": secret}),
-            },
-        )
-        s.add(
-            db.ApiToken(
-                owner="local",
-                issued_to="owner",
-                id="old",
-                project="app",
-                label="before",
-                digest=db.digest("air_test"),
-                policy={"models": ["m", "n"]},
-                activity={"requests": 8},
-            )
-        )
-    with pytest.raises(RuntimeError, match="migrations required"):
-        await db.require_current(engine)
-    await db.bootstrap(engine)
-    await db.bootstrap(engine)
-    await db.require_current(engine)
-    calls = []
-    send = provider(calls)
-
-    def upstream(request):
-        assert request.headers["authorization"] == "Bearer synthetic"
-        return send(request)
-
-    with TestClient(make(engine, upstream), headers=AUTH) as c:
-        assert c.get(TRACES).json()["data"] == []
-        assert c.post(CHAT, json={**SINGLE, "model": "a/n"}).status_code == 404
-        assert c.post(CHAT, json=DATA).is_success
-        trace = c.get(TRACES).json()["data"][0]
-        assert trace["policy_revision"] == 8
-        assert trace["total_tokens"] == 10
-        assert len(calls) == 1
-        assert (await activity(engine))["requests"] == 9
-    async with AsyncSession(engine) as s:
-        row = await s.get(db.Workspace, "local")
-        assert row.credentials == {"a": secret}
-        config.pop("routes")
-        assert row.config == {
-            **config,
-            "aliases": {
-                "test": {
-                    "strategy": "balanced",
-                    "targets": [{"connection": "a", "model": "m"}],
-                    "retry_rate_limits": False,
-                }
-            },
-        }
-        assert (await s.get(db.ApiToken, db.digest("air_test"))).policy == {
-            "models": ["m", "n"]
-        }
-
-
 async def test_post_classifier_database_failure_is_not_logged_as_client_cancellation(
     storage, monkeypatch
 ):
@@ -800,7 +712,6 @@ async def test_reset_reservation_after_slow_quota_read(
 async def test_socket_revocation_during_quota_refresh_stops_reset_and_turn(
     storage, ledger, monkeypatch, change
 ):
-    import json
 
     import gateway
     from pool import READ

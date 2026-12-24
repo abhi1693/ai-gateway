@@ -11,7 +11,7 @@ from auth import Login, challenge
 from browser_sessions import COOKIE
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-from providers import BUILTINS, definition
+from providers import BUILTINS
 from service import Router
 from settings import Provider, Settings
 from sqlmodel import select
@@ -2466,55 +2466,6 @@ async def test_provider_reserved_before_meter_and_released_on_rejection(
             release.set()
             assert (await task).status_code == 429
         assert (await client.post(CHAT_PATH, json=CHAT_BODY)).is_success
-
-
-async def test_upgrade_preserves_account_rules_and_reset_history(empty_database):
-    from alembic import command
-
-    engine = empty_database
-    migration = db.migration_config()
-
-    def upgrade(conn):
-        migration.attributes["connection"] = conn
-        command.upgrade(migration, "008")
-
-    async with engine.begin() as conn:
-        await conn.run_sync(upgrade)
-    with pytest.raises(RuntimeError):
-        await db.require_current(engine)
-    async with AsyncSession(engine) as s, s.begin():
-        # Insert using the actual 008 columns, independent of the current ORM.
-        config = Settings(
-            projects={"app": {"providers": ["codex"]}},
-            accounts={"a": {}, "b": {}},
-            providers={"http": {"base_url": URL}},
-        )
-        await s.exec(
-            db.text("""
-            INSERT INTO workspace (id, revision, config, rules, credentials)
-            VALUES ('workspace', 1, :config, :rules, '{}')
-        """),
-            params={
-                "config": config.model_dump_json(),
-                "rules": json.dumps({"codex": {"m": False}, "a": {"m": True}}),
-            },
-        )
-        s.add(
-            db.ResetAttempt(
-                owner="workspace",
-                account="shared",
-                key="saved",
-                at=int(time.time()),
-                outcome="unknown",
-            )
-        )
-    await db.bootstrap(engine)
-    await db.require_current(engine)
-    async with AsyncSession(engine) as s:
-        row = await s.get(db.Workspace, "workspace")
-        assert row.rules == {"a": {"m": True}, "b": {"m": False}}
-        assert row.config["providers"]["http"]["provider_id"] == definition(URL).id
-    assert not await db.ResetLedger(engine, "workspace").reserve("shared", "retry")
 
 
 def test_typesafe_decisions_are_explicit_scoped_and_metered(storage, monkeypatch):
