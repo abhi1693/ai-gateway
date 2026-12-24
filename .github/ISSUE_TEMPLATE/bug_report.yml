@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a reproducible problem with AI Gateway
+title: "bug: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        For vulnerabilities, use [private vulnerability
+        reporting](https://github.com/abhi1693/ai-gateway/security/advisories/new).
+        Remove credentials and personal data from logs before posting.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "Release version or Git commit SHA"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Redact secrets, tokens, and personal data.

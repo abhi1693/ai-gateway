@@ -21,7 +21,10 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#python">Python example</a> ·
   <a href="#supported-providers">Supported providers</a> ·
-  <a href="#configuration-and-examples">Configuration and examples</a>
+  <a href="#configuration-and-examples">Configuration and examples</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="LICENSE">License</a>
 </p>
 
 Give your application a stable model name like `research`. Change the model behind it, add a fallback provider or set a spending limit without redeploying the app.
