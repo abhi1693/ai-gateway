@@ -67,6 +67,14 @@ def _unbilled_rejection(status: int, body: object) -> bool:
     )
 
 
+async def _error_bytes(response: httpx.Response) -> bytearray:
+    """Only a complete error body can establish usage or a rejection."""
+    raw = bytearray()
+    async for chunk in bounded(response, limit=65536):
+        raw.extend(chunk)
+    return raw
+
+
 async def error_details(
     response: httpx.Response, meter: "Meter|None", *, openai: bool
 ) -> dict[str, Any] | None:
@@ -78,19 +86,14 @@ async def error_details(
         "application/problem+json",
         "text/plain",
     ):
-        raw = bytearray()
         try:
             async with asyncio.timeout(1):
-                async for chunk in bounded(response):
-                    if len(raw) + len(chunk) > 65536:
-                        break
-                    raw.extend(chunk)
+                raw = await _error_bytes(response)
+                if mime == "text/plain":
+                    body = {"message": raw.decode("utf-8", errors="replace")}
                 else:
-                    if mime == "text/plain":
-                        body = {"message": raw.decode("utf-8", errors="replace")}
-                    else:
-                        body = await decode(raw, object_pairs_hook=unique_object)
-                        capture_usage(body, meter)
+                    body = await decode(raw, object_pairs_hook=unique_object)
+                    capture_usage(body, meter)
         except (TimeoutError, httpx.HTTPError, ValueError, RecursionError):
             pass
     if meter:
@@ -129,6 +132,24 @@ def _result_metadata(
     return result
 
 
+def _complete_message(
+    message: dict[str, Any], part: dict[str, Any], finish: object
+) -> dict[str, Any]:
+    for key in _MEDIA_FIELDS:
+        if part.get(key) is not None and part[key] != []:
+            message[key] = part[key]
+    if (
+        part.get("content") is None
+        and not any(message.get(key) for key in _MEDIA_FIELDS)
+        and not message.get("tool_calls")
+        and not part.get("refusal")
+        and finish not in _EMPTY_FINISH_REASONS
+    ):
+        raise ValueError
+    message.setdefault("role", "assistant")
+    return message
+
+
 def _public_message(
     part: object, finish: object, *, streaming: bool, allow_calls: bool = False
 ) -> dict[str, Any]:
@@ -152,19 +173,7 @@ def _public_message(
         message["tool_calls"] = calls
     if streaming:
         return message
-    for key in _MEDIA_FIELDS:
-        if part.get(key) is not None and part[key] != []:
-            message[key] = part[key]
-    if (
-        part.get("content") is None
-        and not any(message.get(key) for key in _MEDIA_FIELDS)
-        and not message.get("tool_calls")
-        and not part.get("refusal")
-        and finish not in _EMPTY_FINISH_REASONS
-    ):
-        raise ValueError
-    message.setdefault("role", "assistant")
-    return message
+    return _complete_message(message, part, finish)
 
 
 def _public_choices(
@@ -219,6 +228,15 @@ def public_result(
     return result
 
 
+def _event_payload(line: bytes) -> bytes | None:
+    line = line.strip()
+    if not line or line.startswith((b":", b"event:", b"id:", b"retry:")):
+        return None
+    if not line.startswith(b"data:"):
+        raise ValueError
+    return line[5:].strip()
+
+
 async def event_data(response: httpx.Response) -> AsyncIterator[bytes]:
     """Parse data lines without repeatedly copying the remaining response."""
     pending = bytearray()
@@ -242,12 +260,9 @@ async def event_data(response: httpx.Response) -> AsyncIterator[bytes]:
         fields[0] = bytes(pending)
         pending = bytearray(fields.pop())
         for line in fields:
-            line = line.strip()
-            if not line or line.startswith((b":", b"event:", b"id:", b"retry:")):
-                continue
-            if not line.startswith(b"data:"):
-                raise ValueError
-            yield line[5:].strip()
+            payload = _event_payload(line)
+            if payload is not None:
+                yield payload
 
 
 def mark_stream_error(
@@ -256,19 +271,20 @@ def mark_stream_error(
     priming = getattr(meter, "priming", False)
     if not priming:
         console.annotate(error=code)
-    if meter:
-        obs = meter.observation
-        obs.success = False
-        if not obs.failure:
-            if status == 504:
-                obs.failure = "timeout"
-            else:
-                obs.failure = "interrupted" if obs.first else "empty_response"
-        if not priming or obs.status < 400:
-            obs.status = status
-        if meter.run and not priming:
-            meter.run.status = status
-            meter.call["status"] = status
+    if not meter:
+        return
+    obs = meter.observation
+    obs.success = False
+    if not obs.failure:
+        if status == 504:
+            obs.failure = "timeout"
+        else:
+            obs.failure = "interrupted" if obs.first else "empty_response"
+    if not priming or obs.status < 400:
+        obs.status = status
+    if meter.run and not priming:
+        meter.run.status = status
+        meter.call["status"] = status
 
 
 def stream_error(
@@ -351,6 +367,20 @@ class _ChatStream:
                     self.meter.observation.fragment(content)
 
 
+async def _encode_chunk(
+    stream: _ChatStream, raw: bytes, hide_usage: bool
+) -> str | None:
+    data = await decode(raw, object_pairs_hook=unique_object)
+    obj = stream.chunk(data)
+    if obj is None:
+        return None
+    if hide_usage:
+        obj.pop("usage", None)
+        if not obj["choices"]:
+            return None
+    return "data: " + await encode(obj, len(raw), allow_nan=False) + "\n\n"
+
+
 async def events(
     response: httpx.Response,
     model: str,
@@ -367,15 +397,9 @@ async def events(
                 stream.complete()
                 yield "data: [DONE]\n\n"
                 return
-            data = await decode(raw, object_pairs_hook=unique_object)
-            obj = stream.chunk(data)
-            if obj is None:
-                continue
-            if hide_usage:
-                obj.pop("usage", None)
-                if not obj["choices"]:
-                    continue
-            yield "data: " + await encode(obj, len(raw), allow_nan=False) + "\n\n"
+            chunk = await _encode_chunk(stream, raw, hide_usage)
+            if chunk is not None:
+                yield chunk
     except (TimeoutError, httpx.TimeoutException):
         yield stream_error(meter, code="provider_timeout", status=504)
         return

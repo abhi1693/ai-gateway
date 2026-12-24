@@ -2,7 +2,7 @@
 
 import httpx
 import pytest
-from chat_output import error_details
+from chat_output import error_details, event_data
 from chat_protocol import provider_hint
 
 
@@ -95,3 +95,28 @@ async def test_plain_text_error():
     detail = await error_details(response, None, openai=False)
     assert detail == {"reason": "schema", "param": "response_format"}
     assert "JSON schema" in provider_hint(422, detail)
+
+
+@pytest.mark.parametrize("size", [65536, 65537])
+async def test_error_body_limit(size):
+    body = b'{"error":"prompt is too long: private"}'.ljust(size)
+    response = httpx.Response(
+        400, content=body, headers={"content-type": "application/json"}
+    )
+    detail = await error_details(response, None, openai=False)
+    assert detail == ({"code": "context_length_exceeded"} if size == 65536 else None)
+
+
+async def test_event_lines_across_chunks():
+    async def chunks():
+        yield b": keepalive\r\nevent: message\nid: 1\nretry: 100\n\nda"
+        yield b"ta: \r\ndata: hel"
+        yield b"lo\ndata: final"
+
+    response = httpx.Response(200, content=chunks())
+    assert [data async for data in event_data(response)] == [b"", b"hello", b"final"]
+
+
+async def test_unknown_stream_line_is_rejected():
+    with pytest.raises(ValueError):
+        await anext(event_data(httpx.Response(200, content=b"unknown: 1\n")))
