@@ -288,3 +288,184 @@ def test_variable_frame_sizes_match_payload_and_frame_count(sizes):
     else:
         with pytest.raises(worker.Invalid, match="invalid_file"):
             worker.check_video(raw, animation={})
+
+
+def test_existing_audio_fixtures_and_truncated_wav():
+    from test_speech import MP3, wav
+
+    raw = wav()
+    assert worker.extract("wav", encoded(raw)) is None
+    assert worker.extract("mp3", encoded(MP3)) is None
+    with pytest.raises(worker.Invalid, match="invalid_file"):
+        worker.check_audio(raw[:-2], "wav")
+
+
+def test_office_archive_limits_and_manifest():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("word/document.xml", b"<document/>")
+    with pytest.raises(worker.Invalid, match="invalid_file"):
+        worker.check_office(buf.getvalue())
+    with zipfile.ZipFile(buf, "a") as archive:
+        for index in range(1024):
+            archive.writestr(f"part{index}", b"")
+    with pytest.raises(worker.Invalid, match="document_too_large"):
+        worker.check_office(buf.getvalue())
+
+
+def test_workbook_limits_and_whitespace(monkeypatch):
+    from openpyxl import Workbook
+
+    assert worker.table("one\ntwo") == [["one"], ["two"]]
+    assert worker.table('{"label":"item"}') == [["label"], ["item"]]
+    assert list(worker.inline("before **bold** after")) == [
+        ("before ", False),
+        ("bold", True),
+        (" after", False),
+    ]
+    with pytest.raises(worker.Invalid, match="document_too_large"):
+        worker.export("xlsx", json.dumps([["x" * 32768]]))
+    book = Workbook()
+    for _ in range(32):
+        book.create_sheet()
+    buf = io.BytesIO()
+    book.save(buf)
+    with pytest.raises(worker.Invalid, match="document_too_large"):
+        worker.workbook_text(buf.getvalue())
+    monkeypatch.setattr(worker, "MAX_CELLS", 1)
+    with pytest.raises(worker.Invalid, match="document_too_large"):
+        worker._write_sheet(io.StringIO(), "Results", [(None,), ("a",)], 0)
+
+
+def test_pdf_page_and_text_limits(monkeypatch):
+    raw = worker.export("pdf", "One page")
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "MAX_TEXT", 2)
+        with pytest.raises(worker.Invalid, match="document_too_large"):
+            worker.pdf_text(raw)
+    monkeypatch.setattr(worker, "MAX_PAGES", 0)
+    with pytest.raises(worker.Invalid, match="document_too_large"):
+        worker.pdf_text(raw)
+    with pytest.raises(worker.Invalid, match="document_too_large"):
+        worker.export("pdf", "Second document")
+
+
+def test_encrypted_pdf_is_rejected():
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.encrypt("fixture")
+    out = io.BytesIO()
+    writer.write(out)
+    with pytest.raises(worker.Invalid, match="document_encrypted"):
+        worker.pdf_text(out.getvalue())
+
+
+def test_raster_limits_apply_before_decoding():
+    pic = Mock(width=8192, height=8192, n_frames=1)
+    with pytest.raises(worker.Invalid, match="image_pixels_exceeded"):
+        worker._verify_image(pic, None, True)
+    pic.width = pic.height = 1024
+    pic.n_frames = 129
+    with pytest.raises(worker.Invalid, match="file_too_large"):
+        worker._verify_image(pic, None, False)
+    with pytest.raises(worker.Invalid, match="file_too_large"):
+        worker._load_gif(pic, 65)
+    pic.verify.assert_not_called()
+    pic.seek.assert_not_called()
+
+
+def test_worker_dispatch_errors(monkeypatch):
+    assert invoke(monkeypatch, op="unknown") == {"error": "invalid_file"}
+    assert invoke(monkeypatch, op="check_image", data="", size="auto") == {
+        "error": "invalid_provider_file"
+    }
+    assert invoke(monkeypatch, op="export", format="unsupported", text="note") == {
+        "error": "unsupported_output_format"
+    }
+    assert invoke(
+        monkeypatch,
+        op="check_image",
+        expected="svg",
+        size="1x2",
+        data=encoded(b'<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'),
+    ) == {"error": "image_size_mismatch"}
+    monkeypatch.setattr(
+        worker, "export", Mock(side_effect=[bytes(5 * 1024**2 + 1), MemoryError()])
+    )
+    for _ in range(2):
+        assert invoke(monkeypatch, op="export", format="txt", text="private") == {
+            "error": "document_too_large"
+        }
+
+
+def test_mp4_extended_box_and_missing_track():
+    header = (1).to_bytes(4, "big") + b"free" + (16).to_bytes(8, "big")
+    assert list(worker.mp4_boxes(header, 0, len(header))) == [(b"free", 16, 16)]
+    with pytest.raises(worker.Invalid, match="invalid_file"):
+        list(worker.mp4_boxes(b"short", 0, 5))
+    raw = mp4_box(b"ftyp", bytes(8)) + mp4_box(b"moov", header) + mp4_box(b"mdat", b"x")
+    with pytest.raises(worker.Invalid, match="invalid_file"):
+        worker.check_video(raw)
+
+
+@pytest.mark.parametrize(
+    "tag,offset,replacement",
+    [
+        (b"mdhd", 0, b"\x02"),
+        (b"mdhd", 12, bytes(4)),
+        (b"avcC", 0, b"\x00"),
+        (b"stbl", -4, b"free"),
+    ],
+)
+def test_invalid_animation_track_metadata(tag, offset, replacement):
+    track = bytearray(video_track())
+    start = track.index(tag) + 4 + offset
+    track[start : start + len(replacement)] = replacement
+    raw = (
+        mp4_box(b"ftyp", bytes(8))
+        + mp4_box(b"moov", track)
+        + mp4_box(b"mdat", bytes(8))
+    )
+    with pytest.raises(worker.Invalid, match="invalid_file"):
+        worker.check_video(raw, animation={})
+
+
+def test_oversized_office_member():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", bytes(12 * 1024**2 + 1))
+    with pytest.raises(worker.Invalid, match="document_too_large"):
+        worker.check_office(buf.getvalue())
+
+
+def test_animation_rejects_duplicate_and_truncated_track_fields():
+    track = video_track()
+    video = mp4_box(b"ftyp", bytes(8)) + mp4_box(b"mdat", bytes(8))
+    with pytest.raises(worker.Invalid, match="invalid_file"):
+        worker.check_video(video + mp4_box(b"moov", track * 2), animation={})
+    short = mp4_box(b"mdhd", bytes(2))
+    with pytest.raises(worker.Invalid, match="invalid_file"):
+        worker.check_animation(short, 0, len(short), {})
+
+
+def test_unsupported_preservation_and_large_encoded_result(monkeypatch):
+    output = io.BytesIO()
+    Image.new("RGB", (3, 3), "red").save(output, format="JPEG")
+    with pytest.raises(worker.Invalid, match="image_preservation_unsupported"):
+        worker.check_image(output.getvalue(), "jpg", preserve=True)
+    source = png("white")
+    mask = png("black")
+
+    def oversized(image, stream, **kwargs):
+        stream.seek(6 * 1024**2 + 1)
+
+    monkeypatch.setattr(Image.Image, "save", oversized)
+    with pytest.raises(worker.Invalid, match="image_preservation_failed"):
+        worker.preserve_pixels(base64.b64decode(source), (source, mask))
+
+
+def test_spreadsheet_cells_must_be_serializable():
+    with pytest.raises(worker.Invalid, match="invalid_file"):
+        worker.cell_value(object())
