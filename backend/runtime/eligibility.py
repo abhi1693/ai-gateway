@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import Any
 
 import claude_messages
 import content_files
@@ -13,10 +13,7 @@ from protocols.registry import Native
 from protocols.responses import Responses
 from providers import Capabilities
 from providers.registry import catalog_adapter
-from settings import Settings
-
-if TYPE_CHECKING:
-    from typing import Any
+from settings import Alias, Settings
 
 
 def can_translate(
@@ -49,9 +46,11 @@ class CandidateChecks:
     has_schema: bool
     support_for: Callable[[str, str], Capabilities]
     native: Native | None = None
-    batch_supported: Callable[[str, str, dict], bool] | None = None
+    batch_supported: Callable[[str, str, dict[str, Any]], bool] | None = None
 
-    def blocked(self, name, model, options, effective):
+    def blocked(
+        self, name: str, model: str, options: dict[str, Any], effective: Alias
+    ) -> str | None:
         if self.batch_supported is not None and (
             not self.batch_supported(name, model, options)
             or effective.evaluator
@@ -102,7 +101,7 @@ class CandidateChecks:
             return "Unsupported request"
         return None
 
-    def _availability(self, name, model):
+    def _availability(self, name: str, model: str) -> str | None:
         if (name, model) in self.cooling or (name, "") in self.cooling:
             return "Connection cooling down"
         if name in self.cfg.accounts:
@@ -114,7 +113,13 @@ class CandidateChecks:
             return "Connection busy"
         return None
 
-    def _output_issue(self, caps, options, effective, unsupported):
+    def _output_issue(
+        self,
+        caps: Capabilities,
+        options: dict[str, Any],
+        effective: Alias,
+        unsupported: str | None,
+    ) -> str | None:
         if unsupported == "unsupported_reasoning_effort":
             return "Unsupported reasoning effort"
         if "image" in options.get("modalities", ()) and (

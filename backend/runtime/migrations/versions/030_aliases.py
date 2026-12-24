@@ -5,6 +5,7 @@ parses them. Encrypted conversation content is immutable and never decrypted.
 """
 
 import json
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -13,7 +14,7 @@ revision = "030"
 down_revision = "029"
 
 
-def names_for(config):
+def names_for(config: dict[str, Any]) -> dict[str, str]:
     used = set(config.get("routes", {}))
     mapping = {}
     for group in sorted(config.get("pools", {})):
@@ -28,7 +29,7 @@ def names_for(config):
     return mapping
 
 
-def translate(value, names):
+def translate(value: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
     row = dict(value)
     sources = [{"connection": n} for n in row.pop("connections", [])] + [
         {"alias": names.get(n, n)} for n in row.pop("pools", [])
@@ -55,7 +56,7 @@ def translate(value, names):
     return {**row, "targets": targets, "retry_rate_limits": False}
 
 
-def upgrade():
+def upgrade() -> None:
     op.execute("""
         ALTER TABLE routeversion RENAME TO aliasversion;
         ALTER TABLE aliasversion RENAME CONSTRAINT routeversion_pkey TO aliasversion_pkey;
@@ -195,7 +196,7 @@ def upgrade():
     """)
 
 
-def downgrade():
+def downgrade() -> None:
     raise RuntimeError(
         "Nested alias graphs cannot be represented in the previous schema"
     )

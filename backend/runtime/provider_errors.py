@@ -106,7 +106,8 @@ HINTS = {
     "server_is_overloaded": "The provider is overloaded. Try another model or retry later.",
     "rate_limit_exceeded": "The provider rate limit was reached. Wait before retrying or reduce concurrency.",
 }
-PARAMS = frozenset(get_args(Param))
+PARAMS: dict[str, Param] = {name: name for name in get_args(Param)}
+REASONS: dict[str, Reason] = {name: name for name in get_args(Reason)}
 FIELD = re.compile(
     r"(?<![\w-])("
     + "|".join(map(re.escape, sorted(PARAMS, key=len, reverse=True)))
@@ -121,7 +122,7 @@ class ProviderError(Strict):
     reason: Reason | None = None
 
 
-def _validation(error):
+def _validation(error: Mapping[str, Any]) -> tuple[object, object]:
     """Extract the first field violation from Google or FastAPI style errors."""
     details = error.get("details", error.get("detail"))
     if isinstance(details, list) and details and isinstance(details[0], dict):
@@ -142,7 +143,7 @@ def _validation(error):
     return None, None
 
 
-def _classify(text, status, param):
+def _classify(text: str, status: int, param: Param | None) -> Code | Reason | None:
     if status == 503 and "no available capacity" in text:
         return "capacity"
     if status in (400, 403) and "organization must be verified" in text:
@@ -228,11 +229,11 @@ AMBIGUOUS = frozenset(
 )
 
 
-def _parameter(field, text):
+def _parameter(field: object, text: str) -> Param | None:
     if isinstance(field, str) and field in PARAMS:
-        return field
+        return PARAMS[field]
     for match in FIELD.finditer(text):
-        name = match[1]
+        name = PARAMS[match[1]]
         if name not in AMBIGUOUS:
             return name
         before, after = text[: match.start()], text[match.end() :]
@@ -260,7 +261,7 @@ def diagnostic(
         (v for v in (error.get("code"), error.get("type")) if v in get_args(Code)), None
     )
     inferred = _classify(text, status, param)
-    reason = inferred if inferred in get_args(Reason) else None
+    reason = REASONS.get(inferred) if inferred else None
     if code == "server_is_overloaded" and status == 503:
         reason = "capacity"
     elif code == "organization_verification_required":

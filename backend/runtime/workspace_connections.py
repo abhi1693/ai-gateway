@@ -12,14 +12,19 @@ from endpoints import validate_destination
 from fastapi import HTTPException
 from providers import ProviderChoice
 from providers.base import Definition
+from providers.transport import ERRORS, CatalogError
 from pydantic import Field, SecretStr
 from settings import CircuitBreaker, FeatureFlags, Name, Provider, Strict
 from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 import catalog as discovery
 
 if TYPE_CHECKING:
-    from pool import Pool
+    from pool import Account, Pool
+
+
+type Credential = str | Callable[[], Awaitable[dict[str, str]]]
 
 
 class ProviderCredentials(Strict):
@@ -118,7 +123,9 @@ class WorkspaceConnections:
             ) from None
         return provider, key
 
-    async def resolve(self, row, name, settings):
+    async def resolve(
+        self, row: db.Workspace, name: str | None, settings: ProviderCredentials | None
+    ) -> tuple[Provider, Credential | None] | None:
         """Return HTTP settings and credentials, or None for a subscription."""
         existing = row.config["providers"].get(name)
         subscription = name in row.config["accounts"]
@@ -134,11 +141,12 @@ class WorkspaceConnections:
                     409, "Provider account changed. Reload before testing."
                 )
             provider, draft_key = await self.prepare(settings, creating=name is None)
-            key: str | Callable[[], Awaitable[dict[str, str]]] | None = draft_key
+            key: Credential | None = draft_key
             if key is None:
                 # A masked key never travels through the form or to a replacement host.
                 if (
-                    not existing
+                    name is None
+                    or not existing
                     or existing["base_url"] != provider.base_url
                     or name not in row.credentials
                 ):
@@ -149,7 +157,7 @@ class WorkspaceConnections:
                         409, "Provider account changed. Reload before testing."
                     )
                 key = saved_key
-        elif existing:
+        elif name is not None and existing:
             provider = Provider.model_validate(existing)
             key = await compute(provider_oauth.credential, self.engine, row, name)
         elif subscription:
@@ -158,7 +166,7 @@ class WorkspaceConnections:
             raise HTTPException(422, "Provide connection settings or a saved account.")
         return provider, key
 
-    def account(self, owner, name):
+    def account(self, owner: str, name: str) -> "Account":
         pool = self.pools.get(owner)
         account = (
             next((a for a in pool.accounts if a.name == name), None) if pool else None
@@ -170,12 +178,13 @@ class WorkspaceConnections:
         return account
 
     async def test(self, owner: str, body: ConnectionTest) -> ConnectionReport:
-        async with db.AsyncSession(self.engine) as session:
+        async with AsyncSession(self.engine) as session:
             row = await db.require_workspace(session, owner)
         connection = await self.resolve(row, body.account, body.settings)
         start = monotonic()
         try:
             if connection is None:
+                assert body.account is not None
                 models = await discovery.codex_models(
                     self.account(row.id, body.account)
                 )
@@ -183,7 +192,7 @@ class WorkspaceConnections:
                 provider, key = connection
                 credentials = discovery.connection(provider, key or None)
                 models = await discovery.http_models(provider, credentials=credentials)
-        except discovery.CatalogError as exc:
+        except CatalogError as exc:
             raise HTTPException(422, str(exc)) from None
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
@@ -200,7 +209,7 @@ class WorkspaceConnections:
             raise HTTPException(
                 504, "The provider timed out. Check connectivity and try again."
             ) from None
-        except discovery.ERRORS:
+        except ERRORS:
             raise HTTPException(
                 502,
                 "Could not read the model catalog. Check the endpoint, credentials and network access.",
