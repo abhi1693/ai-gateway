@@ -1,9 +1,12 @@
 import hashlib
 import json
+from unittest.mock import AsyncMock
 
 import batch_uploads
 import database as db
 import httpx
+import pytest
+from fastapi import HTTPException, Request
 from service import Router
 from sqlmodel import select
 from test_batches import AUTH, Policy, item, seed
@@ -142,3 +145,35 @@ async def test_metadata_limit_does_not_apply_to_parts(storage):
             )
             assert rejected.status_code == 413
         assert (await client.post(path + "/cancel")).status_code == 200
+
+
+@pytest.mark.parametrize("raw", [b"{", b'{"bytes":1,"bytes":2}', b"[]"])
+def test_invalid_upload_metadata(raw):
+    request = Request(
+        {"type": "http", "headers": [(b"content-type", b"application/json")]}
+    )
+    with pytest.raises(HTTPException) as error:
+        batch_uploads.parse_metadata(request, raw)
+    assert (error.value.status_code, error.value.detail) == (400, "invalid_upload")
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+async def test_upload_metadata_read_failure(timeout):
+    receive = AsyncMock(
+        side_effect=(
+            TimeoutError
+            if timeout
+            else [
+                {
+                    "type": "http.request",
+                    "body": b"x" * batch_uploads.LIMIT,
+                    "more_body": True,
+                },
+                {"type": "http.request", "body": b"y"},
+            ]
+        )
+    )
+    with pytest.raises(HTTPException) as error:
+        await batch_uploads.read_metadata(Request({"type": "http"}, receive))
+    expected = (400, "invalid_upload") if timeout else (413, "request_too_large")
+    assert (error.value.status_code, error.value.detail) == expected

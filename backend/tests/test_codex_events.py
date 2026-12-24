@@ -205,3 +205,44 @@ async def test_cleanup_failure_still_interrupts_active_turn():
     with pytest.raises(OSError):
         await codex_chat._cleanup_turn(images, events)
     events.interrupt_if_active.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "options, error",
+    [
+        ({"reasoning_effort": "invalid"}, ValueError),
+        ({"response_format": "text"}, TypeError),
+        (
+            {"response_format": {"type": "json_schema", "json_schema": {"schema": []}}},
+            ValueError,
+        ),
+        ({"response_format": {"type": "unknown"}}, ValueError),
+        ({"messages": [{"role": "user", "content": "hi", "extra": True}]}, ValueError),
+    ],
+)
+def test_invalid_turn_options(options, error):
+    data = {"messages": [{"role": "user", "content": "hi"}], **options}
+    with pytest.raises(error):
+        codex_chat.translate(data, "model")
+
+
+def test_unstructured_worker_error_is_private():
+    error = codex_chat.rejection("internal worker details")
+    assert (error.status, error.code) == (502, "codex_turn_failed")
+    assert "internal worker details" not in str(error.public())
+
+
+def test_missing_limits_only_allowed_for_direct_turns():
+    account = SimpleNamespace(limits=None)
+    with pytest.raises(codex_chat.Unavailable):
+        codex_chat._check_turn_limits(account, None, direct=False)
+    codex_chat._check_turn_limits(account, None, direct=True)
+
+
+def test_malformed_worker_fragments_do_not_become_answer_text():
+    turn = codex_chat._TurnText()
+    item = {"type": "agentMessage", "id": "one", "phase": "final_answer"}
+    turn.fragment(codex_chat.ITEM_STARTED, {"item": item}, 0)
+    assert turn.fragment("item/agentMessage/delta", {"delta": "unknown"}, 0) is None
+    with pytest.raises(TypeError):
+        turn.fragment(codex_chat.ITEM_COMPLETED, {"item": {**item, "text": 42}}, 0)

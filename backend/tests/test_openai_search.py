@@ -4,6 +4,7 @@ import json
 
 import database as db
 import httpx
+import openai_search
 import pytest
 from fastapi.testclient import TestClient
 from test_alias_execution import AUTH, CHAT, DIRECT, PREVIEW, make, provider
@@ -266,3 +267,46 @@ def test_search_annotations_across_text_parts():
         {"title": "example.org", "url": url, "start_index": 0, "end_index": 2},
         {"title": "Article", "url": url, "start_index": 3, "end_index": 5},
     ]
+
+
+def test_search_evidence_counts_only_completed_distinct_searches():
+    def call(identifier, status="completed", **action):
+        return {
+            "type": "web_search_call",
+            "id": identifier,
+            "status": status,
+            "action": action,
+        }
+
+    output = [
+        call("a", "in_progress", query="pending"),
+        call("a", query="visible"),
+        call("a", query="repeat"),
+        call("b", type="open_page"),
+        call("c", type="unknown", query="unsupported"),
+        call("d", queries="invalid"),
+        call("e", queries=[str(i) for i in range(12)]),
+    ]
+    result = {}
+    openai_search.annotate({"output": output}, result, None)
+    assert result["web_search_calls"] == 3
+    assert result["web_search_details"]["query"].split(" · ") == [
+        "visible",
+        *map(str, range(9)),
+    ]
+
+
+@pytest.mark.parametrize("url", [None, "https://example.org/" + "x" * 4096])
+def test_invalid_search_sources_are_omitted(url):
+    note = {"type": "url_citation", "start_index": 0, "end_index": 1, "url": url}
+    other = {**note, "type": "file_citation", "url": "https://example.org/"}
+    part = {"type": "output_text", "text": "answer", "annotations": [other, note]}
+    message = {}
+    result = {"choices": [{"message": message}]}
+    output = [
+        {"type": "web_search_call", "status": "completed", "id": "one"},
+        {"type": "message", "content": [part]},
+    ]
+    openai_search.annotate({"output": output}, result, None)
+    assert result["web_search_details"] == {"sources": []}
+    assert "annotations" not in message
