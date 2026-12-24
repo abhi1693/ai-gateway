@@ -18,7 +18,13 @@ export async function workspaceFetch(
   options: RequestInit = {},
 ): Promise<Response> {
   const target = new URL(url, location.origin);
-  if (target.origin !== location.origin || !target.pathname.startsWith("/api/"))
+  if (
+    target.origin !== location.origin ||
+    !(
+      target.pathname.startsWith("/api/") ||
+      target.pathname.startsWith("/auth/")
+    )
+  )
     throw new ApiError(400, "Invalid API path.");
   const path = target.pathname + target.search;
   const headers = new Headers(options.headers);
