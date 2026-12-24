@@ -383,18 +383,7 @@ async def bootstrap(db: AsyncEngine) -> None:
     def upgrade(connection: Connection) -> None:
         migration = migration_config()
         migration.attributes["connection"] = connection
-        context = MigrationContext.configure(connection)
-        installed = context.get_current_heads()
-        if installed == ("049",):
-            # Revision 049 has the baseline schema. Preserve its data and
-            # objects while moving its marker to the consolidated head.
-            connection.execute(
-                text(
-                    "UPDATE alembic_version SET version_num = '002' WHERE version_num = '049'"
-                )
-            )
-        else:
-            command.upgrade(migration, "head")
+        command.upgrade(migration, "head")
 
     async with db.begin() as conn:
         await conn.execute(text("SELECT pg_advisory_xact_lock(168435887)"))
