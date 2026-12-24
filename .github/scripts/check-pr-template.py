@@ -30,8 +30,8 @@ CHECKLIST = (
 
 def check_body(body: str) -> list[str]:
     clean = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
-    headings = list(re.finditer(r"(?m)^## (.+?)\s*$", clean))
-    found = tuple(match.group(1) for match in headings)
+    headings = list(re.finditer(r"(?m)^## ([^\n]+)$", clean))
+    found = tuple(match.group(1).strip() for match in headings)
     if found != HEADINGS:
         return [f"Use the template headings in order: {', '.join(HEADINGS)}"]
 
@@ -68,9 +68,11 @@ def check_body(body: str) -> list[str]:
     impact_lines = sections["Impact and rollout"].splitlines()
     found_impacts = []
     for line in impact_lines:
-        match = re.fullmatch(r"- \*\*(.+?):\*\*\s*(.*)", line.strip())
-        if match:
-            found_impacts.append(match.groups())
+        line = line.strip()
+        if line.startswith("- **"):
+            label, separator, value = line[4:].partition(":**")
+            if separator:
+                found_impacts.append((label, value.strip()))
     if tuple(label for label, _ in found_impacts) != IMPACTS:
         errors.append("Keep all four impact bullets in template order.")
     elif any(not value for _, value in found_impacts):

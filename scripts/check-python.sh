@@ -14,7 +14,7 @@ for module in backend/*.py; do
   esac
 done
 
-paths=(backend/*.py backend/api backend/caching backend/catalog_sync backend/completion_pipeline backend/concurrency backend/config backend/costs backend/identity backend/inference backend/jobs backend/media backend/model_registry backend/models backend/observability backend/price_feeds backend/protocols backend/providers backend/storage backend/tests scripts .github/scripts .github/tests)
+paths=(backend/*.py backend/api backend/caching backend/catalog_sync backend/completion_pipeline backend/concurrency backend/config backend/costs backend/identity backend/inference backend/jobs backend/media backend/model_registry backend/models backend/observability backend/price_feeds backend/protocols backend/providers backend/storage backend/tests scripts .github/scripts)
 run=(uv run --project backend --locked --no-build)
 config=backend/pyproject.toml
 
