@@ -34,7 +34,9 @@ export function ConnectionUsage({ name }: Readonly<{ name: string }>) {
             }
           />
         )}
-        {!data && !isError && <small role="status">Loading usage…</small>}
+        {!data && !isError && (
+          <output className="status-small">Loading usage…</output>
+        )}
         {data && (
           <>
             <Table

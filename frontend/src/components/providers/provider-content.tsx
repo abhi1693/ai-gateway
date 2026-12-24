@@ -255,7 +255,7 @@ export function ProviderContent({
         <Features ctx={ctx} name={c.name} edit />
       </>
     );
-  return choice && choice.methods.includes(c.kind) ? (
+  return choice?.methods.includes(c.kind) ? (
     <Connect
       ctx={ctx}
       initial={{ provider: choice, method: c.kind, editing: c.name }}

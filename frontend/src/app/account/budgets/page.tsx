@@ -1,2 +1,1 @@
-import { AccountBudgets } from "@/components/costs/budgets/account-budgets";
-export default AccountBudgets;
+export { AccountBudgets as default } from "@/components/costs/budgets/account-budgets";

@@ -69,7 +69,7 @@ function AnswerDialog({
         ))}
       </div>
     ) : (
-      <p role="status">Loading answer…</p>
+      <output className="status-block">Loading answer…</output>
     );
   };
   return (

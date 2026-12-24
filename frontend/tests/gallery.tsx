@@ -73,7 +73,7 @@ function Gallery() {
               Simulate failure
             </Checkbox>
           </div>
-          <div role="status">{notice}</div>
+          <output className="status-block">{notice}</output>
         </section>
         <section className="panel" id="fields">
           <h2>Fields</h2>

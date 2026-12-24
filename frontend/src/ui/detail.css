@@ -313,6 +313,7 @@
   gap: var(--space-4);
 }
 .provider-editor .detail-layout {
+  align-items: start;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .provider-fields,
@@ -353,9 +354,6 @@
   margin-top: var(--space-2);
   display: block;
 }
-.provider-editor .detail-layout {
-  align-items: start;
-}
 .provider-editor .detail-section:first-child .provider-fields {
   gap: var(--space-4);
 }
@@ -368,9 +366,6 @@
 }
 .provider-fields .provider-limit input {
   text-align: right;
-}
-.provider-editor .check {
-  font-weight: 500;
 }
 .provider-editor .actions .button,
 .provider-editor .actions button {
@@ -393,6 +388,7 @@
   margin-top: var(--space-1);
 }
 .provider-editor .check {
+  font-weight: 500;
   margin: 0;
   min-height: var(--control);
 }
@@ -405,7 +401,7 @@
   border-top: 1px solid var(--line);
   margin-top: var(--space-4);
 }
-.connection-check [role]:not(:empty) {
+.connection-check :is([role], output):not(:empty) {
   flex: 1 1 12rem;
   display: flex;
   align-items: flex-start;
@@ -415,10 +411,10 @@
   background: transparent;
   font-size: var(--support);
 }
-.connection-check [role="status"][data-verified="false"] {
+.connection-check output[data-verified="false"] {
   color: var(--muted);
 }
-.connection-check [role="status"][data-verified="true"] {
+.connection-check output[data-verified="true"] {
   color: var(--action);
 }
 .detail-section .data-table .grid-frame {

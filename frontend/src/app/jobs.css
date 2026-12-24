@@ -17,9 +17,6 @@
 .job-restart-token .ui-select {
   width: 100%;
 }
-.job-result textarea {
-  resize: vertical;
-}
 .job-details input[readonly] {
   font-family: ui-monospace, monospace;
   font-size: var(--support);
@@ -56,6 +53,7 @@
   margin-top: var(--space-6);
 }
 .job-result textarea {
+  resize: vertical;
   font-size: 0.95rem;
   line-height: 1.6;
   field-sizing: content;
@@ -101,7 +99,7 @@
   }
 }
 
-.job-details .job-note[role="status"] {
+.job-details output.job-note {
   color: var(--ink);
   background: var(--rail);
 }
@@ -151,6 +149,9 @@
   min-width: 0;
 }
 .job-images {
+  border: 0;
+  padding: 0;
+  margin: 0;
   border-block: 1px solid var(--line);
   padding-block: var(--space-4);
 }

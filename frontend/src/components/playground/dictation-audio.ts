@@ -14,7 +14,7 @@ export async function transcriptionAudio(file: File, limit: number) {
     .catch(() => null);
   // Preserve native uploads when the browser lacks a decoder or PCM would
   // exceed the gateway limit.
-  if (!audio || !audio.length || 44 + audio.length * 2 > limit) return file;
+  if (!audio?.length || 44 + audio.length * 2 > limit) return file;
   const pcm = new ArrayBuffer(44 + audio.length * 2);
   const view = new DataView(pcm);
   view.setUint32(0, 0x52494646); // RIFF

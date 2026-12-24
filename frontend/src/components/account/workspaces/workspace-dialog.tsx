@@ -12,6 +12,12 @@ import { CopyField, Field } from "@/ui/molecules/fields";
 import type { AccountContext } from "@/components/workspace/context";
 import type { Editor } from "./editor";
 
+const successMessages = {
+  create: "Workspace created.",
+  edit: "Workspace updated.",
+  delete: "Workspace deleted.",
+};
+
 export function WorkspaceDialog({
   ctx,
   editor,
@@ -49,10 +55,6 @@ export function WorkspaceDialog({
     if (ctx.busy || !valid) return;
 
     const data = { name, description, model_catalog_minutes: interval };
-    function successMessage() {
-      if (deleting) return "Workspace deleted.";
-      return action === "edit" ? "Workspace updated." : "Workspace created.";
-    }
     const result = await ctx.run(async () => {
       if (action === "create") await create.mutateAsync({ data });
       else if (action === "edit")
@@ -65,7 +67,7 @@ export function WorkspaceDialog({
           workspaceId: item.id,
           data: { name, version: item.version },
         });
-    }, successMessage());
+    }, successMessages[action]);
     if (!result) close();
   }
   function dialogTitle() {

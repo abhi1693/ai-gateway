@@ -295,7 +295,7 @@ export function useDictation(
             <Button onClick={() => void start(clip)}>Transcribe</Button>
           </>
         ) : (
-          <span role="status">{status}</span>
+          <output>{status}</output>
         )}
         {recorder && (
           <time>

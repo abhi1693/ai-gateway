@@ -51,7 +51,8 @@ export function JobDraft({
         <Link href={"/jobs/" + job.id}>Back to job</Link>
       </>
     );
-  if (imageIndex && !photo) return <p role="status">Opening source image…</p>;
+  if (imageIndex && !photo)
+    return <output className="status-block">Opening source image…</output>;
   const requested = str(result?.requested_output);
   const messages = toLines(result?.input_messages, true)
     .filter((m) => m.text)

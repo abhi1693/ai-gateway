@@ -124,7 +124,7 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
         )}
       </p>
       <Warning error={error} />
-      {isPending && <p role="status">Loading budgets…</p>}
+      {isPending && <output className="status-block">Loading budgets…</output>}
       {data && (
         <Table<Row>
           rows={[...data.budgets, ...rows]}

@@ -27,7 +27,7 @@ export function PublishedModels({
       return query.isError ? (
         <ErrorToast message="Couldn’t load the provider catalog." />
       ) : (
-        <p role="status">Loading catalog…</p>
+        <output className="status-block">Loading catalog…</output>
       );
     return (
       <>

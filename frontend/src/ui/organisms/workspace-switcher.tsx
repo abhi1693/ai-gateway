@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, useEffect } from "react";
+import { type KeyboardEvent, useId, useRef, useState, useEffect } from "react";
 import {
   Check,
   ChevronsUpDown,
@@ -43,6 +43,30 @@ export function WorkspaceSwitcher({
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, [open]);
+  function navigate(e: KeyboardEvent<HTMLElement>) {
+    if (!open || !root.current) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const items = Array.from(
+        root.current.querySelectorAll<HTMLAnchorElement>("a"),
+      );
+      if (!items.length) return;
+      e.preventDefault();
+      const index = items.indexOf(e.target as HTMLAnchorElement);
+      function nextIndex() {
+        if (index < 0) return e.key === "ArrowDown" ? 0 : items.length - 1;
+        return (
+          (index + (e.key === "ArrowDown" ? 1 : -1) + items.length) %
+          items.length
+        );
+      }
+      items[nextIndex()].focus();
+    }
+  }
   return (
     <div
       className="workspace-picker"
@@ -50,32 +74,9 @@ export function WorkspaceSwitcher({
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
       }}
-      onKeyDown={(e) => {
-        if (!open) return;
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          setOpen(false);
-          trigger.current?.focus();
-        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          const items = Array.from(
-            e.currentTarget.querySelectorAll<HTMLAnchorElement>("a"),
-          );
-          if (!items.length) return;
-          e.preventDefault();
-          const index = items.indexOf(e.target as HTMLAnchorElement);
-          function nextIndex() {
-            if (index < 0) return e.key === "ArrowDown" ? 0 : items.length - 1;
-            return (
-              (index + (e.key === "ArrowDown" ? 1 : -1) + items.length) %
-              items.length
-            );
-          }
-          items[nextIndex()].focus();
-        }
-      }}
     >
       <Button
+        onKeyDown={navigate}
         type="button"
         ref={trigger}
         onClick={() => {
@@ -98,6 +99,7 @@ export function WorkspaceSwitcher({
         <div className="workspace-popover" id={id}>
           <div className="switch-label">Workspaces</div>
           <SearchField
+            onKeyDown={navigate}
             label="Find workspace"
             autoFocus
             value={search}
@@ -106,6 +108,7 @@ export function WorkspaceSwitcher({
           <div className="workspace-options">
             {matches.map((w) => (
               <Link
+                onKeyDown={navigate}
                 key={w.id}
                 href={w.href}
                 aria-current={w.current ? "true" : undefined}
@@ -120,11 +123,11 @@ export function WorkspaceSwitcher({
             ))}
             {!matches.length && <small>No matching workspace</small>}
           </div>
-          <Link href="/account/workspaces">
+          <Link onKeyDown={navigate} href="/account/workspaces">
             <Icon icon={Settings2} />
             Manage workspaces
           </Link>
-          <Link href="/account/workspaces?new=1">
+          <Link onKeyDown={navigate} href="/account/workspaces?new=1">
             <Icon icon={Plus} />
             New workspace
           </Link>

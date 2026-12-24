@@ -75,16 +75,16 @@ export function TargetRow({
   const renderAvailability = () => {
     if (stale)
       return (
-        <small role="status">
+        <output className="status-small">
           This model is unavailable in the current catalog. Select another model
           or restore access.
-        </small>
+        </output>
       );
     return account?.error ? (
-      <small role="status">
+      <output className="status-small">
         This account’s catalog could not load. Check the provider account before
         choosing a model.
-      </small>
+      </output>
     ) : (
       child && t.alias && (
         <small>

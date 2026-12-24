@@ -19,12 +19,12 @@ export function TestCache({
         <ErrorToast message="The cache test failed. Check the storage limits and try again." />
       );
     return test.data?.ok ? (
-      <small role="status">
+      <output className="status-small">
         <CircleCheck />
         Test passed · Write, read and delete in {test.data.duration_ms ||
           "<1"}{" "}
         ms
-      </small>
+      </output>
     ) : null;
   };
   return (

@@ -11,7 +11,7 @@ import type { JobProps } from "./shared";
 export function RestartDialog({ job, ctx, compact }: Readonly<JobProps>) {
   const { revision, tokens } = ctx.data;
   const available = availableTokens(tokens);
-  const original = available.find((t) => t.id === job.token_id);
+  const originalAvailable = available.some((t) => t.id === job.token_id);
   const [batch, setBatch] = useState(Boolean(job.batch));
   const [tokenId, setTokenId] = useState(job.token_id);
   const token = available.find((t) => t.id === tokenId);
@@ -68,7 +68,7 @@ export function RestartDialog({ job, ctx, compact }: Readonly<JobProps>) {
         </>
       ) : (
         <Label className="job-restart-token">
-          {original
+          {originalAvailable
             ? "API token"
             : "The original token is unavailable. Choose an API token."}
           <Select

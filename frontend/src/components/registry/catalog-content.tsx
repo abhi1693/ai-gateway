@@ -60,7 +60,7 @@ export function CatalogContent({
         The model catalog couldn’t be loaded. Try again in a moment.
       </p>
     ) : (
-      <p role="status">Loading catalog…</p>
+      <output className="status-block">Loading catalog…</output>
     );
   const standaloneModels = includeLocal ? local.data : undefined;
   const ctx: CatalogContext = {
@@ -74,7 +74,7 @@ export function CatalogContent({
   return (
     <div className="catalog-view">
       {includeLocal && local.isPending && (
-        <p role="status">Checking self-hosted models…</p>
+        <output className="status-block">Checking self-hosted models…</output>
       )}
       {includeLocal && local.isError && (
         <ErrorToast message="Couldn’t refresh self-hosted models from your workspaces." />
@@ -84,7 +84,9 @@ export function CatalogContent({
         (inventory.isError ? (
           <ErrorToast message="Workspace availability couldn’t be checked." />
         ) : (
-          <p role="status">Checking workspace availability…</p>
+          <output className="status-block">
+            Checking workspace availability…
+          </output>
         ))}
       {registry.isError && (
         <ErrorToast message="Showing the last loaded catalog. The latest update failed." />

@@ -144,7 +144,7 @@ export function ImageInputsEditor({
       </small>
     );
   return (
-    <div className="job-images wide" role="group" aria-label="Image inputs">
+    <fieldset className="job-images wide" aria-label="Image inputs">
       <div className="job-image-heading">
         <strong>Image inputs</strong>
         <small aria-live="polite">
@@ -294,7 +294,7 @@ export function ImageInputsEditor({
           </Button>
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }
 

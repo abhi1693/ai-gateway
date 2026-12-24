@@ -13,7 +13,7 @@ export function seriesColor(index: number) {
 }
 
 function useChartTooltip(index: number | null) {
-  const interval = useRef<HTMLDivElement>(null);
+  const interval = useRef<HTMLButtonElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -72,6 +72,7 @@ function useChartTooltip(index: number | null) {
 export function UsageChart({
   name,
   labels,
+  starts,
   fullLabels,
   series,
   format,
@@ -80,6 +81,7 @@ export function UsageChart({
 }: Readonly<{
   name: string;
   labels: string[];
+  starts: number[];
   fullLabels: string[];
   series: Series[];
   format: (n: number) => string;
@@ -131,11 +133,11 @@ export function UsageChart({
             />
           ))}
           {labels.map((label, i) => (
-            <div
-              key={i}
+            <button
+              type="button"
+              key={starts[i]}
               className="chart-interval"
               ref={index === i ? interval : null}
-              role="img"
               tabIndex={i === (index ?? 0) ? 0 : -1}
               aria-label={describe(i)}
               data-active={index === i}
@@ -160,7 +162,7 @@ export function UsageChart({
                 const amount = s.values[i];
                 return amount ? (
                   <span
-                    key={j}
+                    key={s.label}
                     style={{
                       height: (amount / ceiling) * 100 + "%",
                       background: seriesColor(s.color ?? j),
@@ -185,13 +187,13 @@ export function UsageChart({
                   {label}
                 </small>
               )}
-            </div>
+            </button>
           ))}
           {index != null && (
             <div className="chart-tooltip" ref={tooltip} aria-hidden>
               <strong>{fullLabels[index]}</strong>
               {series.map((s, j) => (
-                <div key={j}>
+                <div key={s.label}>
                   <i style={{ background: seriesColor(s.color ?? j) }} />
                   <span>{s.label}</span>
                   <b>
@@ -206,7 +208,7 @@ export function UsageChart({
       {showLegend && (
         <figcaption>
           {series.map((s, i) => (
-            <span key={i}>
+            <span key={s.label}>
               <i style={{ background: seriesColor(s.color ?? i) }} />
               {s.label}
             </span>

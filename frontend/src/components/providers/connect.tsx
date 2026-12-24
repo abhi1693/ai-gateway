@@ -57,7 +57,11 @@ export function Connect({
   ]);
   const base = provider?.id ?? "";
   let suggestion = base;
-  for (let i = 2; used.has(suggestion); i++) suggestion = base + "-" + i;
+  let suffix = 2;
+  while (used.has(suggestion)) {
+    suggestion = base + "-" + suffix;
+    suffix++;
+  }
   const connectionPrefix =
     method === "oauth" && provider?.id === "openai" ? "codex-" : "provider-";
   const backLabel = (name: string) => {

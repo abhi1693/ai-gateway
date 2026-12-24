@@ -438,7 +438,12 @@ async function run({ origin, cookies, first }) {
       origin + "/w/" + first + "/tokens/" + "2".padStart(32, "0"),
     );
     await button("Switch workspace").click();
-    await link("Design studio").click();
+    await workspaceSearch.fill("Design studio");
+    await workspaceSearch.press("ArrowDown");
+    assert(
+      await link("Design studio").evaluate((a) => a === document.activeElement),
+    );
+    await p.keyboard.press("Enter");
     await p.waitForURL(origin + second.replace("/overview", "/tokens"));
     assert.equal(await link("Publishing").count(), 0);
     await button("Switch workspace").click();
@@ -541,6 +546,10 @@ async function run({ origin, cookies, first }) {
     await automatic();
     await shot("account-logs");
     const intervals = p.locator(".log-trend .chart-interval");
+    assert.equal(
+      await p.locator(".log-trend .plot-area").getByRole("button").count(),
+      await intervals.count(),
+    );
     await intervals.last().hover();
     await checkChartTooltip(intervals.last(), "tooltip-desktop");
     await intervals.first().hover();
@@ -887,7 +896,10 @@ async function run({ origin, cookies, first }) {
       0,
     );
     await searchOptions.fill("not-in-the-catalog");
-    await p.getByText("No matches", { exact: true }).waitFor();
+    const noMatches = p.getByRole("option", { name: "No matches" });
+    await noMatches.waitFor();
+    assert.equal(await noMatches.getAttribute("aria-selected"), "false");
+    assert(await noMatches.isDisabled());
     await searchOptions.press("Enter");
     assert.equal(await modelBox.getAttribute("aria-expanded"), "true");
     await searchOptions.fill("gemma3");

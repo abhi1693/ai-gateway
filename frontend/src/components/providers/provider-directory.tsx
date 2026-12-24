@@ -53,7 +53,9 @@ export function ProviderDirectory({
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
-      {!visible.length && <p role="status">No matching providers.</p>}
+      {!visible.length && (
+        <output className="status-block">No matching providers.</output>
+      )}
       {sections.map(
         ({ title, groups }) =>
           groups.length > 0 && (

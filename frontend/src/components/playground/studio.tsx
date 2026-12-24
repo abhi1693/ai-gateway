@@ -412,10 +412,10 @@ export function Studio({
                   <>
                     {repeating && canSend && (
                       <div className="pg-notice">
-                        <span role="status">
+                        <output>
                           Send repeats turn {value.number} with its original
                           context.
-                        </span>
+                        </output>
                         <Button onClick={() => chat.run(token, followUp)}>
                           Send as follow-up
                         </Button>

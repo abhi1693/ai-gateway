@@ -1,2 +1,1 @@
-import { WorkspaceBudgets } from "@/components/costs/budgets/workspace-budgets";
-export default WorkspaceBudgets;
+export { WorkspaceBudgets as default } from "@/components/costs/budgets/workspace-budgets";

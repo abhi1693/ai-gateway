@@ -292,7 +292,9 @@ export function SubscriptionForm({
               Open {grok ? "xAI" : "OpenAI"} <ExternalLink />
             </Link>
           </div>
-          {!paused && <small role="status">Waiting for authorization…</small>}
+          {!paused && (
+            <output className="status-small">Waiting for authorization…</output>
+          )}
         </div>
       ) : (
         <Form

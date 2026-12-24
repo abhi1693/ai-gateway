@@ -217,7 +217,7 @@ dialog h2,
   padding-block: var(--space-3) max(var(--space-3), env(safe-area-inset-bottom));
   z-index: 1;
 }
-.alias-policy .save-bar :is([role="alert"], [role="status"]) {
+.alias-policy .save-bar :is([role="alert"], output) {
   margin: 0 auto 0 0;
   padding: var(--space-2) var(--space-3);
   font-size: var(--support);
@@ -327,7 +327,7 @@ dialog h2,
     gap: var(--space-1);
     font-size: clamp(0.78rem, 3.7vw, var(--support));
   }
-  .alias-policy .save-bar :is([role="alert"], [role="status"]) {
+  .alias-policy .save-bar :is([role="alert"], output) {
     flex-basis: 100%;
   }
 }

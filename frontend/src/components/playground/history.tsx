@@ -94,7 +94,9 @@ export function History({
             Conversations are saved in this workspace until deleted.
           </small>
 
-          {chats.isLoading && <p role="status">Loading conversations…</p>}
+          {chats.isLoading && (
+            <output className="status-block">Loading conversations…</output>
+          )}
           {chats.isError && (
             <ErrorToast message={(chats.error as unknown as Error).message} />
           )}

@@ -1016,7 +1016,7 @@
   border-top: 1px solid var(--line);
   padding-top: 20px;
 }
-.pg-recording div {
+.pg-recording output {
   display: grid;
   overflow-wrap: anywhere;
 }
@@ -1096,7 +1096,7 @@
   }
 }
 
-.pg-dictation [role="status"] {
+.pg-dictation output {
   background: transparent;
   padding: 0;
   margin: 0;

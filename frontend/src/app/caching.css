@@ -9,7 +9,7 @@
 .cache-view strong {
   font-weight: 600;
 }
-.cache-view :is(.detail-foot a, .detail-foot small, .cache-test small),
+.cache-view :is(.detail-foot a, .detail-foot small, .cache-test output),
 .cache-identity,
 .cache-links,
 .cache-test,
@@ -23,7 +23,7 @@
   padding-top: var(--space-3);
 }
 .cache-view .detail-foot svg,
-.cache-test small svg {
+.cache-test output svg {
   color: var(--action);
   width: 16px;
   height: 16px;

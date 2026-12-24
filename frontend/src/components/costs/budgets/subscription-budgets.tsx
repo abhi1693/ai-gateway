@@ -303,11 +303,11 @@ export function SubscriptionForm({
           </small>
         </>
       ) : (
-        <p role="status">
+        <output className="status-block">
           {report?.isPending
             ? "Loading usage…"
             : "No usage windows available for this account."}
-        </p>
+        </output>
       )}
       {error && <p role="alert">{error}</p>}
       <div className="actions">

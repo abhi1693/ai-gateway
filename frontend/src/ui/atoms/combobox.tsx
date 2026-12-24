@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useId,
   useLayoutEffect,
   useRef,
@@ -168,7 +169,7 @@ export function Combobox({
       }
     }
   }
-  function keyboard(e: KeyboardEvent<HTMLSpanElement>) {
+  function keyboard(e: KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing || disabled) return;
     if (e.key === "Escape" && open) {
       e.preventDefault();
@@ -196,7 +197,6 @@ export function Combobox({
     <span
       className="ui-select"
       data-name={name}
-      onKeyDown={keyboard}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) close();
       }}
@@ -209,6 +209,7 @@ export function Combobox({
       <Input
         {...props}
         ref={input}
+        onKeyDown={keyboard}
         id={inputId}
         className={["combo-input", props.className].filter(Boolean).join(" ")}
         role="combobox"
@@ -236,16 +237,13 @@ export function Combobox({
       <ChevronDown aria-hidden strokeWidth={1.8} className="combo-arrow" />
       {children}
       {open && (
-        <div
-          ref={menu}
-          className="combo-popup"
-          popover="manual"
-          onClick={(e) => e.stopPropagation()}
-        >
+        <div ref={menu} className="combo-popup" popover="manual">
           <div className="combo-search">
             <Search aria-hidden />
             <Input
               type="search"
+              onKeyDown={keyboard}
+              onClick={(e) => e.stopPropagation()}
               aria-label="Search options"
               placeholder="Search…"
               autoComplete="off"
@@ -268,33 +266,38 @@ export function Combobox({
             role="listbox"
             className="combo-options"
             aria-label={label ? label + " options" : "Options"}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => e.preventDefault()}
           >
             {items.map((item, i) => (
-              <div role="presentation" key={item.value + "-" + i}>
+              <Fragment key={item.value}>
                 {item.group && item.group !== items[i - 1]?.group && (
                   <span className="combo-group">{item.group}</span>
                 )}
-                <div
+                <button
+                  type="button"
+                  tabIndex={-1}
                   role="option"
                   id={id + "-" + i}
                   aria-selected={item.value === value}
                   aria-disabled={item.disabled || undefined}
                   data-value={item.value}
                   data-active={index === i}
-                  onClick={() => choose(item)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    choose(item);
+                  }}
                 >
                   {item.icon}
                   <span>{item.label}</span>
                   {item.value === value && (
                     <Check aria-hidden className="combo-check" />
                   )}
-                </div>
-              </div>
+                </button>
+              </Fragment>
             ))}
             {!items.length && (
-              <div role="option" aria-disabled="true">
+              <div role="option" aria-selected={false} aria-disabled="true">
                 No matches
               </div>
             )}

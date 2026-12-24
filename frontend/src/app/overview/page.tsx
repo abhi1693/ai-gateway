@@ -1,2 +1,1 @@
-import { WorkspaceOverview } from "@/components/account/activity/workspace-overview";
-export default WorkspaceOverview;
+export { WorkspaceOverview as default } from "@/components/account/activity/workspace-overview";

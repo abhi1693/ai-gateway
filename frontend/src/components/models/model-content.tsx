@@ -92,7 +92,8 @@ export function ModelContent({
           actions={actions}
         />
       );
-    if (query.isLoading) return <p role="status">Loading models…</p>;
+    if (query.isLoading)
+      return <output className="status-block">Loading models…</output>;
     if (view !== "add" && !row)
       return <Missing href="/models?view=workspace" />;
     if (view === "detail" && row)

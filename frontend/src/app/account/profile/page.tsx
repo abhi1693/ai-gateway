@@ -1,2 +1,1 @@
-import { Profile } from "@/components/account/profile";
-export default Profile;
+export { Profile as default } from "@/components/account/profile";

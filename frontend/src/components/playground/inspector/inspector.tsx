@@ -151,9 +151,9 @@ export function Inspector(props: InspectorProps) {
               <JsonView title="Sent request" value={value.request} />
             </>
           ) : (
-            <p role="status">
+            <output className="status-block">
               Send a message to see the response, token usage and timing.
-            </p>
+            </output>
           ))}
       </div>
     </Frame>

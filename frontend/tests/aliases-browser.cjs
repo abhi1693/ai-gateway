@@ -211,7 +211,7 @@ async function run({ origin, workspace, cookies }) {
       .getByLabel("Description", { exact: true })
       .fill("Updated in browser");
     assert(await button("Save alias").isDisabled());
-    await p.locator(".save-bar [role=status]").waitFor();
+    await p.locator(".save-bar").getByRole("status").waitFor();
     resume();
     await save("answer");
     await p.getByText("Updated in browser", { exact: true }).waitFor();

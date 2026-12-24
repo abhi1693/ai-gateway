@@ -107,15 +107,11 @@
   width: 0.62em;
   height: 0.62em;
   margin-right: 0.4em;
-  background: var(--action);
-  border-radius: 2px;
+  background: var(--error);
+  border-radius: 50%;
 }
 .job-status.job-pending::before {
   background: var(--warning);
-}
-.job-status::before {
-  background: var(--error);
-  border-radius: 50%;
 }
 .job-status.job-completed::before {
   background: var(--action);

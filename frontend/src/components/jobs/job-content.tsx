@@ -91,6 +91,22 @@ export function JobContent({
   if (!query.data) return <p>Loading job…</p>;
   const job = query.data;
   const summary = stateDescription(job);
+  const failed = job.status === "failed" || job.status === "interrupted";
+  const note = summary && (
+    <>
+      {summary}
+      {job.error_code && (
+        <code>
+          {job.provider_status != null &&
+            "Provider HTTP " + job.provider_status + " · "}
+          {job.http_status ? "Gateway HTTP " + job.http_status + " · " : ""}
+          {job.error_code}
+          {job.provider_error?.code && " · " + job.provider_error.code}
+          {job.provider_error?.param && " · " + job.provider_error.param}
+        </code>
+      )}
+    </>
+  );
   const trace = job.trace_id;
   return (
     <div className="job-details">
@@ -114,8 +130,8 @@ export function JobContent({
           className="facts"
           items={[
             ["Processing", job.batch ? "OpenAI Batch" : "Standard"],
-            ["Status", <JobStatus status={job.status} />],
-            ["API token", <TokenName job={job} />],
+            ["Status", <JobStatus key="status" status={job.status} />],
+            ["API token", <TokenName key="token" job={job} />],
             ["Elapsed", elapsed(job.created_at, job.finished_at ?? job.as_of)],
             [
               "Request trace",
@@ -133,30 +149,14 @@ export function JobContent({
             ],
           ]}
         />
-        {summary && (
-          <p
-            role={
-              job.status === "failed" || job.status === "interrupted"
-                ? "alert"
-                : "status"
-            }
-            className="job-note"
-          >
-            {summary}
-            {job.error_code && (
-              <code>
-                {job.provider_status != null &&
-                  "Provider HTTP " + job.provider_status + " · "}
-                {job.http_status
-                  ? "Gateway HTTP " + job.http_status + " · "
-                  : ""}
-                {job.error_code}
-                {job.provider_error?.code && " · " + job.provider_error.code}
-                {job.provider_error?.param && " · " + job.provider_error.param}
-              </code>
-            )}
-          </p>
-        )}
+        {note &&
+          (failed ? (
+            <p role="alert" className="job-note">
+              {note}
+            </p>
+          ) : (
+            <output className="job-note status-block">{note}</output>
+          ))}
       </section>
       {job.status === "succeeded" && <JobResult job={job} ctx={ctx} />}
       <section className="panel">

@@ -53,8 +53,6 @@ p {
 .poster {
   background: var(--ink);
   color: white;
-}
-.poster {
   padding: clamp(30px, 6vw, 100px);
   display: flex;
   flex-direction: column;
@@ -94,7 +92,8 @@ p {
   margin: 0.8rem 0;
   font-size: 1rem;
 }
-small {
+small,
+.status-small {
   color: var(--muted);
   font-size: 0.83rem;
 }

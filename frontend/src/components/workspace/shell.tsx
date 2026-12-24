@@ -23,6 +23,18 @@ import {
   type WorkspaceProps,
 } from "./context";
 
+function describe(e: unknown) {
+  return e instanceof ApiError
+    ? e.message
+    : "Could not reach AI Gateway. Please try again.";
+}
+function sectionHref(title: AccountProps["title"] | WorkspaceProps["title"]) {
+  if (title === "Activity") return "/overview";
+  return title === "Providers"
+    ? "/providers"
+    : links.find(([section]) => section === title)?.[1];
+}
+
 export function Shell(
   props:
     | (AccountProps & { scope: "account" })
@@ -55,11 +67,6 @@ export function Shell(
   const heading = typeof resolved === "string" ? resolved : resolved.title;
   const [busy, setBusy] = useState(false);
 
-  function describe(e: unknown) {
-    return e instanceof ApiError
-      ? e.message
-      : "Could not reach AI Gateway. Please try again.";
-  }
   const failure = account.error ?? workspace.error;
   const error = failure ? describe(failure) : "";
   function fail(e: unknown) {
@@ -149,6 +156,7 @@ export function Shell(
       </main>
     );
   }
+  const section = sectionHref(title);
   const shared = { account: account.data, options, busy, run };
   const pageAction = () => {
     if (typeof resolved === "object") return resolved.action;
@@ -162,18 +170,12 @@ export function Shell(
       accountControl={switcher.trigger}
       workspace={active?.name}
       choices={account.data.workspaces.map((w) => {
-        function sectionHref() {
-          if (title === "Activity") return "/overview";
-          return title === "Providers"
-            ? "/providers"
-            : links.find(([section]) => section === title)?.[1];
-        }
         return {
           id: w.id,
           label: w.name,
           current: w.id === active?.id,
           isDefault: w.is_default,
-          href: workspaceHref(w.id, sectionHref()),
+          href: workspaceHref(w.id, section),
         };
       })}
     >

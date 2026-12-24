@@ -46,6 +46,7 @@ export function Breakdown({
             <UsageChart
               name="Daily API spend"
               monetary
+              starts={data.days.map((day) => day.start)}
               labels={data.days.map((d) =>
                 new Date(d.start * 1000).toLocaleDateString(undefined, {
                   month: "short",

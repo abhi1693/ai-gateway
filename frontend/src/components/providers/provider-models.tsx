@@ -100,7 +100,9 @@ export function ProviderModels({
       icon={Box}
       action={renderModelLink()}
     >
-      {query.isLoading && <p role="status">Loading models…</p>}
+      {query.isLoading && (
+        <output className="status-block">Loading models…</output>
+      )}
       {!query.isLoading && query.isError && (
         <ErrorToast
           message={

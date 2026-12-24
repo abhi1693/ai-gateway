@@ -88,7 +88,9 @@ export function TraceBody({
         {valid && <Updated time={q.dataUpdatedAt / 1000 || undefined} />}
       </div>
       {!valid && <p role="alert">Invalid trace ID.</p>}
-      {valid && q.isPending && <p role="status">Loading request…</p>}
+      {valid && q.isPending && (
+        <output className="status-block">Loading request…</output>
+      )}
       {valid && !q.isPending && <Problem error={q.error} />}
       {data && j && (
         <>

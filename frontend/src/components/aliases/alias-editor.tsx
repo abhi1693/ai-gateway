@@ -227,7 +227,9 @@ export function AliasEditor({
           </div>
         </div>
         <div className="actions save-bar">
-          {catalog.isLoading && <small role="status">Loading models…</small>}
+          {catalog.isLoading && (
+            <output className="status-small">Loading models…</output>
+          )}
           {problem && (
             <small id="alias-error" role="alert">
               {problem.message}

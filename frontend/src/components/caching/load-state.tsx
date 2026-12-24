@@ -11,6 +11,6 @@ export function LoadState({
       <Button onClick={() => void query.refetch()}>Try again</Button>
     </div>
   ) : (
-    <p role="status">Loading cache settings…</p>
+    <output className="status-block">Loading cache settings…</output>
   );
 }

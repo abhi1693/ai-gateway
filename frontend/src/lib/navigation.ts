@@ -5,8 +5,7 @@ const internal =
   /^\/(?:providers|models|aliases|tokens|jobs|playground|overview|logs|budgets|caching)(?:[/?#]|$)/;
 
 export function workspaceId() {
-  if (typeof window !== "undefined")
-    return location.pathname.match(prefix)?.[1];
+  if (typeof window !== "undefined") return prefix.exec(location.pathname)?.[1];
 }
 
 export function localPage() {

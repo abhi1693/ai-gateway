@@ -52,7 +52,8 @@ export function LoadPlayground({ ctx }: Readonly<{ ctx: Context }>) {
     );
   if (id) {
     if (chat.isError) return <CannotOpen error={chat.error} />;
-    if (!chat.data) return <p role="status">Opening conversation…</p>;
+    if (!chat.data)
+      return <output className="status-block">Opening conversation…</output>;
     return (
       <Studio
         ctx={ctx}
@@ -69,7 +70,7 @@ export function LoadPlayground({ ctx }: Readonly<{ ctx: Context }>) {
     if (job.isError || result.isError)
       return <CannotOpen error={job.error ?? result.error} />;
     if (!job.data || (withResult && !result.data))
-      return <p role="status">Opening job…</p>;
+      return <output className="status-block">Opening job…</output>;
     return (
       <JobDraft
         ctx={ctx}

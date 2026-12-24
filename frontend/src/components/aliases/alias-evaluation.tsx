@@ -32,7 +32,7 @@ function parse(value: string, intent: boolean): Example[] {
   const raw = JSON.parse(value);
   const cases = Array.isArray(raw) ? raw : raw.cases;
   if (!Array.isArray(cases) || !cases.length || cases.length > 50)
-    throw new Error();
+    throw new Error("Provide between 1 and 50 evaluation cases.");
   return cases.map(
     ({
       request,
@@ -49,7 +49,9 @@ function parse(value: string, intent: boolean): Example[] {
           (k) => k in request,
         )
       )
-        throw new Error();
+        throw new Error(
+          "Each case needs messages and must omit model, provider and streaming options.",
+        );
       if (task_id) request.task_id ??= task_id;
       if (intent && task) request.routing_task ??= task;
       return { request, expected_json, contains, require_search };
@@ -320,9 +322,9 @@ export function AliasEvaluation({
         <div className="wide actions">
           {running ? (
             <>
-              <span role="status">
+              <output>
                 {rows.length} / {planned}
-              </span>
+              </output>
               <Button type="button" onClick={() => controller.abort()}>
                 Stop
               </Button>

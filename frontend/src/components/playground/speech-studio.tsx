@@ -74,11 +74,11 @@ export function SpeechStudio({
             ) : (
               <>
                 {editor}
-                <p role="status">
+                <output className="status-block">
                   {targets.pending
                     ? "Checking speech options…"
                     : "Select a speech model or alias to see voices and formats."}
-                </p>
+                </output>
               </>
             )}
           </div>
@@ -326,13 +326,13 @@ function SpeechForm({
       </div>
       {audio && (
         <div className="pg-recording" ref={recording}>
-          <div role="status">
+          <output className="status-block">
             <strong>Latest recording</strong>
             <small>
               {audio.voice} · {audio.format.toUpperCase()}
               {audio.speed ? " · " + audio.speed + "×" : ""}
             </small>
-          </div>
+          </output>
           <audio
             ref={player}
             onPlay={() => setManualPlay(false)}

@@ -20,6 +20,7 @@ select {
 button,
 .button,
 small,
+.status-small,
 .actions,
 nav a,
 .row,
@@ -60,12 +61,15 @@ button:disabled {
 [role="alert"] {
   color: var(--error);
 }
+.status-block {
+  display: block;
+}
 [role="alert"]:empty,
-[role="status"]:empty {
+output:empty {
   display: none;
 }
 [role="alert"]:not(:empty),
-[role="status"]:not(:empty) {
+output:not(:empty) {
   padding: 1rem;
   border-radius: 10px;
   margin: 1rem 0;
@@ -508,6 +512,11 @@ dialog p {
   overscroll-behavior: contain;
 }
 .combo-options [role="option"] {
+  border: 0;
+  width: 100%;
+  background: transparent;
+  font: inherit;
+  text-align: start;
   display: flex;
   gap: var(--space-2);
   align-items: center;

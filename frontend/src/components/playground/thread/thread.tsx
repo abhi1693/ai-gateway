@@ -77,10 +77,10 @@ export function Thread({
               }}
             </ThreadPrimitive.Messages>
             {working && (
-              <div className="pg-working" role="status">
+              <output className="pg-working">
                 <span aria-hidden="true" />
                 {working}
-              </div>
+              </output>
             )}
             {footer}
           </div>

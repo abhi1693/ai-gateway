@@ -32,6 +32,7 @@ export function controlsFor(data: ActivityReport, filters: Filters) {
     (p) => new Date(Math.max(p.start, data.start) * 1000),
   );
   return {
+    starts: data.trend.map((p) => p.start),
     labels: ticks.map((d) =>
       d.toLocaleString(
         undefined,

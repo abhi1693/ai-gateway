@@ -45,7 +45,8 @@ export function JobOutput({
         <Button onClick={() => void result.refetch()}>Try again</Button>
       </>
     );
-  if (!result.data) return <p role="status">Loading result…</p>;
+  if (!result.data)
+    return <output className="status-block">Loading result…</output>;
   const data = result.data;
   const answer = conversation.at(-1);
   const text = answer?.role === "assistant" ? answer.text : "";

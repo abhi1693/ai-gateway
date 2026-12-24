@@ -18,6 +18,11 @@ import { ReuseMode } from "./reuse-mode";
 import { effective, policies, validTTL, workspace } from "./policy";
 
 const choices = { inherit: "Inherit", on: "On", off: "Off" };
+function writePolicy(writes: boolean | null | undefined) {
+  if (writes == null) return "inherit";
+  return writes ? "allow" : "block";
+}
+
 export function AliasCache({
   alias,
   change,
@@ -109,33 +114,27 @@ export function AliasCache({
               label="Paid prompt cache writes"
               hint="Default permits no writes here and inherits permission on nested routes. Allow requires support, pricing and budget approval. Block prevents writes on every route through this alias."
             >
-              {(p) => {
-                function writePolicy() {
-                  if (writes == null) return "inherit";
-                  return writes ? "allow" : "block";
-                }
-                return (
-                  <Select
-                    {...p}
-                    value={writePolicy()}
-                    onChange={(e) =>
-                      update({
-                        prompt: {
-                          ...prompt,
-                          allow_explicit_writes:
-                            e.target.value === "inherit"
-                              ? null
-                              : e.target.value === "allow",
-                        },
-                      })
-                    }
-                  >
-                    <option value="inherit">Default</option>
-                    <option value="allow">Allow</option>
-                    <option value="block">Block</option>
-                  </Select>
-                );
-              }}
+              {(p) => (
+                <Select
+                  {...p}
+                  value={writePolicy(writes)}
+                  onChange={(e) =>
+                    update({
+                      prompt: {
+                        ...prompt,
+                        allow_explicit_writes:
+                          e.target.value === "inherit"
+                            ? null
+                            : e.target.value === "allow",
+                      },
+                    })
+                  }
+                >
+                  <option value="inherit">Default</option>
+                  <option value="allow">Allow</option>
+                  <option value="block">Block</option>
+                </Select>
+              )}
             </Field>
           </div>
         </DetailSection>

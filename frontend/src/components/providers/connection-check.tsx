@@ -42,9 +42,9 @@ export function ConnectionCheck({
       {typeof result === "string" ? (
         <ErrorToast message={result} />
       ) : (
-        <div role="status" data-verified={!!result}>
+        <output data-verified={!!result} className="status-block">
           {renderResult(result)}
-        </div>
+        </output>
       )}
     </div>
   );

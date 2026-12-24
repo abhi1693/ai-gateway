@@ -1,2 +1,1 @@
-import { AccountActivity } from "@/components/account/activity/account-activity";
-export default AccountActivity;
+export { AccountActivity as default } from "@/components/account/activity/account-activity";

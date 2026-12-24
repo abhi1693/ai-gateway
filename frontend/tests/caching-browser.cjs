@@ -103,7 +103,10 @@ async function run({ origin, workspace, cookies, token }) {
     await memory.fill("24");
     await input("Maximum entry size (KiB)").fill("256");
     await input("Use as the workspace default").check();
-    assert.equal(await page.locator(".cache-test small").count(), 0);
+    assert.equal(
+      await page.locator(".cache-test").getByRole("status").count(),
+      0,
+    );
     await button("Test cache").click();
     await page.getByText(/Test passed/).waitFor();
     await snap("add-mobile", 390);
@@ -126,7 +129,10 @@ async function run({ origin, workspace, cookies, token }) {
     await button("Make Article summaries the default").click();
     await text("Article summaries is now the workspace default.");
     await page.goto(connection);
-    assert.equal(await page.locator(".cache-test small").count(), 0);
+    assert.equal(
+      await page.locator(".cache-test").getByRole("status").count(),
+      0,
+    );
     await button("Test cache").click();
     await page.getByText(/Test passed/).waitFor();
     await snap("connection");
