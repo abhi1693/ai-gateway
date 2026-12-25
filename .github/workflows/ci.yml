@@ -15,6 +15,11 @@ concurrency:
 
 jobs:
   backend:
+    name: Backend (${{ matrix.shard }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     uses: abhi1693/actions/.github/workflows/python-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
     with:
       enable-cache: true
@@ -24,12 +29,52 @@ jobs:
       timeout-minutes: 30
       sync-command: uv sync --project backend --locked
       lint-command: bash scripts/check-python.sh
-      test-command: bash .github/scripts/test-backend.sh
+      test-command: bash .github/scripts/test-backend.sh ${{ matrix.shard }} 3
       validation-command: |
         PYTHONPATH=backend uv run --project backend --locked python -m model_registry check
         uv run --project backend --locked python scripts/benchmark.py examples/benchmark.json
       test-results-path: reports/
-      test-results-name: backend-${{ github.run_attempt }}
+      test-results-name: backend-shard-${{ matrix.shard }}-${{ github.run_attempt }}
+
+  backend-reports:
+    needs: backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13.5'
+          enable-cache: true
+      - run: uv sync --project backend --locked --no-build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: backend-shard-*-${{ github.run_attempt }}
+          path: reports
+          merge-multiple: true
+      - name: Combine backend coverage
+        run: |
+          set -euo pipefail
+          for shard in 1 2 3; do
+            test -s "reports/backend-shard-$shard.xml"
+            test -s "reports/coverage-shard-$shard"
+            cp "reports/coverage-shard-$shard" ".coverage.shard-$shard"
+          done
+          uv run --project backend --locked --no-build coverage combine
+          uv run --project backend --locked --no-build coverage xml -o reports/coverage.xml
+          uv run --project backend --locked --no-build coverage report --skip-covered | tee reports/coverage.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: backend-coverage-${{ github.run_attempt }}
+          path: |
+            reports/coverage.xml
+            reports/coverage.txt
+          if-no-files-found: error
 
   typing:
     uses: abhi1693/actions/.github/workflows/python-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
@@ -142,9 +187,14 @@ jobs:
       - run: bash .github/scripts/check-infrastructure.sh
 
   browser:
+    name: Browser integration (${{ matrix.shard }}/3)
     needs: frontend
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:18-alpine
@@ -170,7 +220,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: compiled-workspace
-      - run: bash .github/scripts/test-browser.sh
+      - run: bash .github/scripts/test-browser.sh ${{ matrix.shard }} 3
         env:
           PGHOST: 127.0.0.1
           PGDATABASE: postgres
@@ -179,15 +229,15 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: browser-${{ github.run_attempt }}
+          name: browser-shard-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
-            reports/browser.xml
-            reports/browser.info
+            reports/browser-shard-${{ matrix.shard }}.xml
+            reports/browser-shard-${{ matrix.shard }}.info
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()
         with:
-          name: browser-diagnostics-${{ github.run_attempt }}
+          name: browser-diagnostics-${{ matrix.shard }}-${{ github.run_attempt }}
           path: reports/browser/
           retention-days: 7
 
@@ -200,7 +250,7 @@ jobs:
 
   sonarqube:
     name: SonarQube
-    needs: [backend, frontend, workspace, browser]
+    needs: [backend-reports, frontend, workspace, browser]
     # GitHub does not issue OIDC tokens for fork pull requests.
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
@@ -219,10 +269,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Download backend coverage and test results
+      - name: Download backend shard test results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: backend-${{ github.run_attempt }}
+          pattern: backend-shard-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: reports
+      - name: Download combined backend coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: backend-coverage-${{ github.run_attempt }}
           path: reports
       - name: Download frontend coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -234,10 +290,11 @@ jobs:
         with:
           name: workspace-coverage
           path: reports
-      - name: Download browser coverage
+      - name: Download browser shard reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: browser-${{ github.run_attempt }}
+          pattern: browser-shard-*-${{ github.run_attempt }}
+          merge-multiple: true
           path: reports
       - name: Cache SonarQube packages
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -251,7 +308,7 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
 
   validation:
-    needs: [backend, typing, frontend, workspace, codex, infrastructure, browser, security, sonarqube]
+    needs: [backend, backend-reports, typing, frontend, workspace, codex, infrastructure, browser, security, sonarqube]
     if: always()
     runs-on: ubuntu-24.04
     steps:

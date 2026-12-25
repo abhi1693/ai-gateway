@@ -114,6 +114,8 @@ contracts, tests, and rollout order before editing. Reconcile that impact map wi
   sharding; browser isolation alone does not isolate database state. The workspace journey supports
   `npm --prefix frontend run test:workspace`. CI runs three Playwright shards on separate runners with one worker
   per runner. Use `--shard=I/3` to reproduce a single CI shard locally.
+- CI also runs three PostgreSQL backend shards and three integrated browser shards on separate runners. Pass
+  `--test-shard=I/3` to pytest to reproduce their collection; the backend CI script accepts `I 3` as arguments.
 
 ## Build, Test, and Development Commands
 
