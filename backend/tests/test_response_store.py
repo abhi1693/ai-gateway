@@ -237,8 +237,9 @@ def test_malformed_stored_response_is_unavailable(raw, items):
     from starlette.datastructures import QueryParams
     from storage import response_store
 
+    params = QueryParams() if items else None
     with pytest.raises(HTTPException) as error:
-        response_store.read_response(raw, QueryParams() if items else None)
+        response_store.read_response(raw, params)
     assert error.value.status_code == 503
     assert error.value.detail == "response_unavailable"
 

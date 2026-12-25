@@ -40,6 +40,66 @@ JOBS = "/api/workspace/logs"
 TOKEN = "metrics-token-" + ("z" * 36)
 
 
+@pytest.mark.parametrize(
+    "cache,usage,expected",
+    [
+        ({}, [], (None, None)),
+        ({"status": "HIT"}, [], (0, 0)),
+        ({"status": "COALESCED"}, [{}], (0, 0)),
+        ({}, [{"input_tokens": 4, "output_tokens": 2}], (4, 2)),
+        ({}, [{"prompt_tokens": 3, "completion_tokens": 1}, {}], (None, None)),
+    ],
+)
+def test_monitoring_log_usage_preserves_unknown_and_cached_tokens(
+    cache, usage, expected
+):
+    log = db.RequestLog(
+        trace_id="a" * 32,
+        owner="local",
+        token_id="test",
+        scope="chat",
+        requested="model",
+        created=1,
+        data={
+            "outcome": "completed",
+            "cache": cache,
+            "attempts": [{"dispatched": True, "usage": item} for item in usage],
+        },
+    )
+    job = monitoring.entry(log, "test")
+    assert (job.input_tokens, job.output_tokens) == expected
+
+
+def test_monitoring_calls_keep_relative_timing_and_sort_unknown_starts_last():
+    log = db.RequestLog(
+        trace_id="a" * 32,
+        owner="local",
+        token_id="test",
+        scope="chat",
+        requested="model",
+        created=1,
+        data={
+            "attempts": [
+                {"model": "first", "dispatch_ms": 20, "latency_ms": 15, "first_ms": 10},
+                {"model": "unlinked"},
+            ],
+            "auxiliary": [{"role": "classifier", "model": "judge", "latency_ms": 5}],
+        },
+        monitor={
+            "calls": [
+                {"role": "answer", "index": 0, "start_ms": 100},
+                {"role": "classifier", "index": 0, "start_ms": 50},
+            ]
+        },
+    )
+    calls = monitoring.call_details(log)
+    assert [call.model for call in calls] == ["judge", "first", "unlinked"]
+    assert calls[1].start_ms == 120
+    assert calls[1].duration_ms == 0
+    assert calls[1].first_token_ms == 0
+    assert calls[2].start_ms is None
+
+
 def observed(storage, send, settings=None):
     observer = telemetry.Observer(
         storage, settings or MonitoringSettings(metrics_token=TOKEN)
