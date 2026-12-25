@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Annotated, Any, TypedDict, Unpack
 
 import httpx
 from api import accounts, playground, workspace_jobs
-from api.errors import error_response
+from api.errors import BrowserRoute, error_response
 from api.subscriptions import Subscriptions, routes
 from api.web import mount_pages
 from api.workspace_connections import (
@@ -280,6 +280,7 @@ def workspace_app(
         redoc_url=None,
         lifespan=lifespan,
     )
+    api.router.route_class = BrowserRoute
     api.state.observer = observer
     api.add_middleware(RequestLog, observer=observer)
     login = login or Login.load()

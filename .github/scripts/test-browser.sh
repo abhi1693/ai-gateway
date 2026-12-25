@@ -5,6 +5,17 @@ tar -xzf workspace.tar.gz -C frontend
 export BROWSER_COVERAGE="$PWD/reports/coverage"
 export BROWSER_ARTIFACTS="$PWD/reports/browser"
 mkdir -p "$BROWSER_ARTIFACTS"
-uv run --project backend --locked --no-build pytest backend/tests/*_browser.py \
-  --junitxml=reports/browser.xml 2>&1 | tee "$BROWSER_ARTIFACTS/pytest.log"
-cat "$BROWSER_COVERAGE"/*/lcov.info > reports/browser.info
+shard=${1:-}
+count=${2:-}
+pytest_args=(backend/tests/*_browser.py)
+report=reports/browser.xml
+coverage_report=reports/browser.info
+if [[ -n $shard ]]; then
+  [[ $shard =~ ^[1-9][0-9]*$ && $count =~ ^[1-9][0-9]*$ ]] || exit 2
+  pytest_args+=("--test-shard=$shard/$count")
+  report="reports/browser-shard-$shard.xml"
+  coverage_report="reports/browser-shard-$shard.info"
+fi
+uv run --project backend --locked --no-build pytest "${pytest_args[@]}" \
+  "--junitxml=$report" --junitprefix=backend 2>&1 | tee "$BROWSER_ARTIFACTS/pytest.log"
+cat "$BROWSER_COVERAGE"/*/lcov.info > "$coverage_report"

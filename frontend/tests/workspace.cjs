@@ -1,7 +1,6 @@
 const { choose: pickOption } = require("./combobox.cjs");
 // Run against the static Next export. All browser requests are answered in memory.
 const monitoring = require("./monitoring.cjs");
-const { chromium } = require("playwright");
 const checkTables = require("./table.cjs");
 const checkAliasEditor = require("./alias-editor.cjs");
 const checkPageSpacing = require("./page-spacing.cjs");
@@ -10,7 +9,8 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "../out");
 const dest = path.resolve(
-  process.argv[2] || require("node:os").tmpdir() + "/ai-gateway-workspace",
+  process.env.WORKSPACE_ARTIFACTS ||
+    require("node:os").tmpdir() + "/ai-gateway-workspace",
 );
 const origin = "https://router.invalid";
 const now = Date.parse("2026-12-18T10:30:00Z") / 1000;
@@ -777,6 +777,23 @@ async function capture(browser, width, height) {
   await go("/overview");
 
   await snap("07-overview", text("Top API tokens"));
+  const metricGroups = p.locator("dl.activity-metrics > .activity-metric");
+  assert((await metricGroups.count()) > 0);
+  for (const group of await metricGroups.all()) {
+    assert.deepEqual(
+      await group.evaluate((element) =>
+        Array.from(element.children, (child) => child.tagName),
+      ),
+      ["DT", "DD", "DD"],
+    );
+  }
+  const firstInterval = p.locator(".usage-chart .chart-interval").first();
+  const visibleTime = (
+    await firstInterval.locator("small").textContent()
+  ).trim();
+  assert(
+    (await firstInterval.getAttribute("aria-label")).includes(visibleTime),
+  );
   await pickOption(
     p.getByRole("combobox", { name: "Period", exact: true }),
     "7d",
@@ -1266,22 +1283,14 @@ async function capture(browser, width, height) {
   );
   console.log(width, shots.length);
 }
-(async () => {
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
-  try {
-    const sizes = [
-      [1915, 938],
-      [1440, 1024],
-      [390, 844],
-      [320, 844],
-      [768, 844],
-      [1024, 844],
-    ];
-    for (const [width, height] of sizes) await capture(browser, width, height);
-  } finally {
-    await browser.close();
-  }
-})().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+module.exports = {
+  capture,
+  sizes: [
+    [1915, 938],
+    [1440, 1024],
+    [390, 844],
+    [320, 844],
+    [768, 844],
+    [1024, 844],
+  ],
+};

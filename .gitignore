@@ -48,6 +48,10 @@ frontend/next-env.d.ts
 /reports/
 /backend/codex.xml
 /frontend/diagnostics/
+/frontend/.lighthouseci/
 /frontend/workspace.tar.gz
 /frontend/frontend.info
 /frontend/workspace.info
+
+# Local design review notes, screenshots, and performance reports
+/artifacts/

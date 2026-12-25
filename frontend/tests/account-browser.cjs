@@ -10,11 +10,12 @@ async function checkChartTooltip(interval, screenshot) {
   const tooltip = chart.locator(".chart-tooltip");
   await tooltip.waitFor();
   assert.equal(await interval.getAttribute("data-active"), "true");
-  assert(
-    (await interval.getAttribute("aria-label")).startsWith(
-      await tooltip.locator("strong").innerText(),
-    ),
-  );
+  const accessibleName = await interval.getAttribute("aria-label");
+  assert(accessibleName.includes(await tooltip.locator("strong").innerText()));
+  const tick = interval.locator("small");
+  if (await tick.count()) {
+    assert(accessibleName.startsWith((await tick.innerText()).trim() + ". "));
+  }
   const frame = await chart.boundingBox();
   const bar = await interval.boundingBox();
   const tip = await tooltip.boundingBox();
