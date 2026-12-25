@@ -35,6 +35,35 @@ class ReadResult(Protocol):
 STATES = {"running": "in_progress", "succeeded": "completed", "interrupted": "failed"}
 
 
+def add_duration(fields: dict[str, Any], options: dict[str, str | int]) -> None:
+    if "seconds" not in fields and "duration" not in fields:
+        return
+    if "seconds" in fields and "duration" in fields:
+        raise ValueError
+    seconds = fields.get("seconds", fields.get("duration"))
+    if isinstance(seconds, str) and re.fullmatch(r"(?a)[1-9]\d{0,3}", seconds):
+        seconds = int(seconds)
+    if not content_files.video_duration(seconds):
+        raise ValueError
+    options["duration"] = seconds
+
+
+def add_aspect_ratio(fields: dict[str, Any], options: dict[str, str | int]) -> None:
+    if "size" in fields:
+        size = fields["size"]
+        if (
+            "aspect_ratio" in fields
+            or not isinstance(size, str)
+            or not re.fullmatch(r"(?a)[1-9]\d{0,3}x[1-9]\d{0,3}", size)
+        ):
+            raise ValueError
+        w, h = map(int, size.split("x"))
+        divisor = math.gcd(w, h)
+        options["aspect_ratio"] = f"{w // divisor}:{h // divisor}"
+    elif "aspect_ratio" in fields:
+        options["aspect_ratio"] = fields["aspect_ratio"]
+
+
 def prepare(fields: object) -> dict[str, Any]:
     if not isinstance(fields, dict) or fields.keys() - {
         "model",
@@ -49,28 +78,8 @@ def prepare(fields: object) -> dict[str, Any]:
         if not isinstance(fields.get(key), str) or not fields[key].strip():
             raise ValueError
     options: dict[str, str | int] = {}
-    if "seconds" in fields or "duration" in fields:
-        if "seconds" in fields and "duration" in fields:
-            raise ValueError
-        seconds = fields.get("seconds", fields.get("duration"))
-        if isinstance(seconds, str) and re.fullmatch(r"(?a)[1-9]\d{0,3}", seconds):
-            seconds = int(seconds)
-        if not content_files.video_duration(seconds):
-            raise ValueError
-        options["duration"] = seconds
-    if "size" in fields:
-        size = fields["size"]
-        if (
-            "aspect_ratio" in fields
-            or not isinstance(size, str)
-            or not re.fullmatch(r"(?a)[1-9]\d{0,3}x[1-9]\d{0,3}", size)
-        ):
-            raise ValueError
-        w, h = map(int, size.split("x"))
-        divisor = math.gcd(w, h)
-        options["aspect_ratio"] = f"{w // divisor}:{h // divisor}"
-    elif "aspect_ratio" in fields:
-        options["aspect_ratio"] = fields["aspect_ratio"]
+    add_duration(fields, options)
+    add_aspect_ratio(fields, options)
     body = {
         "model": fields["model"],
         "messages": [{"role": "user", "content": fields["prompt"]}],
@@ -132,6 +141,15 @@ def mp4(job: Job, encrypted: bytes) -> bytes:
     return raw
 
 
+async def request_body(request: Request) -> dict[str, Any] | None:
+    stream = bounded_body(request, content_files.TEXT_LIMIT)
+    if media_type(request) == "multipart/form-data":
+        return await uploads.multipart(request.headers, stream, form_body, max_files=0)
+    if media_type(request) == "application/json":
+        return await compute(json_body, b"".join([part async for part in stream]))
+    return None
+
+
 def install(
     api: FastAPI,
     submission: JobSubmission,
@@ -142,18 +160,10 @@ def install(
     async def create(request: Request) -> JSONResponse:
         if request.scope["job_queue"].stopping:
             return failure(503, "job_queue_stopping")
-        stream = bounded_body(request, content_files.TEXT_LIMIT)
         try:
             async with asyncio.timeout(15):
-                if media_type(request) == "multipart/form-data":
-                    body = await uploads.multipart(
-                        request.headers, stream, form_body, max_files=0
-                    )
-                elif media_type(request) == "application/json":
-                    body = await compute(
-                        json_body, b"".join([part async for part in stream])
-                    )
-                else:
+                body = await request_body(request)
+                if body is None:
                     return failure(415, "expected_json_or_multipart")
         except TimeoutError:
             return failure(408, "request_timeout")

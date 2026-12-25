@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from inference.service import Router
-from media import content_files
+from media import content_files, videos
 from openai import AsyncOpenAI
 from storage import database as db
 from storage import job_store
@@ -12,6 +12,37 @@ from test_embedding_providers import configure
 from test_routing import AUTH, update_alias
 
 PATH = "/v1/videos"
+
+
+def test_video_request_normalizes_duration_and_size():
+    request = videos.prepare(
+        {
+            "model": "a/m",
+            "prompt": "animate a ball",
+            "duration": "4",
+            "size": "1280x720",
+        }
+    )
+    assert request["video"]["duration"] == 4
+    assert request["video"]["aspect_ratio"] == "16:9"
+    assert request["modalities"] == ["video"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"seconds": 4, "duration": 4},
+        {"seconds": "04"},
+        {"seconds": False},
+        {"size": "1280x0"},
+        {"size": "1280x720", "aspect_ratio": "16:9"},
+        {"unexpected": "value"},
+    ],
+)
+def test_video_request_rejects_ambiguous_or_invalid_options(fields):
+    request = {"model": "a/m", "prompt": "animate a ball", **fields}
+    with pytest.raises(ValueError):
+        videos.prepare(request)
 
 
 @pytest.mark.parametrize(
@@ -75,6 +106,10 @@ async def test_video(storage, monkeypatch, service, model):
         )
         assert oversized.status_code == 413
         assert (await c.post(PATH, json={**body, "seconds": False})).status_code == 400
+        assert (await c.post(PATH, json={**body, "duration": 4})).status_code == 400
+        assert (
+            await c.post(PATH, content=b"{}", headers={"Content-Type": "text/plain"})
+        ).status_code == 415
         res = await c.post(
             PATH,
             files={k: (None, v) for k, v in body.items()},
