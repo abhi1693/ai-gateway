@@ -16,7 +16,7 @@ from catalog_sync.model_facts import SyncSettings
 from concurrency.async_work import TLS, compute, limits
 from config.settings import MonitoringSettings
 from fastapi import FastAPI, Request, Response
-from observability.timeline import Step, Timeline
+from observability.timeline import CallLink, Step, Timeline
 from price_feeds import FEEDS
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -338,24 +338,25 @@ class Signals:
             if step["name"] in PHASES:
                 self.phase.labels(step["name"]).observe(step["duration_ms"] / 1000)
         for call in report["attempts"] + report["auxiliary"]:
-            role = call.get("role", "answer")
-            if role not in ROLES or not call.get("dispatched"):
-                continue
-            self.calls.labels(
-                role, "success" if call.get("success") else "failed"
-            ).inc()
-            if call.get("status") == 429:
-                self.upstream_limits.labels(role).inc()
-            if call.get("tokens") is None:
-                self.unknown.labels(role).inc()
-            else:
-                self.tokens.labels(role).inc(call["tokens"])
-            delay = call.get("dispatch_ms", 0)
-            if "first_ms" in call:
-                self.first.labels("provider").observe(
-                    max(0, call["first_ms"] - delay) / 1000
-                )
-            self.phase.labels(role).observe(max(0, call["latency_ms"] - delay) / 1000)
+            self._record_call(call)
+
+    def _record_call(self, call: dict[str, Any]) -> None:
+        role = call.get("role", "answer")
+        if role not in ROLES or not call.get("dispatched"):
+            return
+        self.calls.labels(role, "success" if call.get("success") else "failed").inc()
+        if call.get("status") == 429:
+            self.upstream_limits.labels(role).inc()
+        if call.get("tokens") is None:
+            self.unknown.labels(role).inc()
+        else:
+            self.tokens.labels(role).inc(call["tokens"])
+        delay = call.get("dispatch_ms", 0)
+        if "first_ms" in call:
+            self.first.labels("provider").observe(
+                max(0, call["first_ms"] - delay) / 1000
+            )
+        self.phase.labels(role).observe(max(0, call["latency_ms"] - delay) / 1000)
 
 
 # An unsuccessful delivery observation can never undo accounting or resurrect a
@@ -374,6 +375,81 @@ async def save_deliveries(engine: AsyncEngine, batch: list[Delivery]) -> None:
         await conn.execute(DELIVERIES, {"batch": payload})
 
 
+def otlp_span(
+    timeline: Timeline,
+    trace: str,
+    root: str,
+    name: str,
+    start: int,
+    duration: int,
+    *,
+    client: bool = False,
+    failed: bool = False,
+    parent: bool = True,
+) -> Span:
+    # OpenTelemetry span kinds: client, internal child, or server root.
+    if client:
+        span_kind = 3
+    else:
+        span_kind = 1 if parent else 2
+    value: Span = {
+        "traceId": trace,
+        "spanId": secrets.token_hex(8) if parent else root,
+        "name": name,
+        "kind": span_kind,
+        "startTimeUnixNano": str(timeline.unix_ns + start * 1_000_000),
+        "endTimeUnixNano": str(timeline.unix_ns + (start + duration) * 1_000_000),
+        "status": {"code": 2 if failed else 0},
+    }
+    if parent:
+        value["parentSpanId"] = root
+    return value
+
+
+def otlp_call_span(
+    timeline: Timeline,
+    report: dict[str, Any],
+    link: CallLink,
+    trace: str,
+    root: str,
+) -> Span | None:
+    role = link["role"]
+    if role not in ROLES:
+        return None
+    call = report["attempts" if role == "answer" else "auxiliary"][link["index"]]
+    if not call.get("dispatched"):
+        return None
+    offset = call.get("dispatch_ms", 0)
+    item = otlp_span(
+        timeline,
+        trace,
+        root,
+        "chat",
+        link["start_ms"] + offset,
+        max(0, call["latency_ms"] - offset),
+        client=True,
+        failed=not call.get("success"),
+    )
+    item["attributes"] = [
+        {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
+        {"key": "ai_gateway.role", "value": {"stringValue": role}},
+    ]
+    for key, aliases in (
+        ("input", ("input_tokens", "prompt_tokens")),
+        ("output", ("output_tokens", "completion_tokens")),
+    ):
+        usage = call.get("usage", {})
+        count = usage.get(aliases[0], usage.get(aliases[1]))
+        if type(count) is int:
+            item["attributes"].append(
+                {
+                    "key": "gen_ai.usage." + key + "_tokens",
+                    "value": {"intValue": str(count)},
+                }
+            )
+    return item
+
+
 def otlp_spans_v1(
     timeline: Timeline, report: dict[str, Any], elapsed: int, outcome: str
 ) -> list[Span]:
@@ -381,35 +457,11 @@ def otlp_spans_v1(
     trace = report["trace_id"]
     root = secrets.token_hex(8)
 
-    def span(
-        name: str,
-        start: int,
-        duration: int,
-        *,
-        client: bool = False,
-        failed: bool = False,
-        parent: bool = True,
-    ) -> Span:
-        # OpenTelemetry span kinds: client, internal child, or server root.
-        if client:
-            span_kind = 3
-        else:
-            span_kind = 1 if parent else 2
-        value: Span = {
-            "traceId": trace,
-            "spanId": secrets.token_hex(8) if parent else root,
-            "name": name,
-            "kind": span_kind,
-            "startTimeUnixNano": str(timeline.unix_ns + start * 1_000_000),
-            "endTimeUnixNano": str(timeline.unix_ns + (start + duration) * 1_000_000),
-            "status": {"code": 2 if failed else 0},
-        }
-        if parent:
-            value["parentSpanId"] = root
-        return value
-
     spans = [
-        span(
+        otlp_span(
+            timeline,
+            trace,
+            root,
             "ai_gateway.request",
             0,
             elapsed,
@@ -420,41 +472,18 @@ def otlp_spans_v1(
     for row in timeline.steps:
         if row["name"] in PHASES:
             spans.append(
-                span("ai_gateway." + row["name"], row["start_ms"], row["duration_ms"])
+                otlp_span(
+                    timeline,
+                    trace,
+                    root,
+                    "ai_gateway." + row["name"],
+                    row["start_ms"],
+                    row["duration_ms"],
+                )
             )
     for link in timeline.calls:
-        role = link["role"]
-        if role not in ROLES:
-            continue
-        call = report["attempts" if role == "answer" else "auxiliary"][link["index"]]
-        if not call.get("dispatched"):
-            continue
-        offset = call.get("dispatch_ms", 0)
-        item = span(
-            "chat",
-            link["start_ms"] + offset,
-            max(0, call["latency_ms"] - offset),
-            client=True,
-            failed=not call.get("success"),
-        )
-        item["attributes"] = [
-            {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
-            {"key": "ai_gateway.role", "value": {"stringValue": role}},
-        ]
-        for key, aliases in (
-            ("input", ("input_tokens", "prompt_tokens")),
-            ("output", ("output_tokens", "completion_tokens")),
-        ):
-            usage = call.get("usage", {})
-            count = usage.get(aliases[0], usage.get(aliases[1]))
-            if type(count) is int:
-                item["attributes"].append(
-                    {
-                        "key": "gen_ai.usage." + key + "_tokens",
-                        "value": {"intValue": str(count)},
-                    }
-                )
-        spans.append(item)
+        if item := otlp_call_span(timeline, report, link, trace, root):
+            spans.append(item)
     return spans
 
 

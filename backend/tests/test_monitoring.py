@@ -19,6 +19,7 @@ from identity.auth import Login
 from identity.token_policy import Policy
 from inference.service import Router
 from observability import analytics, monitoring, rollups, telemetry
+from observability.timeline import Timeline
 from sqlalchemy import delete, insert, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
@@ -38,6 +39,110 @@ from test_workspace import ISSUER, ORIGIN, PROVIDER, IdP
 BASE = "/api/workspace/monitoring"
 JOBS = "/api/workspace/logs"
 TOKEN = "metrics-token-" + ("z" * 36)
+
+
+def test_signals_record_only_known_dispatched_calls():
+    signals = telemetry.Signals()
+    signals.record(
+        "failed",
+        0.5,
+        False,
+        {
+            "retries": 1,
+            "cache": {"status": "MISS"},
+            "attempts": [
+                {
+                    "role": "answer",
+                    "dispatched": True,
+                    "success": False,
+                    "status": 429,
+                    "tokens": None,
+                    "dispatch_ms": 5,
+                    "first_ms": 3,
+                    "latency_ms": 15,
+                },
+                {"role": "private-role", "dispatched": True},
+                {"role": "answer", "dispatched": False},
+            ],
+            "auxiliary": [
+                {
+                    "role": "classifier",
+                    "dispatched": True,
+                    "success": True,
+                    "status": 200,
+                    "tokens": 7,
+                    "latency_ms": 12,
+                }
+            ],
+        },
+        [{"name": "admission", "start_ms": 0, "duration_ms": 10}],
+        None,
+    )
+    sample = signals.registry.get_sample_value
+    assert sample("ai_gateway_calls_total", {"role": "answer", "result": "failed"}) == 1
+    assert (
+        sample("ai_gateway_calls_total", {"role": "classifier", "result": "success"})
+        == 1
+    )
+    assert sample("ai_gateway_unknown_usage_total", {"role": "answer"}) == 1
+    assert sample("ai_gateway_tokens_total", {"role": "classifier"}) == 7
+    assert sample("ai_gateway_upstream_limits_total", {"role": "answer"}) == 1
+    assert sample("ai_gateway_response_cache_total", {"status": "MISS"}) == 1
+    assert (
+        sample("ai_gateway_phase_duration_seconds_count", {"phase": "admission"}) == 1
+    )
+    assert sample("ai_gateway_phase_duration_seconds_count", {"phase": "answer"}) == 1
+    assert (
+        sample("ai_gateway_calls_total", {"role": "private-role", "result": "failed"})
+        is None
+    )
+
+
+def test_otlp_spans_exclude_undispatched_and_unknown_roles():
+    timeline = Timeline()
+    timeline.steps = [
+        {"name": "admission", "start_ms": 1, "duration_ms": 3},
+        {"name": "private-phase", "start_ms": 2, "duration_ms": 4},
+    ]
+    timeline.calls = [
+        {
+            "role": role,
+            "index": 0,
+            "connection": "private-connection",
+            "target": "private-target",
+            "alias_path": ["private-alias"],
+            "start_ms": 5,
+        }
+        for role in ("answer", "classifier", "private-role")
+    ]
+    report = {
+        "trace_id": "a" * 32,
+        "attempts": [
+            {
+                "dispatched": True,
+                "latency_ms": 8,
+                "dispatch_ms": 2,
+                "success": True,
+                "usage": {"input_tokens": 7, "output_tokens": 3},
+            }
+        ],
+        "auxiliary": [{"dispatched": False}],
+    }
+    spans = telemetry.otlp_spans_v1(timeline, report, 20, "completed")
+    assert [span["name"] for span in spans] == [
+        "ai_gateway.request",
+        "ai_gateway.admission",
+        "chat",
+    ]
+    assert spans[2]["kind"] == 3
+    assert spans[2]["parentSpanId"] == spans[0]["spanId"]
+    assert {attribute["key"] for attribute in spans[2]["attributes"]} == {
+        "gen_ai.operation.name",
+        "ai_gateway.role",
+        "gen_ai.usage.input_tokens",
+        "gen_ai.usage.output_tokens",
+    }
+    assert "private-" not in json.dumps(spans)
 
 
 @pytest.mark.parametrize(
