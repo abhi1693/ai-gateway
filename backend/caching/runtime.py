@@ -275,7 +275,7 @@ class Exchange:
                 claim.group.traces.add(run.report["trace_id"])
                 return await self.lead_fill(validate, stack, can_read)
 
-            outcome = await self.coordinator.wait(claim, None, hold=True)
+            outcome = await self.coordinator.wait(claim, hold=True)
             try:
                 if error := await run.meter.waiter_error(run):
                     return admission_error(error, run.meter)
