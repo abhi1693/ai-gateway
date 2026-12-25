@@ -2,7 +2,8 @@
 
 import { useRef } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Button, Icon, IconButton, Input } from "../atoms";
+import { Button, Icon, Input } from "../atoms";
+import { IconButton } from "../molecules";
 
 export function FilePicker({
   label,

@@ -1,1 +1,1 @@
-export { WorkspaceOverview as default } from "@/components/account/activity/workspace-overview";
+export { WorkspaceOverview as default } from "@/features/account/activity/workspace-overview";

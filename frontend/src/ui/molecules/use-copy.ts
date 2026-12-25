@@ -1,8 +1,4 @@
-import {
-  activeToaster,
-  confirmed,
-  notifyError,
-} from "@/components/notifications";
+import { activeToaster, confirmed, notifyError } from "@/ui/feedback";
 import { useEffect, useState } from "react";
 
 // On non-TLS LAN deployments, copy the visible selection when possible.

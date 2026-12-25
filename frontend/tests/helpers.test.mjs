@@ -5,11 +5,11 @@ import {
   tidy,
   quotaWindow,
   usageSummary,
-} from "../src/components/costs/budgets/amount.ts";
-import { captionSource } from "../src/components/playground/captions.ts";
-import { withoutTrailingSlashes } from "../src/components/providers/endpoint.ts";
+} from "../src/features/costs/budgets/amount.ts";
+import { captionSource } from "../src/features/playground/captions.ts";
+import { withoutTrailingSlashes } from "../src/features/providers/endpoint.ts";
 import { compareIdentifiers } from "../src/lib/compare.ts";
-import { modelKey } from "../src/components/model-link.ts";
+import { modelKey } from "../src/lib/model-link.ts";
 
 test("budget amounts keep precision and integer zeros", () => {
   assert.equal(tidy("1000.0000"), "1000");

@@ -1,1 +1,1 @@
-export { AccountCaching as default } from "@/components/caching/account-caching";
+export { AccountCaching as default } from "@/features/caching/account-caching";

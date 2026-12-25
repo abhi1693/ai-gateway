@@ -3,8 +3,9 @@
 import { Dialog } from "@/ui/organisms/dialog";
 import { useState, type ReactNode } from "react";
 import { Menu } from "lucide-react";
-import { IconButton, Link } from "../atoms";
-import { Sidebar, type SidebarProps } from "./sidebar";
+import { Link } from "../atoms";
+import { IconButton } from "../molecules";
+import { Sidebar, type SidebarProps } from "../organisms/sidebar";
 
 export function WorkspaceLayout({
   children,

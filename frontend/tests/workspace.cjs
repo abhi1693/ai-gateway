@@ -299,6 +299,49 @@ async function capture(browser, width, height) {
   await p.clock.setFixedTime(new Date(now * 1000));
   p.setDefaultTimeout(4500);
   let data = null;
+  let jobsFailure = null;
+  const jobs = [
+    {
+      id: "a".repeat(32),
+      status: "succeeded",
+      target: "studio",
+      token_id: "notebook",
+      token_name: "Notebook",
+      created_at: now - 30,
+      started_at: now - 25,
+      finished_at: now - 5,
+      as_of: now,
+      start_by: now + 60,
+      expires_at: now + 3600,
+      error_code: null,
+      http_status: 200,
+      provider_hint: null,
+      provider_status: null,
+      restart_of: null,
+      trace_id: "b".repeat(32),
+      input_available: false,
+    },
+    {
+      id: "c".repeat(32),
+      status: "failed",
+      target: "personal/m",
+      token_id: "notebook",
+      token_name: "Notebook",
+      created_at: now - 60,
+      started_at: now - 55,
+      finished_at: now - 40,
+      as_of: now,
+      start_by: now + 60,
+      expires_at: now + 3600,
+      error_code: "provider_error",
+      http_status: 502,
+      provider_hint: null,
+      provider_status: 503,
+      restart_of: null,
+      trace_id: null,
+      input_available: true,
+    },
+  ];
   const connectionTests = [],
     catalogReads = [];
   const observe = monitoring.fixture(now);
@@ -562,6 +605,46 @@ async function capture(browser, width, height) {
           subjects: { workspace: { [data.owner]: "This workspace" } },
         },
       });
+    if (data && s === "/api/workspace/jobs") {
+      if (jobsFailure)
+        return r.fulfill({
+          status: jobsFailure,
+          json: { detail: "Jobs unavailable" },
+        });
+      const status = u.searchParams.get("status");
+      const q = u.searchParams.get("q")?.toLowerCase();
+      const items = jobs.filter(
+        (job) =>
+          (!status || (status !== "active" && job.status === status)) &&
+          (!q || job.target.toLowerCase().includes(q) || job.id.includes(q)),
+      );
+      return r.fulfill({
+        json: { counts: { succeeded: 1, failed: 1 }, items },
+      });
+    }
+    if (data && s === "/api/workspace/jobs/" + jobs[0].id + "/result")
+      return r.fulfill({
+        json: {
+          input_messages: [
+            { role: "user", content: "Summarize release notes" },
+          ],
+          output: [
+            {
+              type: "message",
+              content: [{ type: "output_text", text: "Ready for review." }],
+            },
+          ],
+          requested_output: "text",
+          model: "sample-model",
+          web_search_calls: 0,
+        },
+      });
+    if (data && s.startsWith("/api/workspace/jobs/")) {
+      const job = jobs.find((item) => s.endsWith("/" + item.id));
+      return job
+        ? r.fulfill({ json: job })
+        : r.fulfill({ status: 404, json: { detail: "Job not found" } });
+    }
     if (s === "/api/workspace")
       return data
         ? r.fulfill({ json: data })
@@ -600,12 +683,12 @@ async function capture(browser, width, height) {
     if (s === "/favicon.ico") return r.fulfill({ status: 204 });
     let rel = s === "/" ? "index.html" : s.slice(1);
     if (!s.startsWith("/_next/")) {
-      if (["/overview", "/logs", "/budgets"].includes(s))
+      if (["/overview", "/logs", "/budgets", "/jobs"].includes(s))
         rel = s.slice(1) + ".html";
       else if (/^\/logs\/[a-f0-9]{32}$/.test(s)) rel = "logs/record.html";
       else if (s !== "/") {
         const match =
-          /^\/(providers\/connections|models|aliases|tokens)(?:\/([\w-]+)(\/edit)?)?$/.exec(
+          /^\/(providers\/connections|models|aliases|tokens|jobs)(?:\/([\w-]+)(\/edit)?)?$/.exec(
             s,
           );
         if (!match) return reject();
@@ -1273,6 +1356,82 @@ async function capture(browser, width, height) {
   await link("studio").waitFor({ state: "detached" });
   await link("openai").waitFor();
   data.aliases = { studio: {} };
+  await go("/jobs");
+  await snap("jobs", link("studio aaaaaaaa"));
+  await link("personal/m cccccccc").waitFor();
+  await text("Provider HTTP 503").waitFor();
+  await link("personal/m cccccccc").click();
+  await snap("job-failed", p.getByRole("heading", { name: "personal/m" }));
+  await p.getByRole("alert").getByText("No response was saved.").waitFor();
+  await p.getByRole("textbox", { name: "Job ID" }).waitFor();
+  await button("Restart job").click();
+  await p
+    .getByRole("dialog")
+    .getByText(/saved input and current routing rules/)
+    .waitFor();
+  await p.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await coverage?.snapshot();
+  Object.assign(jobs[1], {
+    status: "queued",
+    started_at: null,
+    finished_at: null,
+    error_code: null,
+    http_status: null,
+    provider_status: null,
+  });
+  await go("/jobs/" + jobs[1].id);
+  await text(/Waiting for capacity/).waitFor();
+  await button("Cancel job").click();
+  await p
+    .getByRole("dialog")
+    .getByText(/may still incur charges/)
+    .waitFor();
+  await p.getByRole("dialog").getByRole("button", { name: "Keep job" }).click();
+  await coverage?.snapshot();
+  Object.assign(jobs[1], {
+    status: "failed",
+    started_at: now - 55,
+    finished_at: now - 40,
+    error_code: "provider_error",
+    http_status: 502,
+    provider_status: 503,
+  });
+  await go("/jobs/" + jobs[0].id);
+  await snap("job-result", p.getByRole("heading", { name: "Result" }));
+  await text("Ready for review.").waitFor();
+  await button("Erase result").click();
+  await p
+    .getByRole("dialog")
+    .getByText(/permanently removes the saved response/)
+    .waitFor();
+  await p
+    .getByRole("dialog")
+    .getByRole("button", { name: "Keep result" })
+    .click();
+  await pickOption(p.getByRole("combobox", { name: "Result format" }), "json");
+  await p.getByRole("textbox", { name: "Full response" }).waitFor();
+  await coverage?.snapshot();
+  await go("/jobs/" + "d".repeat(32));
+  await text("Record unavailable").waitFor();
+  await coverage?.snapshot();
+  await go("/jobs");
+  await link("studio aaaaaaaa").waitFor();
+  await pickOption(p.getByRole("combobox", { name: "Job status" }), "active");
+  await text("No jobs match these filters.").waitFor();
+  await pickOption(p.getByRole("combobox", { name: "Job status" }), "");
+  await p.getByRole("searchbox", { name: "Search jobs" }).fill("personal/m");
+  await link("personal/m cccccccc").waitFor();
+  await link("studio aaaaaaaa").waitFor({ state: "detached" });
+  await coverage?.snapshot();
+  jobsFailure = 403;
+  await go("/jobs");
+  await p.getByRole("alert").getByText("Jobs unavailable").waitFor();
+  await coverage?.snapshot();
+  jobsFailure = 500;
+  await go("/jobs");
+  await text("Jobs unavailable").waitFor();
+  await coverage?.snapshot();
+  jobsFailure = null;
   await monitoring.check(p, { go, link, button, text, snap, width });
   await coverage?.finish();
   await ctx.close();

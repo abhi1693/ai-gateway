@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://wardnai.dev"><img src="frontend/src/components/wardn-ai.svg" width="88" alt="Wardn AI"></a>
+  <a href="https://wardnai.dev"><img src="frontend/src/ui/wardn-ai.svg" width="88" alt="Wardn AI"></a>
 </p>
 
 <h1 align="center">AI Gateway</h1>

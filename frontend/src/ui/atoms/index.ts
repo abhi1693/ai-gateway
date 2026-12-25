@@ -1,9 +1,5 @@
-export { Select } from "./select";
-export { Combobox } from "./combobox";
 export { Button } from "./button";
 export { Icon } from "./icon";
-export { IconButton } from "./icon-button";
-export { IconLink } from "./icon-link";
 export { Link } from "./link";
 export { Image } from "./image";
 export { AudioPlayer } from "./audio-player";

@@ -1,4 +1,4 @@
-import { Jobs } from "@/components/jobs/jobs";
+import { Jobs } from "@/features/jobs/jobs";
 export default function Page() {
   return <Jobs />;
 }

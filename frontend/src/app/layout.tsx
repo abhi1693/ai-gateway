@@ -1,7 +1,7 @@
-import { scoutUrl } from "@/components/brand";
-import { Notifications } from "@/components/notifications";
-import "./notifications.css";
-import { Queries } from "@/components/queries";
+import { scoutUrl } from "@/ui/molecules/brand";
+import { Notifications } from "@/ui/organisms/notifications";
+import "@/ui/notifications.css";
+import { Queries } from "@/lib/queries";
 import "@/ui/tokens.css";
 import "./globals.css";
 import "@/ui/controls.css";

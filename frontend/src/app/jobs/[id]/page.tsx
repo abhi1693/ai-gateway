@@ -1,4 +1,4 @@
-import { JobDetails } from "@/components/jobs/job-details";
+import { JobDetails } from "@/features/jobs/job-details";
 export function generateStaticParams() {
   return [{ id: "record" }];
 }

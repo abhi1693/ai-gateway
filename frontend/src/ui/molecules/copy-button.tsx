@@ -2,7 +2,7 @@
 
 import { useCopy } from "./use-copy";
 import { Copy, Check } from "lucide-react";
-import { IconButton } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 
 export function CopyButton({
   value,

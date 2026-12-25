@@ -1,6 +1,6 @@
 "use client";
 
-import { Select, IconButton } from "@/ui/atoms";
+import { Select, IconButton } from "@/ui/molecules";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { PagerLayout } from "../molecules/pager-layout";
 

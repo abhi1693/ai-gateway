@@ -1,5 +1,5 @@
 import type { Table } from "@tanstack/react-table";
-import { Select } from "../atoms";
+import { Select } from "./select";
 
 export function TableSort<T>({ table }: Readonly<{ table: Table<T> }>) {
   const { sorting } = table.getState();

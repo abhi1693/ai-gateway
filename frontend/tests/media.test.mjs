@@ -4,7 +4,7 @@ import {
   dimensions,
   sizeFieldLabel,
   sizeOption,
-} from "../src/components/media/dimensions.ts";
+} from "../src/features/media/dimensions.ts";
 import {
   mode,
   compatible,
@@ -12,15 +12,15 @@ import {
   lastPrompt,
   suggestedOutput,
   fileSize,
-} from "../src/components/media/formats.ts";
+} from "../src/features/media/formats.ts";
 import {
   imageRequest,
   imageConflict,
   orderedImages,
   loadPhoto,
   savedPhoto,
-} from "../src/components/media/image-inputs.ts";
-import { artifacts } from "../src/components/media/result.ts";
+} from "../src/features/media/image-inputs.ts";
+import { artifacts } from "../src/features/media/result.ts";
 
 test("image settings distinguish dimensions from ratios and automatic sizing", () => {
   assert.equal(dimensions("1:1"), "Aspect ratio · 1:1");

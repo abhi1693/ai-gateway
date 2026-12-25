@@ -1,1 +1,1 @@
-export { Workspaces as default } from "@/components/account/workspaces/workspaces";
+export { Workspaces as default } from "@/features/account/workspaces/workspaces";
