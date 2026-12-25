@@ -202,6 +202,40 @@ def prepare(
     return jobs
 
 
+def _group_query(
+    meter: "Meter", identifier: str | None, prefix: str, *, write: bool
+) -> SelectOfScalar[Job]:
+    query = store.scoped(meter).where(
+        col(Job.group_id).startswith(prefix + "_", autoescape=True)
+    )
+    if identifier is None:
+        latest = (
+            query.with_only_columns(col(Job.group_id))
+            .group_by(col(Job.group_id))
+            .order_by(func.max(col(Job.created)).desc())
+            .limit(20)
+        )
+        query = query.where(col(Job.group_id).in_(latest))
+    else:
+        query = query.where(col(Job.group_id) == identifier)
+    if write:
+        query = query.with_for_update()
+    return query.order_by(col(Job.created).desc())
+
+
+def _apply_group_action(rows: list[Job], *, cancel: bool, remove: bool) -> None:
+    if remove:
+        if any(store.describe(job)["status"] in store.PENDING for job in rows):
+            raise HTTPException(409, "batch_in_progress")
+        for job in rows:
+            store.cancel_or_erase(job, time.time())
+            job.group_id = job.group_item = job.request = job.response = None
+    if cancel:
+        for job in rows:
+            if job.status in store.PENDING:
+                store.cancel_or_erase(job, time.time())
+
+
 async def groups(
     meter: "Meter",
     identifier: str | None = None,
@@ -219,35 +253,46 @@ async def groups(
         session.begin(),
     ):
         await store.authorize(session, meter, read=not (cancel or remove))
-        query = store.scoped(meter).where(
-            col(Job.group_id).startswith(prefix + "_", autoescape=True)
-        )
-        if identifier is None:
-            latest = (
-                query.with_only_columns(col(Job.group_id))
-                .group_by(col(Job.group_id))
-                .order_by(func.max(col(Job.created)).desc())
-                .limit(20)
-            )
-            query = query.where(col(Job.group_id).in_(latest))
-        else:
-            query = query.where(col(Job.group_id) == identifier)
-        if cancel or remove:
-            query = query.with_for_update()
-        rows = list(await session.exec(query.order_by(col(Job.created).desc())))
+        query = _group_query(meter, identifier, prefix, write=cancel or remove)
+        rows = list(await session.exec(query))
         if identifier and not rows:
             raise HTTPException(404, "batch_not_found")
-        if remove:
-            if any(store.describe(job)["status"] in store.PENDING for job in rows):
-                raise HTTPException(409, "batch_in_progress")
-            for job in rows:
-                store.cancel_or_erase(job, time.time())
-                job.group_id = job.group_item = job.request = job.response = None
-        if cancel:
-            for job in rows:
-                if job.status in store.PENDING:
-                    store.cancel_or_erase(job, time.time())
+        _apply_group_action(rows, cancel=cancel, remove=remove)
         return rows
+
+
+def _batch_item(
+    job: Job, group: str, now: float
+) -> tuple[int, int, str | None, Payload]:
+    if job.group_item is None:
+        raise HTTPException(503, "batch_unavailable")
+    try:
+        metadata = json.loads(store.decrypt(job, "group:" + group, job.group_item))
+    except (InvalidToken, ValueError):
+        raise HTTPException(503, "batch_unavailable") from None
+    if not isinstance(metadata, list) or len(metadata) != 4:
+        raise HTTPException(503, "batch_unavailable")
+    index, total, custom, file_id = metadata
+    if (
+        not isinstance(index, int)
+        or isinstance(index, bool)
+        or not isinstance(total, int)
+        or isinstance(total, bool)
+        or not 0 <= index < total
+        or not isinstance(custom, str)
+        or not (file_id is None or isinstance(file_id, str))
+    ):
+        raise HTTPException(503, "batch_unavailable")
+    view = store.describe(job, now=now)
+    item: Payload = {"custom_id": custom, "job_id": job.id, "status": view["status"]}
+    if "error" in view:
+        item["error"] = view["error"]
+    elif view["status"] in ("cancelled", "expired"):
+        item["error"] = {
+            "code": "job_" + view["status"],
+            "status": 409 if view["status"] == "cancelled" else 410,
+        }
+    return index, total, file_id, item
 
 
 def describe(rows: Sequence[Job]) -> Payload:
@@ -257,27 +302,7 @@ def describe(rows: Sequence[Job]) -> Payload:
         raise HTTPException(503, "batch_unavailable")
     group = rows[0].group_id
     for job in rows:
-        if job.group_item is None:
-            raise HTTPException(503, "batch_unavailable")
-        try:
-            index, total, custom, file_id = json.loads(
-                store.decrypt(job, "group:" + group, job.group_item)
-            )
-        except InvalidToken:
-            raise HTTPException(503, "batch_unavailable") from None
-        view = store.describe(job, now=now)
-        item: Payload = {
-            "custom_id": custom,
-            "job_id": job.id,
-            "status": view["status"],
-        }
-        if "error" in view:
-            item["error"] = view["error"]
-        elif view["status"] in ("cancelled", "expired"):
-            item["error"] = {
-                "code": "job_" + view["status"],
-                "status": 409 if view["status"] == "cancelled" else 410,
-            }
+        index, total, file_id, item = _batch_item(job, group, now)
         indexed.append((index, item))
     items = [item for _, item in sorted(indexed)]
     states = [item["status"] for item in items]

@@ -30,6 +30,32 @@ def test_missing_batch_metadata(group_id):
     assert error.value.detail == "batch_unavailable"
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [b"not-json", b"{}", b"[]", b'[false,1,"id",null]', b'[0,1,"id",42]'],
+)
+def test_malformed_batch_metadata_is_unavailable(storage, metadata):
+    group = "batch_" + "a" * 32
+    job = InferenceJob(
+        id="job",
+        owner="local",
+        token_id="test",
+        scope="test",
+        dedupe="test",
+        fingerprint="test",
+        status="queued",
+        created=0,
+        deadline=9_999_999_999,
+        available=0,
+        group_id=group,
+    )
+    job.group_item = job_store.encrypt(job, "group:" + group, metadata)
+    with pytest.raises(HTTPException) as error:
+        batch_store.describe([job])
+    assert error.value.status_code == 503
+    assert error.value.detail == "batch_unavailable"
+
+
 @pytest.mark.parametrize("upload", [False, True])
 async def test_batches(storage, upload):
     await seed(storage, Policy())
