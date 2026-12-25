@@ -3,6 +3,9 @@
 x-application: &application
   image: ${AI_GATEWAY_IMAGE:-ai-gateway:local}
   build: .
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
   develop:
     watch:
       - action: rebuild
@@ -55,9 +58,6 @@ services:
     command: [migrate]
     volumes: ["./catalog:/opt/codex/catalog:ro"]
     restart: "no"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     networks: [database]
     tmpfs:
       - /tmp:mode=1777,size=32m
@@ -77,9 +77,6 @@ services:
     volumes: ["./catalog:/opt/codex/catalog:ro"]
     restart: unless-stopped
     init: true
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     networks: [default, database]
     depends_on:
       migrate:
@@ -130,10 +127,7 @@ services:
     command: [router]
     stop_grace_period: 25s
     restart: unless-stopped
-    read_only: true
     init: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports:
       - "127.0.0.1:4501:4501"

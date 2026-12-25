@@ -9,7 +9,10 @@ docker compose -f compose.yaml --env-file .env.example config --format json |
     ($s.router.develop.watch | any(.action == "rebuild")) and
     ([$s.router, $s.worker, $s.migrate] |
       all(.image == $s.router.image and .build.context != null and
-          .develop.watch == $s.router.develop.watch)) and
+          .develop.watch == $s.router.develop.watch and
+          .read_only == true and
+          (.cap_drop | index("ALL")) != null and
+          (.security_opt | index("no-new-privileges:true")) != null)) and
     ([$s.router, $s.worker] |
       all(.depends_on.migrate.condition == "service_completed_successfully"))
   '
