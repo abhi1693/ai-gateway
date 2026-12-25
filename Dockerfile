@@ -17,7 +17,10 @@ RUN npm run build
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 ARG APP_VERSION=dev
 LABEL org.opencontainers.image.version=$APP_VERSION
-RUN apk upgrade --no-cache && apk add --no-cache ca-certificates font-dejavu libpq libatomic libstdc++ bubblewrap python3 git curl jq ripgrep tini tzdata \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
+        bubblewrap ca-certificates curl font-dejavu git jq libatomic libpq \
+        libstdc++ python3 ripgrep tini tzdata \
     && ln -s /usr/bin/python3 /usr/local/bin/python \
     && addgroup -S -g 10001 codex \
     && adduser -S -D -H -u 10001 -G codex codex \
@@ -30,7 +33,9 @@ RUN node --version && node -e 'require("node:crypto"); require("node:tls")'
 COPY --from=builder /opt/codex/node_modules/@openai /usr/local/lib/node_modules/@openai
 ENV CODEX_HOME=/var/lib/codex
 COPY backend/pyproject.toml backend/uv.lock /opt/codex/
-RUN --mount=from=uv,source=/uv,target=/uv cd /opt/codex && /uv sync --locked --no-dev --no-install-project --python /usr/bin/python3 --no-cache
+WORKDIR /opt/codex
+RUN --mount=from=uv,source=/uv,target=/uv \
+    /uv sync --locked --no-dev --no-install-project --python /usr/bin/python3 --no-cache
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY backend/*.py backend/config.toml backend/codex-log-retention.cjs backend/entrypoint.sh /opt/codex/
 COPY backend/api/ /opt/codex/api/
@@ -57,7 +62,10 @@ COPY catalog/ /opt/codex/catalog/
 ENV CATALOG_DIRECTORY=/opt/codex/catalog
 COPY --from=web /frontend/out/ /opt/codex/web/
 ENV WEB_DIRECTORY=/opt/codex/web
-RUN chmod 755 /opt/codex/manage.py /opt/codex/catalog.py && ln -s /opt/codex/manage.py /usr/local/bin/router-admin && ln -s /opt/codex/catalog.py /usr/local/bin/router-models && codex --version
+RUN chmod 755 /opt/codex/manage.py /opt/codex/catalog.py \
+    && ln -s /opt/codex/manage.py /usr/local/bin/router-admin \
+    && ln -s /opt/codex/catalog.py /usr/local/bin/router-models \
+    && codex --version
 WORKDIR /workspace
 USER 10001:10001
 ENTRYPOINT ["sh", "/opt/codex/entrypoint.sh"]

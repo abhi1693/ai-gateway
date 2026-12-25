@@ -30,22 +30,26 @@ start_db() {
   return 1
 }
 wait_log() {
+  local container=$1
+  local message=$2
   for _ in {1..30}; do
-    if docker logs "$1" 2>&1 | grep -F "$2" >/dev/null; then return; fi
+    if docker logs "$container" 2>&1 | grep -F "$message" >/dev/null; then return; fi
     sleep 1
   done
-  echo "Did not see $2" >&2
+  echo "Did not see $message" >&2
   return 1
 }
 expect() {
+  local port=$1
+  local expected=$2
   local code
   for _ in {1..25}; do
     code=$(docker exec "$router" curl -s -o /dev/null -w '%{http_code}' --max-time 6 \
-      -H 'Authorization: Bearer air_fixture' "http://127.0.0.1:$1" || true)
-    if [[ $code == "$2" ]]; then return; fi
+      -H 'Authorization: Bearer air_fixture' "http://127.0.0.1:$port" || true)
+    if [[ $code == "$expected" ]]; then return; fi
     sleep 1
   done
-  echo "$1 returned $code, expected $2" >&2
+  echo "$port returned $code, expected $expected" >&2
   return 1
 }
 settings=(--network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges

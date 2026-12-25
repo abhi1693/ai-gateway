@@ -88,7 +88,8 @@ async function run(directory) {
   const entries = (await fs.readdir(directory, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory() && /^\d+$/.test(entry.name));
   async function next() {
-    for (let entry; (entry = entries.pop());) {
+    while (entries.length) {
+      const entry = entries.pop();
       try {
         await maintain(path.join(directory, entry.name));
       } catch (error) {
