@@ -223,6 +223,26 @@ async def test_snapshot_fields():
     assert items[1]["call_id"] == "call1"
 
 
+@pytest.mark.parametrize(
+    "raw,items",
+    [
+        (b"not-json", False),
+        (b"[]", False),
+        (b"[{},{}]", False),
+        (b'[{},[{"content":[]}]]', True),
+    ],
+)
+def test_malformed_stored_response_is_unavailable(raw, items):
+    from fastapi import HTTPException
+    from starlette.datastructures import QueryParams
+    from storage import response_store
+
+    with pytest.raises(HTTPException) as error:
+        response_store.read_response(raw, QueryParams() if items else None)
+    assert error.value.status_code == 503
+    assert error.value.detail == "response_unavailable"
+
+
 async def test_chain_across_connections(storage):
     from inference.service import Router
     from openai import AsyncOpenAI

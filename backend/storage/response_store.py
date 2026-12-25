@@ -261,14 +261,41 @@ async def expand_previous(
     return await compute(expand_input, body, saved, require_input=require_input)
 
 
+def _valid_snapshot_items(items: object) -> bool:
+    if not isinstance(items, list):
+        return False
+    for item in items:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("id"), str)
+            or not isinstance(item.get("type"), str)
+        ):
+            return False
+        if item["type"] == "message":
+            content = item.get("content")
+            if not isinstance(content, list) or any(
+                not isinstance(block, dict) or not isinstance(block.get("type"), str)
+                for block in content
+            ):
+                return False
+    return True
+
+
 def read_response(data: bytes, params: QueryParams | None) -> bytes:
-    saved = json.loads(data)
+    try:
+        saved = json.loads(data)
+    except (ValueError, RecursionError):
+        raise HTTPException(503, "response_unavailable") from None
     # Earlier response records contain only the provider envelope.
     if isinstance(saved, dict):
         if params is not None:
             raise HTTPException(404, "response_inputs_not_stored")
         return data
+    if not isinstance(saved, list) or len(saved) != 2:
+        raise HTTPException(503, "response_unavailable")
     body, items = saved
+    if not isinstance(body, dict) or not _valid_snapshot_items(items):
+        raise HTTPException(503, "response_unavailable")
     if params is None:
         return render(body)
     return input_page(items, params)
@@ -296,6 +323,19 @@ def input_page(items: list[Payload], params: QueryParams) -> bytes:
     return render(page)
 
 
+async def _stored_resource(
+    request: Request, response_id: str, inputs: bool
+) -> Response:
+    meter = request.scope["token_meter"]
+    if request.method == "POST":
+        return failure(400, "response_not_background")
+    if request.method == "DELETE":
+        return await remove(meter, response_id, "response")
+    _, data = await load(meter, response_id, "response")
+    data = await compute(read_response, data, request.query_params if inputs else None)
+    return Response(data, media_type="application/json", headers=PRIVATE)
+
+
 def install(api: FastAPI, endpoint: Endpoint) -> None:
     path = "/v1/responses/{response_id}"
     invalid = {"description": "The requested operation or options are invalid."}
@@ -319,13 +359,4 @@ def install(api: FastAPI, endpoint: Endpoint) -> None:
         inputs = request.url.path.endswith("/input_items")
         if not inputs and request.query_params:
             return failure(400, "unsupported_response_options")
-        meter = request.scope["token_meter"]
-        if request.method == "POST":
-            return failure(400, "response_not_background")
-        if request.method == "DELETE":
-            return await remove(meter, response_id, "response")
-        _, data = await load(meter, response_id, "response")
-        data = await compute(
-            read_response, data, request.query_params if inputs else None
-        )
-        return Response(data, media_type="application/json", headers=PRIVATE)
+        return await _stored_resource(request, response_id, inputs)
