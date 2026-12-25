@@ -13,7 +13,7 @@ x-application: &application
         ignore: [".venv/", "tests/", ".ruff_cache/", ".pytest_cache/", "**/__pycache__/", "**/*.pyc"]
       - action: rebuild
         path: ./frontend
-        ignore: ["node_modules/", ".next/", "out/", "*.tsbuildinfo", "next-env.d.ts"]
+        ignore: ["node_modules/", ".next/", "out/", "tests/", "*.tsbuildinfo", "next-env.d.ts"]
       - action: rebuild
         path: ./Dockerfile
 
