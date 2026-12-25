@@ -1,5 +1,6 @@
 """Reviewed provider information shared by listings and connection choices."""
 
+import re
 from ipaddress import ip_address
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -8,6 +9,24 @@ from config.settings import Strict
 from pydantic import Field, field_validator
 
 Description = Annotated[str, Field(min_length=1, max_length=1500)]
+
+
+def _require_public_hostname(hostname: str) -> None:
+    try:
+        address = ip_address(hostname)
+    except ValueError:
+        if (
+            re.fullmatch(
+                r"(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:\.(?:0[xX][0-9a-fA-F]+|[0-9]+))*\.?",
+                hostname,
+            )
+            or "." not in hostname
+            or hostname.endswith((".localhost", ".internal", ".local", ".lan"))
+        ):
+            raise ValueError("Expected a public hostname") from None
+    else:
+        if not address.is_global:
+            raise ValueError("Expected a public address")
 
 
 class Profile(Strict):
@@ -32,16 +51,7 @@ class Profile(Strict):
                 or not value.isprintable()
             ):
                 raise ValueError("Invalid public link")
-            try:
-                address = ip_address(url.hostname)
-            except ValueError:
-                if "." not in url.hostname or url.hostname.endswith(
-                    (".localhost", ".internal", ".local", ".lan")
-                ):
-                    raise ValueError("Expected a public hostname") from None
-            else:
-                if not address.is_global:
-                    raise ValueError("Expected a public address")
+            _require_public_hostname(url.hostname)
             if url.port not in (None, 443):
                 raise ValueError("Unexpected source port")
         return value
