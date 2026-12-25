@@ -139,7 +139,7 @@ export function UsageChart({
               className="chart-interval"
               ref={index === i ? interval : null}
               tabIndex={i === (index ?? 0) ? 0 : -1}
-              aria-label={describe(i)}
+              aria-label={label + ". " + describe(i)}
               data-active={index === i}
               onPointerEnter={(e) => {
                 if (e.pointerType !== "touch") setActive(i);

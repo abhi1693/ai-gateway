@@ -1,6 +1,7 @@
 import os
 
 import pytest
+from ci_sharding import parse_shard, select_nodeids
 from config.settings import Settings
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -8,6 +9,28 @@ from sqlalchemy.pool import NullPool
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--test-shard", help="Run one deterministic pytest shard (INDEX/COUNT)"
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    value = config.getoption("--test-shard")
+    if value is None:
+        return
+    try:
+        index, count = parse_shard(value)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    selected = set(select_nodeids([item.nodeid for item in items], index, count))
+    if not selected:
+        raise pytest.UsageError(f"test shard {value} has no collected tests")
+    deselected = [item for item in items if item.nodeid not in selected]
+    config.hook.pytest_deselected(items=deselected)
+    items[:] = [item for item in items if item.nodeid in selected]
 
 
 @pytest.fixture

@@ -1,15 +1,19 @@
 import { workspaceId } from "../navigation";
+import type { ErrorDetail } from "./generated";
 
 // A full navigation creates a new query cache and a new binding. Old tabs
 // must never render a response belonging to a freshly switched cookie.
 let binding: string | undefined;
 
-export class ApiError extends Error {
+export class ApiError extends Error implements ErrorDetail {
+  readonly detail: string;
+
   constructor(
     readonly status: number,
     message: string,
   ) {
     super(message);
+    this.detail = message;
   }
 }
 // Share credentials and per-tab workspace binding with streamed responses.
