@@ -28,6 +28,61 @@ ROOT = {"targets": [{"alias": "workers"}]}
 INTERNAL = {**NORMAL, "published": False}
 
 
+def test_alias_recommendations_use_live_ratings_and_preserve_canary_warnings():
+    alias = Alias(strategy="canary", targets=[A, B], trial_percent=0)
+    cached = [
+        {
+            "outcome": "completed",
+            "variant": "held",
+            "cache": {"status": "HIT"},
+            "feedback": {"accepted": False},
+            "attempts": [],
+        }
+        for _ in range(40)
+    ]
+    live = [
+        {
+            "outcome": "completed",
+            "variant": "held",
+            "feedback": {"accepted": True},
+            "attempts": [],
+        }
+        for _ in range(40)
+    ]
+    notes = analytics.recommendations(cached + live, alias)
+    assert any("held back candidate traffic" in note for note in notes)
+    assert "Candidate traffic is paused." in notes
+    assert not any("Acceptance fell" in note for note in notes)
+    drop = [{**row, "feedback": {"accepted": i >= 20}} for i, row in enumerate(live)]
+    assert any(
+        "Acceptance fell" in note for note in analytics.recommendations(drop, alias)
+    )
+
+
+def test_alias_recommendations_detect_repeated_task_and_unchecked_schema():
+    alias = Alias(
+        strategy="intent", targets=[A], decision={"connection": "a", "model": "judge"}
+    )
+    rows = [
+        {
+            "outcome": "completed",
+            "task_id": "classification",
+            "decision_model": "judge",
+            "feedback": {"accepted": True},
+            "attempts": [{"model": "m", "structured": True, "schema_valid": None}],
+        }
+        for _ in range(20)
+    ]
+    notes = analytics.recommendations(rows, alias)
+    assert any("Benchmark an exact task rule" in note for note in notes)
+    assert any("structured responses could not be checked" in note for note in notes)
+    mixed = [*rows[:-1], {**rows[-1], "attempts": [{"model": "other"}]}]
+    assert not any(
+        "Benchmark an exact task rule" in note
+        for note in analytics.recommendations(mixed, alias)
+    )
+
+
 async def setup(storage, aliases, policy=None):
     revision = await seed(storage, policy or Policy())
     async with AsyncSession(storage) as s, s.begin():
