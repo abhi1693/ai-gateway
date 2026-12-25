@@ -312,6 +312,35 @@ def test_stream_assembly():
     ]
 
 
+def test_stream_assembly_accepts_null_tool_function_fragment():
+    from types import SimpleNamespace
+
+    from storage.stored_chats import Recording
+
+    recording = Recording(None, SimpleNamespace(id="chatcmpl-test"), None)
+    for fragment in (
+        {"index": 0, "id": "call", "type": "function", "function": None},
+        {"index": 0, "function": {"name": "lookup", "arguments": "{}"}},
+    ):
+        chunk = {
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"tool_calls": [fragment]},
+                    "finish_reason": "tool_calls",
+                }
+            ]
+        }
+        recording.append(b"data: " + json.dumps(chunk).encode())
+    assert recording.result()["choices"][0]["message"]["tool_calls"] == [
+        {
+            "id": "call",
+            "type": "function",
+            "function": {"name": "lookup", "arguments": "{}"},
+        }
+    ]
+
+
 async def test_storage_does_not_delay_first_chunk(storage):
     import asyncio
 
@@ -353,7 +382,8 @@ async def test_storage_does_not_delay_first_chunk(storage):
         assert res.text.endswith("data: [DONE]\n\n")
 
 
-async def test_malformed_stored_chat_is_unavailable(storage):
+@pytest.mark.parametrize("corruption", ["message", "metadata"])
+async def test_malformed_stored_chat_is_unavailable(storage, corruption):
     from storage import response_store
 
     await seed(storage, Policy())
@@ -366,9 +396,12 @@ async def test_malformed_stored_chat_is_unavailable(storage):
         path = CHAT + "/" + key
         async with db.AsyncSession(storage) as session, session.begin():
             row = await session.get(db.StoredResponse, key)
-            row.payload = response_store.encrypt(
-                row, [made.json(), ["private malformed message"], DIRECT["model"]]
-            )
+            saved = json.loads(response_store.decrypt(row))
+            if corruption == "message":
+                saved[1] = ["private malformed message"]
+            else:
+                saved[0]["metadata"] = {"tag": ["private malformed message"]}
+            row.payload = response_store.encrypt(row, saved)
 
         for response in (
             await client.get(CHAT),

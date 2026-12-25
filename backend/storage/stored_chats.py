@@ -21,6 +21,7 @@ from protocols.router_json import render
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import SelectOfScalar
 from storage import conversations, job_store
 from storage import response_store as store
 from storage.database import StoredResponse as Record
@@ -104,6 +105,21 @@ class Choice:
         self.tools: dict[int, Payload] = {}
         self.finish: str | None = None
 
+    def _add_tools(self, parts: list[Payload]) -> None:
+        for index, part in enumerate(parts):
+            tool = self.tools.setdefault(
+                part.get("index", index), {"function": {"arguments": []}}
+            )
+            for key in ("id", "type"):
+                if key in part:
+                    tool[key] = part[key]
+            function = part.get("function")
+            if not isinstance(function, dict):
+                function = {}
+            if "name" in function:
+                tool["function"]["name"] = function["name"]
+            tool["function"]["arguments"].append(function.get("arguments", ""))
+
     def add(self, choice: Payload) -> None:
         self.finish = choice["finish_reason"]
         delta = choice["delta"]
@@ -113,17 +129,7 @@ class Choice:
             if field in ("content", "refusal"):
                 self.message.setdefault(field, []).append(value)
             elif field == "tool_calls":
-                for index, part in enumerate(value):
-                    tool = self.tools.setdefault(
-                        part.get("index", index), {"function": {"arguments": []}}
-                    )
-                    for key in ("id", "type"):
-                        if key in part:
-                            tool[key] = part[key]
-                    function = part.get("function", {})
-                    if "name" in function:
-                        tool["function"]["name"] = function["name"]
-                    tool["function"]["arguments"].append(function.get("arguments", ""))
+                self._add_tools(value)
             elif isinstance(value, list):
                 self.message.setdefault(field, []).extend(value)
             else:
@@ -218,6 +224,10 @@ def unpack(raw: bytes) -> StoredChat:
         and isinstance(model, str)
     ):
         raise HTTPException(503, "chat_storage_unavailable")
+    try:
+        conversations.metadata(body["metadata"])
+    except HTTPException:
+        raise HTTPException(503, "chat_storage_unavailable") from None
     return body, values, model
 
 
@@ -244,6 +254,33 @@ def page_options(params: Mapping[str, str]) -> tuple[str, int, dict[str, str]]:
     return order, int(limit), conversations.metadata(tags, error="invalid_request")
 
 
+async def _collect_page(
+    session: AsyncSession,
+    query: SelectOfScalar[Record],
+    model: str | None,
+    tags: dict[str, str],
+    limit: int,
+) -> tuple[list[Payload], bool]:
+    rows: list[Payload] = []
+    total = 0
+    more = False
+    stream = await session.stream_scalars(query.execution_options(yield_per=1))
+    try:
+        async for row in stream:
+            body, _, requested = await compute(decode, row)
+            if model is not None and model not in (requested, body["model"]):
+                continue
+            if tags.items() <= body["metadata"].items():
+                total += len(row.payload)
+                if len(rows) == limit or (rows and total > WIRE_LIMIT):
+                    more = True
+                    break
+                rows.append(body)
+    finally:
+        await stream.close()
+    return rows, more
+
+
 async def listing(meter: "Meter", params: Mapping[str, str]) -> Payload:
     order, limit, tags = page_options(params)
     model = params.get("model")
@@ -251,9 +288,6 @@ async def listing(meter: "Meter", params: Mapping[str, str]) -> Payload:
         *store.scope_filters(meter), col(Record.id).startswith("chatcmpl-")
     )
     asc = order == "asc"
-    rows: list[Payload] = []
-    total = 0
-    more = False
     async with AsyncSession(meter.engine) as session, session.begin():
         await job_store.authorize(session, meter)
         if "after" in params:
@@ -265,20 +299,7 @@ async def listing(meter: "Meter", params: Mapping[str, str]) -> Payload:
                 raise HTTPException(404, "chat_completion_not_found")
             query = query.where(col(Record.id) > key if asc else col(Record.id) < key)
         query = query.order_by(col(Record.id) if asc else col(Record.id).desc())
-        stream = await session.stream_scalars(query.execution_options(yield_per=1))
-        try:
-            async for row in stream:
-                body, _, requested = await compute(decode, row)
-                if model is not None and model not in (requested, body["model"]):
-                    continue
-                if tags.items() <= body["metadata"].items():
-                    total += len(row.payload)
-                    if len(rows) == limit or (rows and total > WIRE_LIMIT):
-                        more = True
-                        break
-                    rows.append(body)
-        finally:
-            await stream.close()
+        rows, more = await _collect_page(session, query, model, tags, limit)
     if rows:
         async with AsyncSession(meter.engine) as session, session.begin():
             await job_store.authorize(session, meter)
