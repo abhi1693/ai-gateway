@@ -20,6 +20,7 @@ from identity.token_policy import Policy
 from model_registry.resolve import Binding
 from model_registry.schema import offering_id
 from price_feeds import FEEDS
+from price_feeds.rates import effective, paired, rate
 from sqlmodel import select
 from storage import database as db
 from test_alias_execution import CHAT, DIRECT, TRACE, make, provider
@@ -262,6 +263,38 @@ def test_effective_prices_across_utc_midnight_and_peaks():
     assert info(feeds, start)["values"]["input_usd"] == 6
     assert info(feeds, start + 2 * 3600)["values"]["input_usd"] == 6
     assert info(feeds, start + 3 * 3600)["values"]["input_usd"] == 4
+
+
+def test_single_future_price_block_is_inactive():
+    future = {
+        "date": "2027-01-01",
+        "rates": [rate("input", 2), rate("output", 10)],
+    }
+    rows, _ = effective([future], NOW, NOW + 86400)
+    assert rows == []
+
+
+def test_single_tier_price_block_keeps_its_selector():
+    rows = [rate("input", 2), rate("output", 10)]
+    active, _ = effective([{"tier": "priority", "rates": rows}], NOW, NOW + 86400)
+    assert active == [{**row, "tier": "priority"} for row in rows]
+
+
+def test_paired_thresholds_reject_duplicate_tier_prices():
+    low = [
+        {"tier": "priority", "rates": [rate("input", 1), rate("output", 2)]},
+        {"tier": "priority", "rates": [rate("input", 3), rate("output", 4)]},
+    ]
+    high = [{"tier": "priority", "rates": [rate("input", 5), rate("output", 6)]}]
+    joined = list(
+        paired(
+            [
+                ("openai", "m", low, 1000, False),
+                ("openai", "m", high, 1000, True),
+            ]
+        )
+    )
+    assert joined == []
 
 
 def test_price_feed_rejects_non_object():
