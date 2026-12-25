@@ -1,11 +1,12 @@
 """Queue ownership and settlement across worker lease transitions."""
 
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from api import workspace_jobs
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from identity.token_policy import Policy
 from inference.service import Router
 from jobs.job_runner import LostClaim
@@ -124,3 +125,33 @@ async def test_workspace_job_without_expiry_is_unavailable(storage, queued):
         assert detail.json()["status"] == "expired"
         result = await client.get(f"{path}/{queued.id}/result")
         assert result.status_code == 410
+
+
+async def test_queue_timeout_takes_precedence_over_stale_error(queued):
+    queued.deadline = time.time() - 1
+    queued.error_code = "provider_unavailable"
+    queued.http_status = 503
+    view = job_store.describe(queued)
+    assert view["status"] == "expired"
+    assert view["error"] == {"code": "job_queue_timeout", "status": 410}
+
+
+@pytest.mark.parametrize("action", ["cancel", "remove"])
+async def test_mutating_lookup_rechecks_workspace_under_write_lock(storage, action):
+    async def authorized(_session, *, read):
+        return None, None if read else "workspace_changed"
+
+    meter = SimpleNamespace(
+        engine=storage,
+        owner="local",
+        identifier="test",
+        revision=1,
+        project=None,
+        policy={},
+        digest="test",
+        authorized=authorized,
+    )
+    with pytest.raises(HTTPException) as exc:
+        await job_store.lookup(meter, "missing", **{action: True})
+    assert exc.value.status_code == 409
+    assert exc.value.detail == "workspace_changed"
