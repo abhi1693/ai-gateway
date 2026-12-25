@@ -1,21 +1,9 @@
-# All services using this image must participate in a Watch rebuild.
-# Otherwise Compose can recreate dependencies without starting them.
 x-application: &application
   image: ${AI_GATEWAY_IMAGE:-ai-gateway:local}
   build: .
   read_only: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
-  develop:
-    watch:
-      - action: rebuild
-        path: ./backend
-        ignore: [".venv/", "tests/", ".ruff_cache/", ".pytest_cache/", "**/__pycache__/", "**/*.pyc"]
-      - action: rebuild
-        path: ./frontend
-        ignore: ["node_modules/", ".next/", "out/", "tests/", "*.tsbuildinfo", "next-env.d.ts"]
-      - action: rebuild
-        path: ./Dockerfile
 
 services:
   searxng:

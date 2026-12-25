@@ -119,7 +119,7 @@ contracts, tests, and rollout order before editing. Reconcile that impact map wi
 
 ## Build, Test, and Development Commands
 
-- `docker compose up --build --watch` runs the integrated stack locally. Restart Watch after changing Compose
+- `python3 scripts/dev-watch.py` runs the integrated stack locally. Restart Watch after changing Compose
   settings or `.env`.
 - `npm --prefix frontend run dev` starts the Next.js development server; `npm --prefix frontend run build` checks
   its production build.
