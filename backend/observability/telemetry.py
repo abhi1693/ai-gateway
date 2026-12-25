@@ -487,6 +487,63 @@ def otlp_spans_v1(
     return spans
 
 
+def operation_name(scope: Scope) -> str:
+    operation = {
+        "/v1/messages/count_tokens": "token_count",
+        "/v1/responses/input_tokens": "token_count",
+        "/v1/messages": "chat",
+        "/v1/responses": "chat",
+        "/v1/responses/compact": "compaction",
+        "/v1/chat/completions": "chat",
+        "/v1/chat/completions/validate": "preflight",
+        "/v1/models": "models",
+        "/v1/rerank": "rerank",
+        "/v1/moderations": "moderation",
+        "/v1/embeddings": "embedding",
+        "/v1/audio/transcriptions": "transcription",
+        "/v1/audio/translations": "translation",
+        "/v1/audio/speech": "speech",
+        "/v1/images/generations": "image",
+        "/v1/images/edits": "image",
+        "/v1/images/variations": "image",
+        "/v1/videos": "video",
+        "/v1/systemone": "decision",
+        "/v1/feedback": "feedback",
+        "/v1/traces": "traces",
+    }.get(scope["path"], "workspace")
+    if scope.get("job_claim"):
+        operation = "job_execution"
+    elif (scope["path"] == "/v1/chat/completions" and scope.get("method") == "GET") or (
+        scope["path"].startswith("/v1/chat/completions/")
+        and scope["path"] != "/v1/chat/completions/validate"
+    ):
+        operation = "stored_chat"
+    elif scope["path"].startswith("/v1/responses/") and scope["path"] not in (
+        "/v1/responses/input_tokens",
+        "/v1/responses/compact",
+    ):
+        operation = "stored_response"
+    elif (scope["path"] + "/").startswith("/v1/conversations/"):
+        operation = "conversation"
+    elif scope["path"].startswith("/v1/videos/"):
+        operation = "video"
+    elif scope["path"].startswith("/v1/traces/"):
+        operation = "traces"
+    elif scope["path"].startswith("/v1/models/"):
+        operation = "models"
+    elif (scope["path"] + "/").startswith(
+        (
+            "/v1/jobs/",
+            "/v1/batches/",
+            "/v1/files/",
+            "/v1/uploads/",
+            "/v1/messages/batches/",
+        )
+    ):
+        operation = "queue"
+    return operation
+
+
 class Observer:
     def __init__(
         self,
@@ -519,61 +576,7 @@ class Observer:
         error: str | None,
     ) -> None:
         job = scope.get("execution")
-        operation = {
-            "/v1/messages/count_tokens": "token_count",
-            "/v1/responses/input_tokens": "token_count",
-            "/v1/messages": "chat",
-            "/v1/responses": "chat",
-            "/v1/responses/compact": "compaction",
-            "/v1/chat/completions": "chat",
-            "/v1/chat/completions/validate": "preflight",
-            "/v1/models": "models",
-            "/v1/rerank": "rerank",
-            "/v1/moderations": "moderation",
-            "/v1/embeddings": "embedding",
-            "/v1/audio/transcriptions": "transcription",
-            "/v1/audio/translations": "translation",
-            "/v1/audio/speech": "speech",
-            "/v1/images/generations": "image",
-            "/v1/images/edits": "image",
-            "/v1/images/variations": "image",
-            "/v1/videos": "video",
-            "/v1/systemone": "decision",
-            "/v1/feedback": "feedback",
-            "/v1/traces": "traces",
-        }.get(scope["path"], "workspace")
-        if scope.get("job_claim"):
-            operation = "job_execution"
-        elif (
-            scope["path"] == "/v1/chat/completions" and scope.get("method") == "GET"
-        ) or (
-            scope["path"].startswith("/v1/chat/completions/")
-            and scope["path"] != "/v1/chat/completions/validate"
-        ):
-            operation = "stored_chat"
-        elif scope["path"].startswith("/v1/responses/") and scope["path"] not in (
-            "/v1/responses/input_tokens",
-            "/v1/responses/compact",
-        ):
-            operation = "stored_response"
-        elif (scope["path"] + "/").startswith("/v1/conversations/"):
-            operation = "conversation"
-        elif scope["path"].startswith("/v1/videos/"):
-            operation = "video"
-        elif scope["path"].startswith("/v1/traces/"):
-            operation = "traces"
-        elif scope["path"].startswith("/v1/models/"):
-            operation = "models"
-        elif (scope["path"] + "/").startswith(
-            (
-                "/v1/jobs/",
-                "/v1/batches/",
-                "/v1/files/",
-                "/v1/uploads/",
-                "/v1/messages/batches/",
-            )
-        ):
-            operation = "queue"
+        operation = operation_name(scope)
         self.signals.requests.labels(operation, f"{status // 100}xx").inc()
         if error == "configuration_unavailable":
             self.signals.db_errors.inc()
@@ -605,9 +608,22 @@ class Observer:
         }
         if error and outcome != "completed":
             info["error"] = error
+        self._enqueue_observations(
+            job.meter.owner, clock, report, elapsed, outcome, info
+        )
+
+    def _enqueue_observations(
+        self,
+        owner: str,
+        clock: Timeline,
+        report: dict[str, Any],
+        elapsed: int,
+        outcome: str,
+        info: DeliveryInfo,
+    ) -> None:
         try:
             self.deliveries.put_nowait(
-                {"owner": job.meter.owner, "trace_id": report["trace_id"], "info": info}
+                {"owner": owner, "trace_id": report["trace_id"], "info": info}
             )
         except asyncio.QueueFull:
             self.signals.dropped.labels("delivery").inc()

@@ -146,6 +146,78 @@ def test_otlp_spans_exclude_undispatched_and_unknown_roles():
 
 
 @pytest.mark.parametrize(
+    "path,method,claim,operation",
+    [
+        ("/v1/chat/completions", "POST", False, "chat"),
+        ("/v1/chat/completions", "GET", False, "stored_chat"),
+        ("/v1/chat/completions/validate", "POST", False, "preflight"),
+        ("/v1/responses/input_tokens", "POST", False, "token_count"),
+        ("/v1/responses/r1", "GET", False, "stored_response"),
+        ("/v1/conversations/c1", "GET", False, "conversation"),
+        ("/v1/videos/v1", "GET", False, "video"),
+        ("/v1/traces/t1", "GET", False, "traces"),
+        ("/v1/models/m1", "GET", False, "models"),
+        ("/v1/jobs/j1", "GET", False, "queue"),
+        ("/v1/chat/completions", "POST", True, "job_execution"),
+    ],
+)
+def test_observer_route_labels_preserve_operation_precedence(
+    path, method, claim, operation
+):
+    observer = telemetry.Observer(None)
+    observer.finish(
+        {"path": path, "method": method, "job_claim": claim}, 200, True, None, None
+    )
+    assert (
+        observer.signals.registry.get_sample_value(
+            "ai_gateway_http_requests_total",
+            {"operation": operation, "status_class": "2xx"},
+        )
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    "original,status,sent,error,expected,first_ms",
+    [
+        ("pending", 200, True, None, "failed", 7),
+        ("completed", 200, False, None, "cancelled", 7),
+        ("completed", 503, True, "upstream_failure", "failed", None),
+        ("completed", 200, True, None, "completed", 7),
+    ],
+)
+def test_observer_delivery_outcome_and_first_output(
+    original, status, sent, error, expected, first_ms
+):
+    from types import SimpleNamespace
+
+    observer = telemetry.Observer(None)
+    observer.running = True
+    job = SimpleNamespace(
+        registered=True,
+        timeline=Timeline(),
+        meter=SimpleNamespace(owner="local"),
+        report={
+            "trace_id": "a" * 32,
+            "attempts": [],
+            "auxiliary": [],
+            "outcome": original,
+        },
+    )
+    observer.finish(
+        {"path": "/v1/chat/completions", "execution": job},
+        status,
+        sent,
+        7,
+        error,
+    )
+    delivery = observer.deliveries.get_nowait()["info"]
+    assert delivery["outcome"] == expected
+    assert delivery["first_ms"] == first_ms
+    assert delivery.get("error") == (error if expected != "completed" else None)
+
+
+@pytest.mark.parametrize(
     "cache,usage,expected",
     [
         ({}, [], (None, None)),
