@@ -4,6 +4,7 @@ import httpx
 import pytest
 from protocols.chat_output import error_details, event_data
 from protocols.chat_protocol import provider_hint
+from providers.provider_errors import diagnostic
 
 
 @pytest.mark.parametrize(
@@ -95,6 +96,19 @@ async def test_plain_text_error():
     detail = await error_details(response, None, openai=False)
     assert detail == {"reason": "schema", "param": "response_format"}
     assert "JSON schema" in provider_hint(422, detail)
+
+
+@pytest.mark.parametrize(
+    "status,message,expected",
+    [
+        (403, "Organization verification required for this model", "verification"),
+        (503, "The server is overloaded right now", "capacity"),
+    ],
+)
+def test_safe_provider_reason_phrases(status, message, expected):
+    assert diagnostic({}, {"error": {"message": message}}, status, openai=False) == {
+        "reason": expected
+    }
 
 
 @pytest.mark.parametrize("size", [65536, 65537])

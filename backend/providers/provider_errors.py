@@ -143,13 +143,7 @@ def _validation(error: Mapping[str, Any]) -> tuple[object, object]:
     return None, None
 
 
-def _classify(text: str, status: int, param: Param | None) -> Code | Reason | None:
-    if status == 503 and "no available capacity" in text:
-        return "capacity"
-    if status in (400, 403) and "organization must be verified" in text:
-        return "verification"
-    if status not in (400, 402, 403, 404, 413, 422, 429):
-        return None
+def _message_code(text: str) -> Code | Reason | None:
     if any(
         t in text
         for t in (
@@ -186,6 +180,26 @@ def _classify(text: str, status: int, param: Param | None) -> Code | Reason | No
         return "schema"
     if "roles must alternate" in text or "first message must" in text:
         return "roles"
+    return None
+
+
+def _classify(text: str, status: int, param: Param | None) -> Code | Reason | None:
+    if status == 503 and any(
+        phrase in text for phrase in ("no available capacity", "server is overloaded")
+    ):
+        return "capacity"
+    if status in (400, 403) and any(
+        phrase in text
+        for phrase in (
+            "organization must be verified",
+            "organization verification required",
+        )
+    ):
+        return "verification"
+    if status not in (400, 402, 403, 404, 413, 422, 429):
+        return None
+    if code := _message_code(text):
+        return code
     if param in ("max_tokens", "max_completion_tokens", "max_output_tokens") and any(
         t in text
         for t in ("at most", "too large", "maximum", "less than or equal", "exceeds")
@@ -301,22 +315,7 @@ def explanation(detail: Mapping[str, object] | None) -> str | None:
         )
     param = detail.get("param")
     if isinstance(param, str) and param in get_args(Param):
-        if code in ("unknown_parameter", "unsupported_parameter"):
-            return f"This model does not support {param}. Remove it or choose a compatible model."
-        if code == "missing_required_parameter":
-            return f"The provider requires {param}. Supply it before retrying."
-        if code == "invalid_type":
-            return f"The provider rejected the type of {param}. Check the expected data type."
-
-        if "mask" in param:
-            return "The provider rejected the edit mask. Use a PNG with a transparent edit area matching the source PNG dimensions."
-        if param.startswith("images"):
-            index = re.fullmatch(r"images\[(\d+)\]\.image_url", param)
-            number = f" {int(index[1]) + 1}" if index else ""
-            return f"The provider rejected input image{number}. Check its format, size and content."
-        if param.startswith("modalities"):
-            return "The provider rejected the requested output format. Select a target that supports it."
-        return f"The provider rejected the {param} parameter. Check this model’s supported options."
+        return _parameter_explanation(param, code)
     return {
         "unsupported_parameter": "The provider does not support a request parameter. Check the model’s supported options.",
         "unsupported_value": "The provider does not support a requested value. Check the model’s supported options.",
@@ -324,3 +323,24 @@ def explanation(detail: Mapping[str, object] | None) -> str | None:
         "invalid_type": "A request field has the wrong data type. Check the request schema.",
         "missing_required_parameter": "The provider requires a missing field. Check the request schema.",
     }.get(code)
+
+
+def _parameter_explanation(param: str, code: str) -> str:
+    if code in ("unknown_parameter", "unsupported_parameter"):
+        return f"This model does not support {param}. Remove it or choose a compatible model."
+    if code == "missing_required_parameter":
+        return f"The provider requires {param}. Supply it before retrying."
+    if code == "invalid_type":
+        return (
+            f"The provider rejected the type of {param}. Check the expected data type."
+        )
+
+    if "mask" in param:
+        return "The provider rejected the edit mask. Use a PNG with a transparent edit area matching the source PNG dimensions."
+    if param.startswith("images"):
+        index = re.fullmatch(r"images\[(\d+)\]\.image_url", param)
+        number = f" {int(index[1]) + 1}" if index else ""
+        return f"The provider rejected input image{number}. Check its format, size and content."
+    if param.startswith("modalities"):
+        return "The provider rejected the requested output format. Select a target that supports it."
+    return f"The provider rejected the {param} parameter. Check this model’s supported options."
