@@ -210,8 +210,9 @@ async def test_cache_coordinator():
     owner.finish(first, Outcome("retry"))
     assert (await owner.wait(joining)).record.payload == b"answer"
     timed = owner.acquire("key", set())
+    timeout_context = asyncio.timeout(0.001)
     with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.001):
+        async with timeout_context:
             await owner.wait(timed)
     assert next_owner.leader
     assert owner.reserve(next_owner, 250)

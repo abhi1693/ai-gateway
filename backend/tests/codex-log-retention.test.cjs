@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const test = require("node:test");
-const { retain, maintain, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS } = require("../codex-log-retention.cjs");
+const { retain, maintain, run, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS } = require("../codex-log-retention.cjs");
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "router-log-retention-"));
@@ -78,4 +78,27 @@ test("the retention CLI rejects an arbitrary absolute directory", (t) => {
   assert.ifError(result.error);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Expected the gateway worker directory/);
+});
+
+test("worker maintenance visits numeric directories and prunes their logs", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "router-workers-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const name of ["1", "2"]) {
+    const directory = path.join(root, name);
+    fs.mkdirSync(directory);
+    const db = new DatabaseSync(path.join(directory, "logs_2.sqlite"));
+    db.exec(`CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER NOT NULL,
+      level TEXT NOT NULL, feedback_log_body TEXT, estimated_bytes INTEGER NOT NULL DEFAULT 0);
+      INSERT INTO logs(ts, level, feedback_log_body) VALUES (0, 'DEBUG', 'expired');`);
+    db.close();
+  }
+  fs.mkdirSync(path.join(root, "ignore"));
+
+  const timer = await run(root);
+  clearTimeout(timer);
+  for (const name of ["1", "2"]) {
+    const db = new DatabaseSync(path.join(root, name, "logs_2.sqlite"));
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM logs").get().n, 0);
+    db.close();
+  }
 });

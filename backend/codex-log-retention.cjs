@@ -98,7 +98,7 @@ async function run(directory) {
     }
   }
   await Promise.all([next(), next()]);
-  setTimeout(start, 30000, directory);
+  return setTimeout(start, 30000, directory);
 }
 
 function start(directory) {
@@ -119,4 +119,4 @@ if (!isMainThread) {
   start(directory);
 }
 
-module.exports = { retain, maintain, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS };
+module.exports = { retain, maintain, run, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS };

@@ -296,6 +296,15 @@ jobs:
           pattern: browser-shard-*-${{ github.run_attempt }}
           merge-multiple: true
           path: reports
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.12.1'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Measure backend Node coverage
+        run: |
+          npm ci --ignore-scripts --prefix backend
+          npm exec --prefix backend -- c8 --reporter=lcov --report-dir=reports/node-coverage node --test backend/tests/*.test.cjs
       - name: Cache SonarQube packages
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
