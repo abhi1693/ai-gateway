@@ -218,6 +218,25 @@ def test_genai_context_cache_variants_and_requests():
     assert "tier" not in custom.options
 
 
+@pytest.mark.parametrize(
+    "variant",
+    [
+        {"when": {"service_tier": "bad tier"}, "prices": BASE},
+        {"when": {"service_tier": "priority"}, "prices": {"unknown_mtok": 5}},
+    ],
+)
+def test_genai_invalid_optional_tier_preserves_standard_rate(variant):
+    prices = FEEDS["genai-prices"].parse(dataset(model(price_variants=[variant])))
+    standard = FEEDS["genai-prices"].parse(dataset(model()))
+    assert prices["openai/m"] == standard["openai/m"]
+
+
+def test_genai_missing_optional_variant_list_preserves_standard_rate():
+    prices = FEEDS["genai-prices"].parse(dataset(model(price_variants=None)))
+    standard = FEEDS["genai-prices"].parse(dataset(model()))
+    assert prices["openai/m"] == standard["openai/m"]
+
+
 def test_effective_prices_across_utc_midnight_and_peaks():
     d = dataset(
         model(
