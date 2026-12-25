@@ -15,7 +15,7 @@ docker compose -f compose.yaml --env-file .env.example config --format json |
     ([$s.router, $s.worker] |
       all(.depends_on.migrate.condition == "service_completed_successfully"))
   '
-docker compose -f compose.yaml -f compose.override.yaml -f compose.watch.yaml \
+docker compose -f compose.yaml -f compose.watch.yaml \
   --env-file .env.example config --format json |
   jq -e '
     .services as $s |

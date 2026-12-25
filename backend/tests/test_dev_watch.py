@@ -36,6 +36,24 @@ class DevWatchTests(unittest.TestCase):
         self.run_compose.assert_not_called()
         self.stop_watcher.assert_not_called()
 
+    def test_local_compose_override_is_optional(self) -> None:
+        command = self.module.compose_command(self.root)
+        self.assertNotIn("compose.override.yaml", command)
+
+        (self.root / "compose.override.yaml").write_text("services: {}\n")
+        command = self.module.compose_command(self.root)
+        self.assertEqual(
+            command[-6:],
+            [
+                "-f",
+                "compose.yaml",
+                "-f",
+                "compose.override.yaml",
+                "-f",
+                "compose.watch.yaml",
+            ],
+        )
+
     def test_migration_edit_stops_app_before_migrating_and_restarts_it(self) -> None:
         (self.root / "backend" / "migrations" / "001.py").write_text(
             "revision = '002'\n"

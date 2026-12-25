@@ -10,16 +10,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPOSE = [
-    "docker",
-    "compose",
-    "-f",
-    "compose.yaml",
-    "-f",
-    "compose.override.yaml",
-    "-f",
-    "compose.watch.yaml",
-]
+
+
+def compose_command(root: Path) -> list[str]:
+    command = ["docker", "compose", "-f", "compose.yaml"]
+    if (root / "compose.override.yaml").is_file():
+        command.extend(["-f", "compose.override.yaml"])
+    command.extend(["-f", "compose.watch.yaml"])
+    return command
 
 
 def migration_digest(root: Path) -> bytes:
@@ -69,15 +67,17 @@ class DevWatch:
 
 
 def main() -> None:
+    compose = compose_command(ROOT)
+
     def run_compose(*args: str) -> None:
-        subprocess.run([*COMPOSE, *args], cwd=ROOT, check=True)
+        subprocess.run([*compose, *args], cwd=ROOT, check=True)
 
     watcher: subprocess.Popen[bytes] | None = None
 
     def start_watcher() -> None:
         nonlocal watcher
         watcher = subprocess.Popen(
-            [*COMPOSE, "watch", "--no-up", "router", "worker"],
+            [*compose, "watch", "--no-up", "router", "worker"],
             cwd=ROOT,
             start_new_session=True,
         )
