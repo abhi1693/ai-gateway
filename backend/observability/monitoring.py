@@ -683,12 +683,13 @@ def call_details(row: db.RequestLog) -> list[Call]:
 
 
 def recommend(job: Job) -> str:
-    if job.outcome == "pending":
-        return "The request is still open. Check its deadline before submitting another job."
-    if job.outcome == "interrupted":
-        return "Check router restarts and database readiness. Confirm upstream usage before retrying."
-    if job.outcome == "cancelled":
-        return "Check the client's timeout and network. An upstream call may already have incurred usage."
+    terminal_advice = {
+        "pending": "The request is still open. Check its deadline before submitting another job.",
+        "interrupted": "Check router restarts and database readiness. Confirm upstream usage before retrying.",
+        "cancelled": "Check the client's timeout and network. An upstream call may already have incurred usage.",
+    }
+    if job.outcome in terminal_advice:
+        return terminal_advice[job.outcome]
     if job.provider_status is not None:
         return provider_hint(
             job.provider_status,
@@ -771,19 +772,12 @@ async def details(engine: AsyncEngine, owner: Scope, trace_id: str) -> Detail:
         )
 
 
-def page_query(
-    owner: Scope, f: QueryFields, now: float, position: float | None = None
-) -> LogQuery:
+def call_filter_conditions(f: QueryFields) -> list[ColumnElement[bool]]:
     row = db.RequestLog
     data = cast(col(row.data), JSONB)
-    statement = select(row).where(
-        in_scope(col(row.owner), owner),
-        col(row.created) >= now - rollups.WINDOWS[f.period],
-        func.coalesce(col(row.data)["benchmark"].as_boolean(), False)
-        == (f.mode == "evaluation"),
-    )
+    conditions: list[ColumnElement[bool]] = []
     if f.target:
-        statement = statement.where(
+        conditions.append(
             or_(
                 col(row.requested) == f.target,
                 col(row.monitor)["calls"].contains([{"alias_path": [f.target]}]),
@@ -803,7 +797,7 @@ def page_query(
             else_=data["auxiliary"],
         )
         call = func.jsonb_extract_path(calls, link["index"].as_string(), type_=JSONB)
-        statement = statement.where(
+        conditions.append(
             select(1)
             .select_from(links)
             .where(
@@ -817,11 +811,11 @@ def page_query(
             .exists()
         )
     elif f.connection:
-        statement = statement.where(
+        conditions.append(
             col(row.monitor)["calls"].contains([{"connection": f.connection}])
         )
     if f.model and not f.connection:
-        statement = statement.where(
+        conditions.append(
             or_(
                 *[
                     data[part].contains([{key: f.model}])
@@ -830,6 +824,13 @@ def page_query(
                 ]
             )
         )
+    return conditions
+
+
+def metadata_filter_conditions(f: QueryFields) -> list[ColumnElement[bool]]:
+    row = db.RequestLog
+    data = cast(col(row.data), JSONB)
+    conditions: list[ColumnElement[bool]] = []
     for field, value in (
         (col(row.trace_id), f.trace_id),
         (col(row.token_id), f.token_id),
@@ -856,12 +857,12 @@ def page_query(
         ),
     ):
         if value is not None:
-            statement = statement.where(field == value)
+            conditions.append(field == value)
     if f.outcome == "recovered":
-        statement = statement.where(data["retries"].as_integer() > 0)
+        conditions.append(data["retries"].as_integer() > 0)
     if f.feedback:
         accepted = data["feedback"]["accepted"].as_boolean()
-        statement = statement.where(
+        conditions.append(
             accepted.is_(None if f.feedback == "unrated" else f.feedback == "accepted")
         )
     if f.validation:
@@ -873,9 +874,9 @@ def page_query(
         }
         if f.validation == "unchecked":
             sample["structured"] = True
-        statement = statement.where(data["attempts"].contains([sample]))
+        conditions.append(data["attempts"].contains([sample]))
     if f.reason:
-        statement = statement.where(
+        conditions.append(
             or_(
                 col(row.delivery)["error"].as_string() == f.reason,
                 col(row.monitor)["error"].as_string() == f.reason,
@@ -884,13 +885,28 @@ def page_query(
             )
         )
     if f.min_ms is not None:
-        statement = statement.where(
+        conditions.append(
             func.coalesce(
                 col(row.delivery)["elapsed_ms"].as_float(),
                 data["elapsed_ms"].as_float(),
             )
             >= f.min_ms
         )
+    return conditions
+
+
+def page_query(
+    owner: Scope, f: QueryFields, now: float, position: float | None = None
+) -> LogQuery:
+    row = db.RequestLog
+    statement = select(row).where(
+        in_scope(col(row.owner), owner),
+        col(row.created) >= now - rollups.WINDOWS[f.period],
+        func.coalesce(col(row.data)["benchmark"].as_boolean(), False)
+        == (f.mode == "evaluation"),
+        *call_filter_conditions(f),
+        *metadata_filter_conditions(f),
+    )
     if f.cursor:
         if position is None:
             raise HTTPException(400, "Page has expired. Refresh the request list.")

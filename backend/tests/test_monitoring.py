@@ -100,6 +100,37 @@ def test_monitoring_calls_keep_relative_timing_and_sort_unknown_starts_last():
     assert calls[2].start_ms is None
 
 
+@pytest.mark.parametrize(
+    "outcome,expected",
+    [
+        (
+            "pending",
+            "The request is still open. Check its deadline before submitting another job.",
+        ),
+        (
+            "interrupted",
+            "Check router restarts and database readiness. Confirm upstream usage before retrying.",
+        ),
+        (
+            "cancelled",
+            "Check the client's timeout and network. An upstream call may already have incurred usage.",
+        ),
+    ],
+)
+def test_monitoring_terminal_recommendation_precedes_provider_error(outcome, expected):
+    log = db.RequestLog(
+        trace_id="a" * 32,
+        owner="local",
+        token_id="test",
+        scope="chat",
+        requested="model",
+        created=1,
+        data={"outcome": outcome},
+        monitor={"provider_status": 429},
+    )
+    assert monitoring.recommend(monitoring.entry(log, "test")) == expected
+
+
 def observed(storage, send, settings=None):
     observer = telemetry.Observer(
         storage, settings or MonitoringSettings(metrics_token=TOKEN)
