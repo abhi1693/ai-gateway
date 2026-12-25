@@ -110,12 +110,14 @@ async def test_restored_worker_registry_and_exit_signal(workers, monkeypatch):
         assert json.loads(gateway.WORKERS.read_text()) == {OWNER: {"one": account.url}}
         env = spawn.call_args.kwargs["env"]
         assert "UNRELATED_SECRET" not in env
-        assert env["CODEX_HOME"] == env["HOME"] == str(account.home)
+        assert env["CODEX_HOME"] == str(account.home)
+        assert env["HOME"] == str(account.home)
         assert (
             account.home / "config.toml"
         ).read_bytes() == gateway.CONFIG.read_bytes()
         directory = Path(env["CODEX_SQLITE_HOME"])
-        assert directory.parent == workers.sqlite and directory.name.isdecimal()
+        assert directory.parent == workers.sqlite
+        assert directory.name.isdecimal()
         proc.returncode = 1
         exited.set()
         await asyncio.wait_for(workers.failed.wait(), 2)

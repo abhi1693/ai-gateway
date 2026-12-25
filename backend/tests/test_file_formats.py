@@ -36,7 +36,8 @@ def test_unicode_document_round_trip(monkeypatch, ext):
     result = invoke(monkeypatch, op="export", format=ext, text=text)
     extracted = invoke(monkeypatch, op="extract", files=[[ext, result["data"]]])
     [body] = extracted["parts"]
-    assert "Résumé" in body and "A & B" in body
+    assert "Résumé" in body
+    assert "A & B" in body
     assert body.index("First") < body.index("Second")
 
 
@@ -109,8 +110,9 @@ def test_unsupported_office_parts_rejected_before_extraction(name, content):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
         archive.writestr(name, content)
+    archive_data = stream.getvalue()
     with pytest.raises(worker.Invalid, match="unsafe_document"):
-        worker.check_office(stream.getvalue())
+        worker.check_office(archive_data)
 
 
 def png(color, size=(3, 3), center=None):
@@ -154,10 +156,10 @@ def test_preserve_only_masked_edit(monkeypatch):
     "size,error", [((3, 3), "invalid_image_mask"), ((2, 2), "image_mask_size_mismatch")]
 )
 def test_mask_must_match_and_have_transparency(size, error):
+    source = png("white")
+    mask = png("black", size)
     with pytest.raises(worker.Invalid, match=error):
-        worker.check_image_inputs(
-            [("png", png("white"))], ("png", png("black", size)), True
-        )
+        worker.check_image_inputs([("png", source)], ("png", mask), True)
 
 
 def test_svg_dimensions_and_paint(monkeypatch):
@@ -172,8 +174,9 @@ def test_svg_dimensions_and_paint(monkeypatch):
     assert invoke(monkeypatch, **request, ratio="1:1") == {
         "error": "image_ratio_mismatch"
     }
+    invalid_svg = svg.replace("url(#paint)", "url(other)").encode()
     with pytest.raises(worker.Invalid, match="invalid_provider_file"):
-        worker.check_svg(svg.replace("url(#paint)", "url(other)").encode())
+        worker.check_svg(invalid_svg)
 
 
 def test_video_track_size_and_format(monkeypatch):
@@ -197,8 +200,9 @@ def test_video_track_size_and_format(monkeypatch):
 
 @pytest.mark.parametrize("raw", [b"ID3", b"ID3" + bytes(7), b"\xff\xfb\x90\x00"])
 def test_incomplete_audio_headers_do_not_pass_as_files(raw):
+    data = encoded(raw)
     with pytest.raises(worker.Invalid, match="invalid_file"):
-        worker.extract("mp3", encoded(raw))
+        worker.extract("mp3", data)
 
 
 @pytest.mark.parametrize("ext", ["JPEG", "WEBP", "GIF"])
@@ -235,8 +239,9 @@ def test_animated_gif_is_valid_output_but_not_a_still_source():
     ],
 )
 def test_svg_rejects_invalid_geometry_and_unsupported_nodes(body):
+    invalid_svg = body.encode()
     with pytest.raises(worker.Invalid, match="invalid_provider_file"):
-        worker.check_svg(body.encode())
+        worker.check_svg(invalid_svg)
 
 
 def test_spreadsheet_limits_and_hidden_sheets(monkeypatch):
@@ -265,12 +270,13 @@ def test_image_input_and_mask_error_codes():
         worker.check_image_inputs([], None, False)
     with pytest.raises(worker.Invalid, match="invalid_image_input"):
         worker.check_image_inputs([("png", "!")], None, False)
+    source = png("red")
     with pytest.raises(worker.Invalid, match="invalid_image_mask"):
-        worker.check_image_inputs([("png", png("red"))], ("png", "!"), False)
+        worker.check_image_inputs([("png", source)], ("png", "!"), False)
+    red_pixels = base64.b64decode(png("red", (2, 2)))
+    preserved = (png("white"), png("black"))
     with pytest.raises(worker.Invalid, match="image_size_mismatch"):
-        worker.preserve_pixels(
-            base64.b64decode(png("red", (2, 2))), (png("white"), png("black"))
-        )
+        worker.preserve_pixels(red_pixels, preserved)
 
 
 @pytest.mark.parametrize("sizes", [(2, 6), (8, 0), (2, 7), (2,)])
@@ -304,13 +310,15 @@ def test_office_archive_limits_and_manifest():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as archive:
         archive.writestr("word/document.xml", b"<document/>")
+    missing_manifest = buf.getvalue()
     with pytest.raises(worker.Invalid, match="invalid_file"):
-        worker.check_office(buf.getvalue())
+        worker.check_office(missing_manifest)
     with zipfile.ZipFile(buf, "a") as archive:
         for index in range(1024):
             archive.writestr(f"part{index}", b"")
+    oversized_archive = buf.getvalue()
     with pytest.raises(worker.Invalid, match="document_too_large"):
-        worker.check_office(buf.getvalue())
+        worker.check_office(oversized_archive)
 
 
 def test_workbook_limits_and_whitespace(monkeypatch):
@@ -323,15 +331,17 @@ def test_workbook_limits_and_whitespace(monkeypatch):
         ("bold", True),
         (" after", False),
     ]
+    oversized_cell = json.dumps([["x" * 32768]])
     with pytest.raises(worker.Invalid, match="document_too_large"):
-        worker.export("xlsx", json.dumps([["x" * 32768]]))
+        worker.export("xlsx", oversized_cell)
     book = Workbook()
     for _ in range(32):
         book.create_sheet()
     buf = io.BytesIO()
     book.save(buf)
+    oversized_workbook = buf.getvalue()
     with pytest.raises(worker.Invalid, match="document_too_large"):
-        worker.workbook_text(buf.getvalue())
+        worker.workbook_text(oversized_workbook)
     monkeypatch.setattr(worker, "MAX_CELLS", 1)
     with pytest.raises(worker.Invalid, match="document_too_large"):
         worker._write_sheet(io.StringIO(), "Results", [(None,), ("a",)], 0)
@@ -358,8 +368,9 @@ def test_encrypted_pdf_is_rejected():
     writer.encrypt("fixture")
     out = io.BytesIO()
     writer.write(out)
+    encrypted_pdf = out.getvalue()
     with pytest.raises(worker.Invalid, match="document_encrypted"):
-        worker.pdf_text(out.getvalue())
+        worker.pdf_text(encrypted_pdf)
 
 
 def test_raster_limits_apply_before_decoding():
@@ -403,8 +414,9 @@ def test_worker_dispatch_errors(monkeypatch):
 def test_mp4_extended_box_and_missing_track():
     header = (1).to_bytes(4, "big") + b"free" + (16).to_bytes(8, "big")
     assert list(worker.mp4_boxes(header, 0, len(header))) == [(b"free", 16, 16)]
+    invalid_boxes = worker.mp4_boxes(b"short", 0, 5)
     with pytest.raises(worker.Invalid, match="invalid_file"):
-        list(worker.mp4_boxes(b"short", 0, 5))
+        list(invalid_boxes)
     raw = mp4_box(b"ftyp", bytes(8)) + mp4_box(b"moov", header) + mp4_box(b"mdat", b"x")
     with pytest.raises(worker.Invalid, match="invalid_file"):
         worker.check_video(raw)
@@ -436,25 +448,29 @@ def test_oversized_office_member():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("word/document.xml", bytes(12 * 1024**2 + 1))
+    oversized_office = buf.getvalue()
     with pytest.raises(worker.Invalid, match="document_too_large"):
-        worker.check_office(buf.getvalue())
+        worker.check_office(oversized_office)
 
 
 def test_animation_rejects_duplicate_and_truncated_track_fields():
     track = video_track()
     video = mp4_box(b"ftyp", bytes(8)) + mp4_box(b"mdat", bytes(8))
+    duplicate_track = video + mp4_box(b"moov", track * 2)
     with pytest.raises(worker.Invalid, match="invalid_file"):
-        worker.check_video(video + mp4_box(b"moov", track * 2), animation={})
+        worker.check_video(duplicate_track, animation={})
     short = mp4_box(b"mdhd", bytes(2))
+    short_length = len(short)
     with pytest.raises(worker.Invalid, match="invalid_file"):
-        worker.check_animation(short, 0, len(short), {})
+        worker.check_animation(short, 0, short_length, {})
 
 
 def test_unsupported_preservation_and_large_encoded_result(monkeypatch):
     output = io.BytesIO()
     Image.new("RGB", (3, 3), "red").save(output, format="JPEG")
+    unsupported_image = output.getvalue()
     with pytest.raises(worker.Invalid, match="image_preservation_unsupported"):
-        worker.check_image(output.getvalue(), "jpg", preserve=True)
+        worker.check_image(unsupported_image, "jpg", preserve=True)
     source = png("white")
     mask = png("black")
 
@@ -462,8 +478,9 @@ def test_unsupported_preservation_and_large_encoded_result(monkeypatch):
         stream.seek(6 * 1024**2 + 1)
 
     monkeypatch.setattr(Image.Image, "save", oversized)
+    source_pixels = base64.b64decode(source)
     with pytest.raises(worker.Invalid, match="image_preservation_failed"):
-        worker.preserve_pixels(base64.b64decode(source), (source, mask))
+        worker.preserve_pixels(source_pixels, (source, mask))
 
 
 def test_spreadsheet_cells_must_be_serializable():

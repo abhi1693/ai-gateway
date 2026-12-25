@@ -176,4 +176,5 @@ async def test_upload_metadata_read_failure(timeout):
     with pytest.raises(HTTPException) as error:
         await batch_uploads.read_metadata(Request({"type": "http"}, receive))
     expected = (400, "invalid_upload") if timeout else (413, "request_too_large")
-    assert (error.value.status_code, error.value.detail) == expected
+    assert error.value.status_code == expected[0]
+    assert error.value.detail == expected[1]

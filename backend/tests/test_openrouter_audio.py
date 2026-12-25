@@ -59,16 +59,16 @@ async def test_stream_preserves_split_audio_transcript_text_and_usage():
     ],
 )
 async def test_invalid_stream_choice(event):
+    response = stream(event)
     with pytest.raises(ValueError):
-        await openrouter_audio.collect(stream(event), "voice", None)
+        await openrouter_audio.collect(response, "voice", None)
 
 
 @pytest.mark.parametrize("audio", ["bad", {"data": 42}, {"transcript": False}])
 async def test_audio_requires_string_fields(audio):
+    response = stream(chunk({"audio": audio}, "stop"))
     with pytest.raises(TypeError):
-        await openrouter_audio.collect(
-            stream(chunk({"audio": audio}, "stop")), "voice", None
-        )
+        await openrouter_audio.collect(response, "voice", None)
 
 
 async def test_stop_and_done_are_both_required():

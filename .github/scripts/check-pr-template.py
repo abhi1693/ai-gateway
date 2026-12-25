@@ -28,6 +28,21 @@ CHECKLIST = (
 )
 
 
+def valid_verification_rows(verification: str) -> bool:
+    rows = [
+        line.strip()
+        for line in verification.splitlines()
+        if line.strip().startswith("|")
+    ]
+    if len(rows) < 3 or rows[:2] != ["| Check or scenario | Result |", "| --- | --- |"]:
+        return False
+    return all(
+        len(cells := [cell.strip() for cell in row.strip("|").split("|")]) == 2
+        and all(cells)
+        for row in rows[2:]
+    )
+
+
 def check_body(body: str) -> list[str]:
     clean = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
     headings = list(re.finditer(r"(?m)^## ([^\n]+)$", clean))
@@ -48,21 +63,9 @@ def check_body(body: str) -> list[str]:
         if not sections[name]:
             errors.append(f"Fill in '{name}'.")
 
-    verification = sections["Verification"]
-    rows = [
-        line.strip()
-        for line in verification.splitlines()
-        if line.strip().startswith("|")
-    ]
-    if len(rows) < 3 or rows[:2] != ["| Check or scenario | Result |", "| --- | --- |"]:
-        errors.append("Keep the verification table and add at least one result row.")
-    elif not any(
-        len(cells := [cell.strip() for cell in row.strip("|").split("|")]) == 2
-        and all(cells)
-        for row in rows[2:]
-    ):
+    if not valid_verification_rows(sections["Verification"]):
         errors.append(
-            "Fill in a check or scenario and its result in the verification table."
+            "Keep the verification table and fill every check and result row."
         )
 
     impact_lines = sections["Impact and rollout"].splitlines()
