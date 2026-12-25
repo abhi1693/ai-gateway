@@ -66,6 +66,9 @@ For a hosted failure, inspect the exact run, head SHA, failing job, and its logs
 Use `github-workflow-quality` when the fix touches a workflow or shared Actions contract. The
 [gh-fix-ci skill](https://github.com/JetBrains/skills/blob/main/gh-fix-ci/SKILL.md) offers log inspection helpers;
 its approval step does not replace authorization already given for the fix.
+Before a push, query SonarQube for the PR's latest analyzed revision, quality gate conditions, new issues, and
+changed-file coverage. Use local SonarQube analysis for changed files when available; never present the prior
+revision's result as a check of uncommitted work. Follow the mandatory SonarQube review in `AGENTS.md`.
 The CI workflow in `.github/workflows/ci.yml` includes backend, typing, frontend, browser, infrastructure, security,
 SonarQube, container verification, and `Required`; some jobs run conditionally. Distinguish passed, skipped,
 pending, and unobserved results. Inspect the PR's actual SonarQube gate conditions and new issues after analysis;

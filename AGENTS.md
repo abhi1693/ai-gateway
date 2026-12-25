@@ -186,6 +186,19 @@ and do not prove accessibility conformance or real-user performance.
 
 The objective is correctness, not a green CI badge.
 
+## SonarQube review
+
+- Before pushing code, use the connected SonarQube tools to inspect the current PR analysis, or the target branch if
+  the PR has no analysis yet. Read the quality gate conditions, new issues, and changed-file coverage. Check which
+  commit was analyzed; an earlier result does not validate uncommitted changes.
+- Run local SonarQube analysis on changed files through the available CLI or IDE integration when possible. Run the
+  relevant tests and inspect their coverage reports. If local analysis is unavailable, state that limit before the
+  push and do not claim that SonarQube has approved the change.
+- After pushing, inspect the SonarQube CI job for the pushed commit, including report-import warnings, new issues,
+  coverage, and the final quality gate. Fix failures and repeat until the current commit passes. Do not weaken the
+  quality gate or hide findings to make CI green. Exclude test configuration from coverage only when it is not
+  shipped application behavior, and document the reason.
+
 ## GitHub Issue Tracking
 
 - For substantial work, create a GitHub issue before implementation or reuse an existing issue covering the same
@@ -208,6 +221,12 @@ boundaries.” Work on a branch and open a PR against `master`. Follow `.github/
 explain why and what changed, record verification results, and complete the impact and review sections. Link a relevant
 issue and include a screenshot or request/response example when useful. Keep credentials, `.env`, generated pricing
 snapshots, and build artifacts out of Git; report vulnerabilities through `SECURITY.md`.
+
+When working on an open PR, read its conversation comments, reviews, inline threads, and automated findings before
+editing and again before declaring the PR ready. Address each actionable comment with a fix or an evidence-based
+explanation. After committing the related change, reply with the commit and verification result; resolve an inline
+thread only when its concern is addressed. Recheck new comments and the current-head checks after each push. Do not
+silently dismiss findings or claim that an older analysis validates the latest commit.
 
 ## Issue and PR Submission Format
 

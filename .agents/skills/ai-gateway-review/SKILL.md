@@ -40,5 +40,7 @@ the full journey works.
 For PR readiness, use `.github/PULL_REQUEST_TEMPLATE.md` without changing its structure. Validate a body file with
 `python3 .github/scripts/check-pr-template.py --body-file <path>` and read back the submitted PR. For issues, use
 the matching form and `.github/scripts/check-issue-template.py`. When a PR exists, check its current branch protection
-and CI checks for the head; old run results do not validate a new commit. A green build does not prove a live
-deployment.
+and CI checks for the head; old run results do not validate a new commit. Read all PR comments, reviews, inline
+threads, and automated findings. Fix or explain each actionable concern, reply after the fix is committed with
+verification evidence, and resolve addressed threads. Recheck feedback after pushing. A green build does not prove
+a live deployment.

@@ -23,6 +23,7 @@ Run the repository's focused contract or script tests. A change in `abhi1693/act
 `tests/test_contracts.py`, runtime fixtures, and `.github/workflows/validate.yml` checks. A local parse or contract
 pass does not prove a hosted workflow ran. For coverage or test-report changes, inspect the hosted SonarQube import
 logs and PR quality gate conditions; artifact creation alone does not prove the reports were mapped to source files.
+Before pushing such changes, inspect the current SonarQube analysis and local reports for scope or mapping gaps.
 For CI speed changes, compare duration and correctness on equivalent jobs before and after; do not trade scan or
 test coverage for speed. Report the observed run state without polling when the user asks to stop.
 
