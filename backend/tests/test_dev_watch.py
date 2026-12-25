@@ -19,7 +19,8 @@ class DevWatchTests(unittest.TestCase):
         migrations.mkdir(parents=True)
         (migrations / "001.py").write_text("revision = '001'\n")
         spec = importlib.util.spec_from_file_location("dev_watch", SCRIPT)
-        assert spec and spec.loader
+        assert spec is not None
+        assert spec.loader is not None
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
         self.run_compose = Mock()
