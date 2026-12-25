@@ -16,7 +16,7 @@ x-application: &application
 
 services:
   searxng:
-    image: searxng/searxng@sha256:2b47da01dfc34514f5ccd2f1e20e0577393ab357647e1aeeef3154b8b34275e7
+    image: searxng/searxng@sha256:ebb29dbd750961f44a12c465d132daee7ede630b7bd0de535c4f6a76cac1d544
     profiles: [searxng]
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-ec"]
@@ -32,7 +32,7 @@ services:
       timeout: 3s
       retries: 4
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     networks: [database]
     # Local administration uses docker compose exec postgres psql -U postgres.

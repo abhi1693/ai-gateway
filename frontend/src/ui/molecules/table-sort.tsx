@@ -1,8 +1,11 @@
-import type { Table } from "@tanstack/react-table";
+import type { ReactTable, RowData } from "@tanstack/react-table";
 import { Select } from "./select";
+import type { TableFeatures } from "./table-features";
 
-export function TableSort<T>({ table }: Readonly<{ table: Table<T> }>) {
-  const { sorting } = table.getState();
+export function TableSort<T extends RowData>({
+  table,
+}: Readonly<{ table: ReactTable<TableFeatures, T> }>) {
+  const { sorting } = table.state;
   const sortable = table
     .getAllLeafColumns()
     .filter((column) => column.getCanSort());

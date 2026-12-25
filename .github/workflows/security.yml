@@ -16,7 +16,7 @@ jobs:
       enable-cache: true
       secret-scan-scope: event
       workflow-lint: true
-      node-version: '26.12.1'
+      node-version: '26.15.1'
       npm-audit: true
       npm-directory: frontend
       npm-include-dev: false
@@ -31,7 +31,7 @@ jobs:
       artifact-prefix: codex
       secret-scan: false
       workflow-lint: false
-      node-version: '26.12.1'
+      node-version: '26.15.1'
       npm-audit: true
       npm-directory: backend
       npm-include-dev: false

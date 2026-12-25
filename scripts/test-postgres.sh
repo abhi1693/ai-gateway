@@ -18,7 +18,7 @@ fi
 export PGHOST=127.0.0.1 PGDATABASE=postgres PGUSER=postgres
 DB_PASSWORD=$(openssl rand -hex 24)
 export DB_PASSWORD
-container=$(docker run -d -e POSTGRES_PASSWORD="$DB_PASSWORD" -p 127.0.0.1::5432 postgres:18-alpine)
+container=$(docker run -d -e POSTGRES_PASSWORD="$DB_PASSWORD" -p 127.0.0.1::5432 postgres:19-alpine)
 trap 'docker rm -fv "$container" >/dev/null' EXIT
 PGPORT=$(docker port "$container" 5432/tcp | cut -d: -f2)
 export PGPORT

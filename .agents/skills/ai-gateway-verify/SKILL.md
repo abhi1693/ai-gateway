@@ -33,7 +33,7 @@ result. Validate documentation-only, configuration, and generated-file changes w
 )
 ```
 
-`scripts/test-postgres.sh` starts a disposable PostgreSQL 18 container. Its `-k` argument selects pytest cases from
+`scripts/test-postgres.sh` starts a disposable PostgreSQL 19 container. Its `-k` argument selects pytest cases from
 `backend/tests`; the `--browser` mode runs browser integration files. Run the browser checks when the changed path
 needs them and the local browser is available. Build the frontend export before either browser suite; the workspace
 test reads that export.

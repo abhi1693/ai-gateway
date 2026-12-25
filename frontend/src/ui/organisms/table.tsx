@@ -3,14 +3,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
+  useTable,
   type ColumnDef,
+  type RowData,
   type SortingState,
 } from "@tanstack/react-table";
+import { features, type TableFeatures } from "../molecules/table-features";
 import { TableFrame } from "../molecules/table-frame";
 import { TableHeader } from "../molecules/table-header";
 import { TableSort } from "../molecules/table-sort";
@@ -25,7 +23,7 @@ export type Column<T> = {
   render?: (row: T) => ReactNode;
 };
 
-export function Table<T>({
+export function Table<T extends RowData>({
   label,
   rows,
   rowId,
@@ -54,14 +52,15 @@ export function Table<T>({
 }>) {
   const [search, setSearch] = useState("");
   const [sorting, setSorting] = useState<SortingState>([]);
-  const definitions: ColumnDef<T>[] = columns.map((c) => ({
+  const definitions: ColumnDef<TableFeatures, T>[] = columns.map((c) => ({
     id: c.label,
     header: c.label,
     accessorFn: c.value,
     enableGlobalFilter: !!c.value,
     enableSorting: pager === undefined && !!c.value,
   }));
-  const table = useReactTable({
+  const table = useTable({
+    features,
     data: rows,
     getRowId: rowId,
     columns: definitions,
@@ -78,12 +77,8 @@ export function Table<T>({
     autoResetPageIndex: false,
     globalFilterFn: "includesString",
     manualPagination: pager !== undefined,
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    getSortedRowModel: getSortedRowModel(),
   });
-  const { pageIndex, pageSize } = table.getState().pagination;
+  const { pageIndex, pageSize } = table.state.pagination;
   const total = table.getFilteredRowModel().rows.length;
   useEffect(() => {
     const last = Math.max(0, Math.ceil(total / pageSize) - 1);
@@ -150,7 +145,7 @@ export function Table<T>({
         <tbody>
           {table.getRowModel().rows.map((r) => (
             <tr key={r.id}>
-              {r.getVisibleCells().map((c, i) => (
+              {r.getAllCells().map((c, i) => (
                 <td
                   key={c.id}
                   data-label={columns[i].label}

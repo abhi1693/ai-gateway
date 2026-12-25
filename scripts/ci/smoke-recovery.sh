@@ -18,9 +18,9 @@ cleanup() {
   done
 }
 trap cleanup EXIT
-holder=$(docker run -d --network none --entrypoint tail postgres:18-alpine -f /dev/null)
+holder=$(docker run -d --network none --entrypoint tail postgres:19-alpine -f /dev/null)
 network="container:$holder"
-postgres=$(docker run -d --network "$network" -e POSTGRES_PASSWORD=fixture postgres:18-alpine)
+postgres=$(docker run -d --network "$network" -e POSTGRES_PASSWORD=fixture postgres:19-alpine)
 start_db() {
   for _ in {1..30}; do
     if docker exec "$postgres" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then return; fi

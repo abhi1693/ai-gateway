@@ -65,7 +65,7 @@ PROFILE_TELEMETRY=outage PROFILE_REQUESTS=120 bash scripts/test-postgres.sh --pr
 PROFILE_PUBLIC=1 PROFILE_REQUESTS=250 PROFILE_SOAK=3000 bash scripts/test-postgres.sh --profile
 ```
 
-The [profiler](../backend/tests/profile_router.py) uses the real ASGI application, disposable PostgreSQL 18 and a synthetic HTTP transport with immediate answers. The fixture has one workspace, one credential, two upstream connections, a small locally validated object and about 4 MB of unrelated catalog entries. `PROFILE_PUBLIC=1` uses a built-in provider identity to exercise reference lookup, still with mocked upstream I/O. The first request per case and five warmups are outside the timed sample. Timing includes authentication, scheduling, validation, accounting and ASGI delivery. It excludes the network to a real model, TLS, external clients and startup.
+The [profiler](../backend/tests/profile_router.py) uses the real ASGI application, disposable PostgreSQL 19 and a synthetic HTTP transport with immediate answers. The fixture has one workspace, one credential, two upstream connections, a small locally validated object and about 4 MB of unrelated catalog entries. `PROFILE_PUBLIC=1` uses a built-in provider identity to exercise reference lookup, still with mocked upstream I/O. The first request per case and five warmups are outside the timed sample. Timing includes authentication, scheduling, validation, accounting and ASGI delivery. It excludes the network to a real model, TLS, external clients and startup.
 
 The default `local` run includes in-app monitoring and final-delivery writes. The `collector` and `outage` modes exercise the private sampler and 100% trace export to a temporary loopback receiver or a closed port. The test checks delivery rows, token settlement and reservation release in each mode. Check the telemetry line for accepted and dropped traces.
 
@@ -289,6 +289,27 @@ docker compose exec -T router curl -fsS http://127.0.0.1:4502/readyz
 4. Check that `migrate` exited 0, `router` is healthy and the worker logged `Metadata worker ready`. An unauthenticated request to `/v1/models` should return 401. With an isolated application credential, confirm scoped discovery and run preflight before re-enabling queues. Never use the issuance of an HTTP 200 alone to decide whether preflight succeeded.
 5. For Kubernetes, pin all three images to the tested digest and use the migration init container. Keep one supervisor per set of Codex homes. The manifest uses `Recreate`. PostgreSQL coordinates request capacity across processes, while each account home has one writer. Ensure the termination grace period allows the ten-second HTTP drain and worker cleanup.
 6. On failure, stop sending jobs and keep the old volumes. If the old image cannot read the new schema, restore the matching database, encryption key and home snapshot into an isolated deployment with the previous image. Verify schema, access and preflight before switching traffic back. Restoring older state may restore revoked credentials or lose recent usage and duplicate markers. Reconcile it against the caller's job ledger before resuming. Avoid dropping journal tables for rollback.
+
+### Moving Compose data from PostgreSQL 18 to 19
+
+Compose now runs PostgreSQL 19, which will not start on a volume that still has a PostgreSQL 18 cluster in place. Before updating the checkout, dump the database from the running PostgreSQL 18 service and stop the stack:
+
+```sh
+docker compose stop router worker
+docker compose exec -T postgres sh -ec 'pg_dump -U postgres -Fc "$PGDATABASE"' > ai-gateway.dump
+docker compose stop postgres
+```
+
+Protect the dump like the database itself. After updating the checkout, set the old cluster aside, restore the dump and start the stack:
+
+```sh
+docker compose run --rm --no-deps --entrypoint sh postgres -ec 'mkdir /var/lib/postgresql/backup && mv /var/lib/postgresql/18 /var/lib/postgresql/backup/18'
+docker compose up -d --wait postgres
+docker compose exec -T postgres sh -ec 'pg_restore -U postgres -d "$PGDATABASE" --exit-on-error --single-transaction' < ai-gateway.dump
+docker compose up -d --build
+```
+
+To return to PostgreSQL 18, stop PostgreSQL, move `19` into `backup`, move `backup/18` back to `18`, and start the previous checkout. Changes made on PostgreSQL 19 are not carried back. Delete `backup` only after checking the restored installation.
 
 ## Diagnosing failures
 
