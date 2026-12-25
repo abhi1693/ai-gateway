@@ -274,6 +274,14 @@ def read_response(data: bytes, params: QueryParams | None) -> bytes:
     return input_page(items, params)
 
 
+def strip_image_urls(items: list[Payload]) -> None:
+    for item in items:
+        if item["type"] == "message":
+            for block in item["content"]:
+                if block["type"] == "input_image":
+                    block.pop("image_url", None)
+
+
 def input_page(items: list[Payload], params: QueryParams) -> bytes:
     includes = params.getlist("include") + params.getlist("include[]")
     if any(field != "message.input_image.image_url" for field in includes):
@@ -284,11 +292,7 @@ def input_page(items: list[Payload], params: QueryParams) -> bytes:
         "response",
     )
     if not includes:
-        for item in page["data"]:
-            if item["type"] == "message":
-                for block in item["content"]:
-                    if block["type"] == "input_image":
-                        block.pop("image_url", None)
+        strip_image_urls(page["data"])
     return render(page)
 
 
