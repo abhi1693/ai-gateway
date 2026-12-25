@@ -1,1 +1,1 @@
-export { AccountBudgets as default } from "@/components/costs/budgets/account-budgets";
+export { AccountBudgets as default } from "@/features/costs/budgets/account-budgets";

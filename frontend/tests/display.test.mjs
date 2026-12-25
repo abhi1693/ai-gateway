@@ -4,14 +4,14 @@ import {
   describe,
   duration,
   summarize,
-} from "../src/components/caching/policy.ts";
-import { ms, rating } from "../src/components/monitoring/format.ts";
+} from "../src/features/caching/policy.ts";
+import { ms, rating } from "../src/features/monitoring/format.ts";
 import {
   getConnections,
   source,
   subscription,
-} from "../src/components/providers/connections.ts";
-import { access, page, units } from "../src/components/registry/format.ts";
+} from "../src/features/providers/connections.ts";
+import { access, page, units } from "../src/features/registry/format.ts";
 
 test("cache durations use the largest exact time unit", () => {
   for (const [seconds, label] of [

@@ -4,8 +4,8 @@ import {
   matchBudget,
   params,
   readCostFilters,
-} from "../src/components/costs/report/filters.ts";
-import { hasSpend, known, usd } from "../src/components/costs/spend.ts";
+} from "../src/features/costs/report/filters.ts";
+import { hasSpend, known, usd } from "../src/features/costs/spend.ts";
 
 const workspace = "ab".repeat(16);
 test("account reports round-trip a workspace drill-down without allowing workspace reconciliation", () => {

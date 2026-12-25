@@ -3,7 +3,7 @@ import "@/ui/notifications.css";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { Box, Database, Plus, Plug, Layers, KeyRound } from "lucide-react";
-import { Brand } from "@/components/brand";
+import { Brand } from "@/ui/molecules/brand";
 import { Badge, Button, Icon, Input, Label, Progress } from "@/ui/atoms";
 import { Combobox, Select } from "@/ui/molecules";
 import { Checkbox, CopyField, Field } from "@/ui/molecules/fields";

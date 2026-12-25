@@ -4,9 +4,9 @@
 
 `backend/` contains the FastAPI router, worker entrypoints, domain packages (such as `api/` and `inference/`),
 Alembic migrations, and `tests/`. `frontend/src/app/` holds Next.js routes; reusable UI lives in
-`frontend/src/ui/` and `frontend/src/components/`, with tests in `frontend/tests/`. Provider and model definitions
-live in `catalog/`; deployment files are in `deploy/` and `compose.yaml`. See `docs/` and `examples/` for API notes
-and sample requests.
+`frontend/src/ui/`, while domain modules live in `frontend/src/features/`; tests live in `frontend/tests/`. Provider
+and model definitions live in `catalog/`; deployment files are in `deploy/` and `compose.yaml`. See `docs/` and
+`examples/` for API notes and sample requests.
 
 ## Build, Test, and Development Commands
 

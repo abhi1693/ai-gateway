@@ -1,4 +1,4 @@
-import { Trace } from "@/components/monitoring/trace";
+import { Trace } from "@/features/monitoring/trace";
 
 export function generateStaticParams() {
   return [{ id: "record" }];

@@ -1,1 +1,1 @@
-export { AccountActivity as default } from "@/components/account/activity/account-activity";
+export { AccountActivity as default } from "@/features/account/activity/account-activity";

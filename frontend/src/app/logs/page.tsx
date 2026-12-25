@@ -1,4 +1,4 @@
-import { Requests } from "@/components/monitoring/requests";
+import { Requests } from "@/features/monitoring/requests";
 
 export default function Page() {
   return <Requests />;

@@ -1,4 +1,4 @@
-import { Models } from "@/components/models/models";
+import { Models } from "@/features/models/models";
 export default function Page() {
   return <Models view="edit" />;
 }

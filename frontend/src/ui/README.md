@@ -1,7 +1,7 @@
 # Account and workspace UI
 
 Use the controls in this directory across the app. Give each component its own file, for example `TableHeader` in
-`molecules/table-header.tsx`. Group feature components under `src/components` by feature. Atomic layers describe the
+`molecules/table-header.tsx`. Group feature components under `src/features` by feature. Atomic layers describe the
 reusable UI, while feature components own data fetching, state, and domain decisions. Keep shared hooks and helpers in
 separate modules. Keep API calls, generated types, credentials, and provider-specific decisions in the feature layer.
 
@@ -13,7 +13,7 @@ The layers describe what a component composes, not its size:
 - `templates` arrange sections into a page layout. `WorkspaceLayout` owns the shared page shell.
 
 An atomic layer may import its own layer or a lower one. Shared UI may use `lib` helpers but must not import
-`src/components`, `src/app`, or `src/lib/api`. `frontend/tests/atomic-architecture.test.mjs` checks these boundaries
+`src/features`, `src/app`, or `src/lib/api`. `frontend/tests/atomic-architecture.test.mjs` checks these boundaries
 in CI.
 
 - `tokens.css` defines semantic colors, spacing, control sizes, motion and focus. `controls.css` defines shared

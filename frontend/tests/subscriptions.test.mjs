@@ -4,7 +4,7 @@ import {
   pollFailure,
   reconnectHint,
   signInDetails,
-} from "../src/components/providers/subscriptions.ts";
+} from "../src/features/providers/subscriptions.ts";
 
 test("provider instructions match the connection destination and sign-in flow", () => {
   for (const [id, brand, prefix, authorization, setup] of [

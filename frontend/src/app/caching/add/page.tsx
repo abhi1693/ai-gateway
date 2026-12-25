@@ -1,4 +1,4 @@
-import { Caching } from "@/components/caching/caching";
+import { Caching } from "@/features/caching/caching";
 export default function Page() {
   return <Caching view="add" />;
 }
