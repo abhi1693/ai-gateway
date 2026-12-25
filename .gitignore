@@ -46,6 +46,7 @@ frontend/next-env.d.ts
 # Local CI reports and compiled workspace handoff
 /.coverage
 /reports/
+/backend/reports/
 /backend/codex.xml
 /frontend/diagnostics/
 /frontend/.lighthouseci/

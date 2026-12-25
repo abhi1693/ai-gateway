@@ -304,10 +304,9 @@ jobs:
       - name: Measure backend Node coverage
         run: |
           npm ci --ignore-scripts --prefix backend
-          ./backend/node_modules/.bin/c8 --reporter=lcov --report-dir=reports/node-coverage node --test backend/tests/*.test.cjs
-          test -s reports/node-coverage/lcov.info
-          sed -i "s|^SF:backend/|SF:${GITHUB_WORKSPACE}/backend/|" reports/node-coverage/lcov.info
-          awk '/^SF:/ { print }' reports/node-coverage/lcov.info
+          ./backend/node_modules/.bin/c8 --reporter=lcov --report-dir=backend/reports/node-coverage node --test backend/tests/*.test.cjs
+          test -s backend/reports/node-coverage/lcov.info
+          sed -i "s|^SF:backend/|SF:${GITHUB_WORKSPACE}/backend/|" backend/reports/node-coverage/lcov.info
       - name: Cache SonarQube packages
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
