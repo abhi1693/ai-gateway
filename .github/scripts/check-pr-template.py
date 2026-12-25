@@ -36,11 +36,11 @@ def valid_verification_rows(verification: str) -> bool:
     ]
     if len(rows) < 3 or rows[:2] != ["| Check or scenario | Result |", "| --- | --- |"]:
         return False
-    return all(
-        len(cells := [cell.strip() for cell in row.strip("|").split("|")]) == 2
-        and all(cells)
-        for row in rows[2:]
-    )
+    for row in rows[2:]:
+        cells = [cell.strip() for cell in row.strip("|").split("|")]
+        if len(cells) != 2 or not all(cells):
+            return False
+    return True
 
 
 def check_body(body: str) -> list[str]:

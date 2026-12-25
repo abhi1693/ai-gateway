@@ -128,6 +128,16 @@ class ValidationLimit(ValueError):
     """The instance exceeds safe local measurement limits."""
 
 
+def _array_work(
+    schema: Mapping[str, Any], items: list[JsonValue], remaining: int
+) -> int:
+    if len(items) > remaining:
+        raise ValidationLimit
+    for item in items:
+        remaining = _work(schema, item, remaining)
+    return remaining
+
+
 def _work(schema: Mapping[str, Any], instance: JsonValue, remaining: int) -> int:
     # A small schema can apply hundreds of checks to every item of a large
     # array. Bound the cross product before jsonschema constructs error trees.
@@ -145,10 +155,7 @@ def _work(schema: Mapping[str, Any], instance: JsonValue, remaining: int) -> int
             if name in instance:
                 remaining = _work(child, instance[name], remaining)
     if isinstance(instance, list) and "items" in schema:
-        if len(instance) > remaining:
-            raise ValidationLimit
-        for item in instance:
-            remaining = _work(schema["items"], item, remaining)
+        remaining = _array_work(schema["items"], instance, remaining)
     return remaining
 
 

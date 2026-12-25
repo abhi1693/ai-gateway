@@ -230,6 +230,13 @@ def _url_data(kind: str, item: dict[str, Any]) -> tuple[str, str, str]:
     return f"{INPUT_MODES[kind]}.{ext}", ext, encoded
 
 
+def _audio_data(item: dict[str, Any]) -> tuple[str, str, str]:
+    if set(item) != {"format", "data"} or item["format"] not in ("wav", "mp3"):
+        raise FileProblem("unsupported_file_type")
+    ext = item["format"]
+    return f"audio.{ext}", ext, item["data"]
+
+
 def part_info(part: object) -> FileInfo | None:
     if not isinstance(part, dict) or not isinstance(part.get("type"), str):
         raise FileProblem("invalid_attachment")
@@ -247,13 +254,8 @@ def part_info(part: object) -> FileInfo | None:
         name, ext, encoded = _file_data(item)
     elif kind in ("image_url", "video_url"):
         name, ext, encoded = _url_data(kind, item)
-    elif (
-        kind == "input_audio"
-        and set(item) == {"format", "data"}
-        and item["format"] in ("wav", "mp3")
-    ):
-        ext, encoded = item["format"], item["data"]
-        name = f"audio.{ext}"
+    elif kind == "input_audio":
+        name, ext, encoded = _audio_data(item)
     else:
         raise FileProblem("unsupported_file_type")
     size = size_of(encoded)
