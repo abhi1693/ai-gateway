@@ -20,6 +20,15 @@ if TYPE_CHECKING:
 PATH = "/v1/audio/speech"
 
 
+def _format(data: dict[str, Any]) -> str:
+    if data.get("stream_format", "audio") != "audio":
+        raise content_files.FileProblem("unsupported_speech_options")
+    fmt = data.get("response_format", "mp3")
+    if not isinstance(fmt, str) or fmt not in ("mp3", "wav"):
+        raise content_files.FileProblem("unsupported_speech_format")
+    return fmt
+
+
 def parse(raw: bytes | bytearray) -> dict[str, Any]:
     data = json.loads(raw, object_pairs_hook=unique_object)
     if not isinstance(data, dict) or data.keys() - {
@@ -39,11 +48,7 @@ def parse(raw: bytes | bytearray) -> dict[str, Any]:
         raise ValueError
     if len(data["voice"]) > 256 or not data["voice"].isprintable():
         raise ValueError
-    if data.get("stream_format", "audio") != "audio":
-        raise content_files.FileProblem("unsupported_speech_options")
-    fmt = data.get("response_format", "mp3")
-    if fmt not in ("mp3", "wav"):
-        raise content_files.FileProblem("unsupported_speech_format")
+    fmt = _format(data)
     if "instructions" in data and (
         not isinstance(data["instructions"], str) or not data["instructions"].strip()
     ):
