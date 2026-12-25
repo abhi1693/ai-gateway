@@ -144,11 +144,12 @@ jobs:
             WORKSPACE_ARTIFACTS="$PWD/frontend/diagnostics" \
             npm --prefix frontend run test:workspace -- \
               --shard=${{ matrix.shard }}/3 --workers=1 2>&1 | tee frontend/diagnostics/workspace.log
-          if [[ '${{ matrix.shard }}' == '1' ]]; then
+          # One journey records coverage, and its shard depends on the test order.
+          if [[ -f frontend/diagnostics/coverage/workspace/lcov.info ]]; then
             cp frontend/diagnostics/coverage/workspace/lcov.info frontend/workspace.info
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.shard == 1
+        if: hashFiles('frontend/workspace.info') != ''
         with:
           name: workspace-coverage
           path: frontend/workspace.info
