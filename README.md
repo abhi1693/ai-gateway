@@ -160,7 +160,7 @@ For a new installation, follow the [quick start](#quick-start). To update the re
 
 **Upgrading an existing installation**
 
-Keep your existing `.env`, including `PGUSER`, `PGDATABASE`, database password and encryption key. Before moving the checkout, find the project name in `docker compose ls` and set `COMPOSE_PROJECT_NAME` to that name in `.env`. Compose uses it to find the existing PostgreSQL and account volumes. Set `AI_GATEWAY_IMAGE` if you use a custom image. The default local tag is `ai-gateway:local`.
+Keep your existing `.env`, including `PGUSER`, `PGDATABASE`, database password and encryption key. Before moving the checkout, find the project name in `docker compose ls` and set `COMPOSE_PROJECT_NAME` to that name in `.env`. Compose uses it to find the existing PostgreSQL and account volumes. Volumes created with PostgreSQL 18 need a [dump and restore](docs/reliability.md#moving-compose-data-from-postgresql-18-to-19). Set `AI_GATEWAY_IMAGE` if you use a custom image. The default local tag is `ai-gateway:local`.
 
 **Deployment settings**
 
@@ -970,7 +970,7 @@ arch=$(docker image inspect ai-gateway:check --format '{{.Architecture}}')
 bash scripts/ci/smoke-codex.sh ai-gateway:check "$arch" "$version"
 ```
 
-The browser check runs the static build with synthetic data in headless Chrome. The database test script starts and removes an isolated PostgreSQL 18 container. To run pytest directly, set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `DB_PASSWORD` for a test role with schema creation privileges. Each database test runs in its own temporary schema. CI provides PostgreSQL 18. Docker fixtures use synthetic credentials, an offline model and a disposable database. Keep the Codex CLI pin and npm lock in sync when upgrading.
+The browser check runs the static build with synthetic data in headless Chrome. The database test script starts and removes an isolated PostgreSQL 19 container. To run pytest directly, set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `DB_PASSWORD` for a test role with schema creation privileges. Each database test runs in its own temporary schema. CI provides PostgreSQL 19. Docker fixtures use synthetic credentials, an offline model and a disposable database. Keep the Codex CLI pin and npm lock in sync when upgrading.
 
 
 ### Provider OAuth setup

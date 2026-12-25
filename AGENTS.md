@@ -144,7 +144,7 @@ by hand.
 
 Backend tests use pytest and pytest-asyncio under `backend/tests/`; name test modules `test_*.py`. Run
 `bash scripts/test-postgres.sh` for backend behavior and add `--browser` for browser changes. The script creates a
-disposable PostgreSQL 18 container. Frontend tests live in `frontend/tests/`; run `npm --prefix frontend run ci:test`
+disposable PostgreSQL 19 container. Frontend tests live in `frontend/tests/`; run `npm --prefix frontend run ci:test`
 and `npm --prefix frontend run test:workspace`. Add focused tests for changed behavior. The SonarCloud quality gate
 requires at least 80% coverage on new code when its analysis runs.
 Before and after frontend changes, audit representative pages on mobile and desktop with a served production build.

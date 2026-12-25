@@ -1,12 +1,13 @@
-import type { Header } from "@tanstack/react-table";
+import type { Header, RowData } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { Button, Icon } from "../atoms";
+import type { TableFeatures } from "./table-features";
 
-export function TableHeader<T>({
+export function TableHeader<T extends RowData>({
   header,
   rowAction,
 }: Readonly<{
-  header: Header<T, unknown>;
+  header: Header<TableFeatures, T>;
   rowAction?: boolean;
 }>) {
   const { column } = header;

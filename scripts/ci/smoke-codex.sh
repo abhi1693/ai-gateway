@@ -37,7 +37,7 @@ container=""
 echo "Codex $actual_version on $architecture passed native lifecycle checks"
 
 # Share an isolated loopback interface with PostgreSQL. Neither container has egress.
-postgres=$(docker run -d --network none -e POSTGRES_PASSWORD=fixture postgres:18-alpine)
+postgres=$(docker run -d --network none -e POSTGRES_PASSWORD=fixture postgres:19-alpine)
 for _ in {1..30}; do
   if docker exec "$postgres" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
   sleep 1

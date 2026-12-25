@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.1",
   "dependencies": {
-    "@openai/codex": "0.179.0"
+    "@openai/codex": "0.180.0"
   },
   "scripts": {
     "ci:test": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=codex.xml tests/*.test.cjs",
