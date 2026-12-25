@@ -24,8 +24,8 @@ jobs:
     with:
       enable-cache: true
       python-version: '3.14'
-      uv-version: '0.13.5'
-      postgres-image: postgres:18-alpine
+      uv-version: '0.14.0'
+      postgres-image: postgres:19-alpine
       timeout-minutes: 30
       sync-command: uv sync --project backend --locked
       lint-command: bash scripts/check-python.sh
@@ -49,7 +49,7 @@ jobs:
           python-version: '3.14'
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
-          version: '0.13.5'
+          version: '0.14.0'
           enable-cache: true
       - run: uv sync --project backend --locked --no-build
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -81,7 +81,7 @@ jobs:
     with:
       enable-cache: true
       python-version: '3.14'
-      uv-version: '0.13.5'
+      uv-version: '0.14.0'
       working-directory: backend
       timeout-minutes: 10
       sync-command: uv sync --locked --no-build
@@ -93,13 +93,13 @@ jobs:
     uses: abhi1693/actions/.github/workflows/node-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
     with:
       enable-cache: true
-      node-version: '26.12.1'
+      node-version: '26.15.1'
       working-directory: frontend
       cache-dependency-path: frontend/package-lock.json
       build-cache-paths: frontend/.next/cache
       build-cache-scope: gateway-web-v1
       python-version: '3.14'
-      uv-version: '0.13.5'
+      uv-version: '0.14.0'
       uv-directory: backend
       project-env: '{"PUPPETEER_SKIP_DOWNLOAD":"1"}'
       timeout-minutes: 30
@@ -127,7 +127,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --ignore-scripts --prefix frontend
@@ -165,7 +165,7 @@ jobs:
     with:
       runs-on: ubuntu-24.04-arm
       enable-cache: true
-      node-version: '26.12.1'
+      node-version: '26.15.1'
       working-directory: backend
       cache-dependency-path: backend/package-lock.json
       checks: '["test"]'
@@ -197,7 +197,7 @@ jobs:
         shard: [1, 2, 3]
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_PASSWORD: fixture
         ports: ["5432:5432"]
@@ -208,12 +208,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '26.12.1'
+          node-version: '26.15.1'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
-          version: '0.13.5'
+          version: '0.14.0'
           enable-cache: true
       - run: uv sync --project backend --locked --no-build --python 3.14
       - run: npm ci --ignore-scripts --prefix frontend
@@ -265,7 +265,7 @@ jobs:
       id-token: write
     steps:
       - name: Check out source and history
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -297,7 +297,7 @@ jobs:
           merge-multiple: true
           path: reports
       - name: Cache SonarQube packages
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.sonar/cache
           key: ${{ runner.os }}-sonar
@@ -305,7 +305,7 @@ jobs:
       - name: Authenticate to SonarQube Cloud
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
       - name: Analyze with SonarQube Cloud
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
 
   validation:
     needs: [backend, backend-reports, typing, frontend, workspace, codex, infrastructure, browser, security, sonarqube]
