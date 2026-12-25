@@ -1,6 +1,5 @@
 """Reviewed provider information shared by listings and connection choices."""
 
-import re
 from ipaddress import ip_address
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -11,15 +10,22 @@ from pydantic import Field, field_validator
 Description = Annotated[str, Field(min_length=1, max_length=1500)]
 
 
+def _numeric_label(label: str) -> bool:
+    if label.isdecimal():
+        return True
+    return (
+        label[:2].lower() == "0x"
+        and bool(label[2:])
+        and all(char in "0123456789abcdefABCDEF" for char in label[2:])
+    )
+
+
 def _require_public_hostname(hostname: str) -> None:
     try:
         address = ip_address(hostname)
     except ValueError:
         if (
-            re.fullmatch(
-                r"(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:\.(?:0[xX][0-9a-fA-F]+|[0-9]+))*\.?",
-                hostname,
-            )
+            all(_numeric_label(label) for label in hostname.rstrip(".").split("."))
             or "." not in hostname
             or hostname.endswith((".localhost", ".internal", ".local", ".lan"))
         ):

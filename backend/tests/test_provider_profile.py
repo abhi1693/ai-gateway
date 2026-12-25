@@ -5,7 +5,10 @@ from providers.profile import Profile
 from pydantic import ValidationError
 
 
-@pytest.mark.parametrize("host", ["0177.0.0.1", "0x7f.0.0.1", "0177.0.0.1."])
+@pytest.mark.parametrize(
+    "host",
+    ["0177.0.0.1", "0x7f.0.0.1", "0177.0.0.1.", "\u0660\u0661\u0667\u0667.0.0.1"],
+)
 def test_profile_rejects_ambiguous_numeric_hosts(host: str) -> None:
     with pytest.raises(ValidationError, match="Expected a public hostname"):
         Profile(
