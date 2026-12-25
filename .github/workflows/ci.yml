@@ -56,14 +56,64 @@ jobs:
       python-version: '3.14'
       uv-version: '0.13.5'
       uv-directory: backend
+      project-env: '{"PUPPETEER_SKIP_DOWNLOAD":"1"}'
+      timeout-minutes: 30
       checks: '["generate","test","build"]'
       generated-paths: '["openapi.json","src/lib/api/generated.ts"]'
       test-results-path: |
         frontend/workspace.tar.gz
         frontend/frontend.info
-        frontend/workspace.info
+        frontend/diagnostics/lighthouse
       test-results-name: compiled-workspace
       browser-results-path: frontend/diagnostics
+
+  workspace:
+    name: Workspace browser (${{ matrix.shard }}/3)
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.12.1'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --ignore-scripts --prefix frontend
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: compiled-workspace
+      - name: Run workspace browser shard
+        run: |
+          set -euo pipefail
+          tar -xzf workspace.tar.gz -C frontend
+          test -s frontend/out/index.html
+          mkdir -p frontend/diagnostics
+          BROWSER_COVERAGE="$PWD/frontend/diagnostics/coverage" \
+            WORKSPACE_ARTIFACTS="$PWD/frontend/diagnostics" \
+            npm --prefix frontend run test:workspace -- \
+              --shard=${{ matrix.shard }}/3 --workers=1 2>&1 | tee frontend/diagnostics/workspace.log
+          if [[ '${{ matrix.shard }}' == '1' ]]; then
+            cp frontend/diagnostics/coverage/workspace/lcov.info frontend/workspace.info
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: matrix.shard == 1
+        with:
+          name: workspace-coverage
+          path: frontend/workspace.info
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: workspace-${{ matrix.shard }}-diagnostics
+          path: frontend/diagnostics/
+          retention-days: 7
 
   codex:
     uses: abhi1693/actions/.github/workflows/node-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
@@ -150,7 +200,7 @@ jobs:
 
   sonarqube:
     name: SonarQube
-    needs: [backend, frontend, browser]
+    needs: [backend, frontend, workspace, browser]
     # GitHub does not issue OIDC tokens for fork pull requests.
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
@@ -179,6 +229,11 @@ jobs:
         with:
           name: compiled-workspace
           path: reports
+      - name: Download workspace coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: workspace-coverage
+          path: reports
       - name: Download browser coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -196,7 +251,7 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
 
   validation:
-    needs: [backend, typing, frontend, codex, infrastructure, browser, security, sonarqube]
+    needs: [backend, typing, frontend, workspace, codex, infrastructure, browser, security, sonarqube]
     if: always()
     runs-on: ubuntu-24.04
     steps:

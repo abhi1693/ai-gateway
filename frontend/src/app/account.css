@@ -176,6 +176,12 @@
 .activity-metric dd span {
   min-width: 0;
 }
+.activity-metric .activity-metric-note {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: normal;
+  letter-spacing: normal;
+}
 .activity-metric .spark {
   width: 37%;
   min-width: 0;

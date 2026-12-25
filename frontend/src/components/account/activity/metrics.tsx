@@ -28,11 +28,13 @@ export function Metrics({ data }: Readonly<{ data: ActivityReport }>) {
           <span>{value == null ? "—" : display(value)}</span>
           <Sparkline values={data.trend.map(read)} />
         </dd>
-        <small>
-          {change != null
-            ? sign + change + "% vs. previous"
-            : (hint ?? missing)}
-        </small>
+        <dd className="activity-metric-note">
+          <small>
+            {change != null
+              ? sign + change + "% vs. previous"
+              : (hint ?? missing)}
+          </small>
+        </dd>
       </div>
     );
   }

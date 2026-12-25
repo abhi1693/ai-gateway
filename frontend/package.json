@@ -9,9 +9,12 @@
     "ci:generate": "PYTHONPATH=../backend uv run --project ../backend --locked python ../backend/export_openapi.py && npm run generate",
     "ci:test": "bash ../.github/scripts/test-frontend-unit.sh",
     "ci:build": "bash ../.github/scripts/build-frontend.sh",
+    "ci:lighthouse": "node tests/lighthouse.cjs",
+    "lighthouse": "node tests/lighthouse.cjs",
+    "test:lighthouse-url": "node tests/lighthouse-url.cjs",
     "typecheck": "tsc --noEmit",
     "gallery": "node tests/gallery.mjs",
-    "test:workspace": "node tests/workspace.cjs"
+    "test:workspace": "playwright test tests/workspace.spec.cjs"
   },
   "dependencies": {
     "@assistant-ui/react": "0.15.44",
@@ -29,6 +32,8 @@
   "devDependencies": {
     "@bcoe/v8-coverage": "1.0.2",
     "@jridgewell/trace-mapping": "0.3.31",
+    "@lhci/cli": "0.18.0",
+    "@playwright/test": "1.66.1",
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
@@ -37,6 +42,7 @@
     "orval": "8.54.0",
     "playwright": "1.66.1",
     "prettier": "3.10.3",
+    "puppeteer": "26.3.0",
     "typescript": "7.1.2"
   }
 }
