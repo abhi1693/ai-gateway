@@ -6,9 +6,9 @@ import {
   type ResponsePolicy,
   type WorkspaceInfo,
 } from "@/lib/api/generated";
-import { Select } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { AliasPreview } from "./alias-preview";
 import { ConnectionSelect } from "./connection-select";
 import { Lifetime } from "./lifetime";

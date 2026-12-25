@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { comboAction, nextOption } from "../option-navigation";
-import { Input } from "./input";
+import { Input } from "../atoms/input";
 import { Check, ChevronDown, Search } from "lucide-react";
 
 export type Choice = {

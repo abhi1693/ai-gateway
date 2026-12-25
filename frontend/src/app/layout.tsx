@@ -1,5 +1,5 @@
 import { scoutUrl } from "@/components/brand";
-import { Notifications } from "@/components/notifications";
+import { Notifications } from "@/ui/organisms/notifications";
 import "./notifications.css";
 import { Queries } from "@/components/queries";
 import "@/ui/tokens.css";

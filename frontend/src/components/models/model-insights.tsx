@@ -1,14 +1,15 @@
 import { Disclosure } from "@/ui/molecules/disclosure";
 import { Rates } from "@/components/costs/rates/rates";
 import { useState } from "react";
-import { Link, Select } from "@/ui/atoms";
+import { Link } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import type { Insight } from "@/lib/api/generated";
 import { Activity, SlidersHorizontal } from "lucide-react";
 import {
   DetailList,
   DetailSection,
   type DetailItem,
-} from "@/ui/templates/detail";
+} from "@/ui/organisms/detail";
 import { imageSummary } from "@/components/image-features";
 import { display, usd, fields } from "./specifications";
 

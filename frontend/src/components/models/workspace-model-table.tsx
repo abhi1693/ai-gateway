@@ -1,4 +1,5 @@
-import { Button, Link, Select } from "@/ui/atoms";
+import { Button, Link } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { display, price } from "./specifications";
 import { href, type Model } from "@/components/workspace-models";
 import { RefreshCw } from "lucide-react";

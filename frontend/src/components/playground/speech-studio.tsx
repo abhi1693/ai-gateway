@@ -1,8 +1,9 @@
 import { captionSource } from "./captions";
-import { notifyError } from "@/components/notifications";
+import { notifyError } from "@/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, AudioLines, Download } from "lucide-react";
-import { Button, Icon, Input, Select, Textarea } from "@/ui/atoms";
+import { Button, Icon, Input, Textarea } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import { sendPlaygroundSpeech, type SpeechInput } from "@/lib/api/generated";
 import type { Context } from "@/components/workspace/context";

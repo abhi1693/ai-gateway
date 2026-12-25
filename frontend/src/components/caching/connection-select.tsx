@@ -1,4 +1,4 @@
-import { Select } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import type { WorkspaceCaching } from "@/lib/api/generated";
 import { connectionName } from "./policy";

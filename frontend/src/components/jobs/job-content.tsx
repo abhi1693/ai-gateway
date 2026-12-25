@@ -13,7 +13,7 @@ import { ApiError } from "@/lib/api/request";
 import { Button, Icon, Link } from "@/ui/atoms";
 import { CopyField } from "@/ui/molecules/fields";
 import type { Context } from "@/components/workspace/context";
-import { DetailList } from "@/ui/templates/detail";
+import { DetailList } from "@/ui/organisms/detail";
 import { Missing } from "@/components/resources/missing";
 import { traceLink } from "@/components/monitoring/links";
 import { date } from "@/components/monitoring/format";

@@ -2,7 +2,7 @@
 
 import { fieldText } from "@/lib/field-value";
 import { tidy, quotaWindow } from "./amount";
-import { confirmed } from "@/components/notifications";
+import { confirmed } from "@/ui/feedback";
 
 import {
   subscriptionAccounts,
@@ -24,7 +24,8 @@ import {
   type BudgetStatus,
   type CostControls,
 } from "@/lib/api/generated";
-import { Form, Button, Icon, Input, Select } from "@/ui/atoms";
+import { Form, Button, Icon, Input } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import { useRefreshCosts, type Scope } from "@/components/costs/shared";
 import { Warning } from "@/components/costs/warning";

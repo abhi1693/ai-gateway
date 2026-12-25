@@ -1,7 +1,7 @@
 "use client";
 
 import { WorkspaceFilter } from "@/components/workspace/workspace-filter";
-import { Select } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import type {
   GetAccountActivityParams as Filters,
   AccountInfo,

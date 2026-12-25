@@ -2,7 +2,8 @@
 
 import { Disclosure } from "@/ui/molecules/disclosure";
 import { useState } from "react";
-import { Link, Select } from "@/ui/atoms";
+import { Link } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Table } from "@/ui/organisms/table";
 import { ProviderIcon } from "@/components/providers/provider-icon";
 import { groupHref, providerGroups } from "@/components/providers/directory";

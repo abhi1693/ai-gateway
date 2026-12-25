@@ -1,4 +1,4 @@
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 import { ApiError } from "@/lib/api/request";
 import { Link } from "@/ui/atoms";
 import { problem } from "@/components/inference";

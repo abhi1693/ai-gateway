@@ -1,5 +1,6 @@
 import { Checkbox } from "@/ui/molecules/fields";
-import { Input, Label, Select } from "@/ui/atoms";
+import { Input, Label } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import type { Context } from "@/components/workspace/context";
 import type { EditorProps } from "./controls";
 

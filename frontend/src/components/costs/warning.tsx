@@ -1,5 +1,5 @@
 "use client";
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 
 export function Warning({ error }: Readonly<{ error: unknown }>) {
   if (!error) return null;

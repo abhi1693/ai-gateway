@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { type Price, PriceMedium } from "@/lib/api/generated";
-import { Fieldset, IconButton, Input, Label, Select } from "@/ui/atoms";
+import { Fieldset, Input, Label } from "@/ui/atoms";
+import { IconButton, Select } from "@/ui/molecules";
 import { format, units } from "@/components/registry/format";
 import type { Medium, Unit, Direction } from "./pricing";
 

@@ -5,7 +5,7 @@ import { OutcomeTable } from "./outcome-table";
 import { traceLink } from "@/components/monitoring/links";
 import { Link } from "@/ui/atoms";
 import type { Report } from "@/lib/api/generated";
-import { DetailList } from "@/ui/templates/detail";
+import { DetailList } from "@/ui/organisms/detail";
 import { Table } from "@/ui/organisms/table";
 import { usd } from "@/components/monitoring/format";
 import { time, number, ms } from "./format";

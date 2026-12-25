@@ -1,4 +1,5 @@
-import { Label, Select } from "@/ui/atoms";
+import { Label } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import type { EditorProps } from "./controls";
 import { aliasStatus } from "./graph";
 

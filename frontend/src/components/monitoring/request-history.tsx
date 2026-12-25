@@ -13,7 +13,8 @@ import { controlsFor, useActivity } from "./report";
 import { TraceBody } from "./trace-body";
 import { visit } from "@/lib/navigation";
 import { ArrowRight, ArrowLeft, X, SlidersHorizontal } from "lucide-react";
-import { Icon, IconButton, Link } from "@/ui/atoms";
+import { Icon, Link } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import {
   getListWorkspaceLogsQueryOptions,
   getListAccountLogsQueryOptions,

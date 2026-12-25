@@ -1,7 +1,7 @@
 "use client";
 
 import { visit } from "@/lib/navigation";
-import { DetailHeader } from "@/ui/templates/detail";
+import { DetailHeader } from "@/ui/organisms/detail";
 import { Button } from "@/ui/atoms";
 import { ProviderIcon } from "./provider-icon";
 import { ProviderForm } from "./provider-form";

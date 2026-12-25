@@ -2,7 +2,7 @@
 
 import { ShieldCheck } from "lucide-react";
 import type { FeatureFlags } from "@/lib/api/generated";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { FeatureFields } from "@/components/features/feature-fields";
 import type { Context } from "@/components/workspace/context";
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { fieldText } from "@/lib/field-value";
-import { confirmed } from "@/components/notifications";
+import { confirmed } from "@/ui/feedback";
 
 import { AmountField } from "@/components/costs/amount-field";
 import { useState } from "react";
@@ -13,7 +13,8 @@ import {
   type CostControls,
   type Statement,
 } from "@/lib/api/generated";
-import { Form, Button, Input, Select } from "@/ui/atoms";
+import { Form, Button, Input } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Confirm } from "@/ui/organisms/confirm";
 import { Field } from "@/ui/molecules/fields";
 import { Table } from "@/ui/organisms/table";

@@ -3,7 +3,8 @@
 import { requestLink } from "@/components/monitoring/links";
 import { useState } from "react";
 import { poll } from "@/lib/api/polling";
-import { Label, Link, Select } from "@/ui/atoms";
+import { Label, Link } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { useGetAliasReport } from "@/lib/api/generated";
 import type { Context } from "@/components/workspace/context";
 import { MetricsView } from "./metrics-view";

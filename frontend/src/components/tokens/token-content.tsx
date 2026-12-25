@@ -10,7 +10,7 @@ import { KeyRound, Pause, Play, RefreshCw } from "lucide-react";
 import { Table } from "@/ui/organisms/table";
 import { Confirm } from "@/ui/organisms/confirm";
 import { Edit } from "@/components/resources/edit";
-import { DetailList } from "@/ui/templates/detail";
+import { DetailList } from "@/ui/organisms/detail";
 import { Missing } from "@/components/resources/missing";
 import { recordId, type View } from "@/components/resources/records";
 import { Panel } from "@/components/workspace/panel";

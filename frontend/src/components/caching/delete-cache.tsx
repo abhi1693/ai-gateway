@@ -9,7 +9,8 @@ import {
   type WorkspaceCaching,
 } from "@/lib/api/generated";
 import { replacePage } from "@/lib/navigation";
-import { Button, Link, Select } from "@/ui/atoms";
+import { Button, Link } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import { Dialog } from "@/ui/organisms/dialog";
 import { aliasHref } from "./policy";

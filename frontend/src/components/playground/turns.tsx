@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { IconLink } from "@/ui/atoms";
+import { IconLink } from "@/ui/molecules";
 import type { ChatDetail } from "@/lib/api/generated";
 import { chatURL } from "./model";
 

@@ -1,5 +1,6 @@
 import { CheckCheck, X } from "lucide-react";
-import { Button, Icon, IconButton, Textarea } from "@/ui/atoms";
+import { Button, Icon, Textarea } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import type { ChatDetail } from "@/lib/api/generated";
 import type { Payload } from "@/components/playground/model";

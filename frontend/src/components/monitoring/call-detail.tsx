@@ -7,7 +7,7 @@ import type { Context, AccountContext } from "@/components/workspace/context";
 import { getConnections, href } from "@/components/providers/connections";
 import { modelKey } from "@/components/model-link";
 import { label, ms, number, usd } from "./format";
-import { DetailList } from "@/ui/templates/detail";
+import { DetailList } from "@/ui/organisms/detail";
 
 export function CallDetail({
   item: c,

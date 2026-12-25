@@ -1,11 +1,12 @@
 "use client";
-import { notifyError } from "@/components/notifications";
+import { notifyError } from "@/ui/feedback";
 
 import { useEffect, useMemo } from "react";
 import { KeyRound, PanelsTopLeft, Pencil, Star, Trash2 } from "lucide-react";
 import { useSetDefaultWorkspace } from "@/lib/api/generated";
 import { workspaceHref } from "@/lib/navigation";
-import { Badge, Icon, IconButton, Link } from "@/ui/atoms";
+import { Badge, Icon, Link } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import { Table } from "@/ui/organisms/table";
 import type { AccountContext } from "@/components/workspace/context";
 import { useCosts, useControls } from "@/components/costs/shared";

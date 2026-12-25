@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
-import { Button, Icon, Label, Select, Textarea } from "@/ui/atoms";
+import { Button, Icon, Label, Textarea } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Checkbox } from "@/ui/molecules/fields";
 import type { Alias, Catalog } from "@/lib/api/generated";
 import { Checks } from "./checks";

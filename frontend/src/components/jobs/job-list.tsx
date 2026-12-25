@@ -11,7 +11,8 @@ import {
   type WorkspaceJob,
   type WorkspaceJobsCounts,
 } from "@/lib/api/generated";
-import { IconLink, Link, Select } from "@/ui/atoms";
+import { Link } from "@/ui/atoms";
+import { IconLink, Select } from "@/ui/molecules";
 import { TableTools } from "@/ui/molecules/table-tools";
 import { Pager } from "@/ui/organisms/pager";
 import { Table } from "@/ui/organisms/table";

@@ -1,10 +1,10 @@
 "use client";
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 
 import { poll } from "@/lib/api/polling";
 import { Activity } from "lucide-react";
 import { Link } from "@/ui/atoms";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { requestLink } from "@/components/monitoring/links";
 import { useGetProviderUsage } from "@/lib/api/generated";
 import { date } from "@/ui/date";

@@ -1,7 +1,8 @@
 import { Dialog } from "@/ui/organisms/dialog";
 import { useState } from "react";
 import { ImagePlus, RefreshCw, X } from "lucide-react";
-import { Button, IconButton, Image } from "@/ui/atoms";
+import { Button, Image } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import { FilePicker } from "@/ui/molecules/file-picker";
 import { fileSize } from "./formats";
 import type { Photo, Slot } from "./image-inputs";

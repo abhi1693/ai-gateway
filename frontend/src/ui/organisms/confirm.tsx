@@ -1,5 +1,5 @@
 "use client";
-import { notifyError } from "@/components/notifications";
+import { notifyError } from "@/ui/feedback";
 
 import { Dialog } from "@/ui/organisms/dialog";
 import { Button } from "@/ui/atoms";

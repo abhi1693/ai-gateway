@@ -1,5 +1,6 @@
 import type { AliasStrategy } from "@/lib/api/generated";
-import { Label, Select } from "@/ui/atoms";
+import { Label } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { strategies } from "./strategies";
 
 const groups = {

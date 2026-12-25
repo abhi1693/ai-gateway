@@ -19,7 +19,7 @@ import { date, label, ms, number, rating, usd } from "./format";
 import { Problem } from "./problem";
 import { Updated } from "./updated";
 import { Status } from "./status";
-import { DetailList } from "@/ui/templates/detail";
+import { DetailList } from "@/ui/organisms/detail";
 import { Timeline } from "./timeline";
 import { CallDetail } from "./call-detail";
 

@@ -1,4 +1,4 @@
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 import { CircleCheck, Plug } from "lucide-react";
 import { useTestCache, type Connection } from "@/lib/api/generated";
 import { Button } from "@/ui/atoms";

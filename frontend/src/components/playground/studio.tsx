@@ -1,7 +1,8 @@
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { Braces, PanelRight, Settings2, SquarePen, X } from "lucide-react";
-import { Button, Icon, IconButton, Link } from "@/ui/atoms";
+import { Button, Icon, Link } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import type { ChatDetail } from "@/lib/api/generated";
 import type { Context } from "@/components/workspace/context";
 import { savedPhoto } from "@/components/media/image-inputs";

@@ -1,5 +1,5 @@
 "use client";
-import { notifyError } from "@/components/notifications";
+import { notifyError } from "@/ui/feedback";
 import { Link, Button } from "@/ui/atoms";
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";

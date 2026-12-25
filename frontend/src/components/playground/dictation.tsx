@@ -1,7 +1,8 @@
-import { notifyError } from "@/components/notifications";
+import { notifyError } from "@/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import { Mic, Square, X } from "lucide-react";
-import { Button, IconButton } from "@/ui/atoms";
+import { Button } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import {
   listPlaygroundTargets,
   sendPlaygroundTranscription,

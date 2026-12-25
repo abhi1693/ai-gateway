@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Gauge } from "lucide-react";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import type { Quota } from "@/lib/api/generated";
 import { date } from "@/ui/date";
 import { Limit } from "./limit";

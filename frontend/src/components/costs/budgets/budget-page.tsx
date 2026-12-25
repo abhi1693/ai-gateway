@@ -1,6 +1,6 @@
 "use client";
 
-import { confirmed } from "@/components/notifications";
+import { confirmed } from "@/ui/feedback";
 
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -10,10 +10,11 @@ import {
   deleteWorkspaceBudget,
   type BudgetStatus,
 } from "@/lib/api/generated";
-import { Button, Icon, IconButton, Link } from "@/ui/atoms";
+import { Button, Icon, Link } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import { Confirm } from "@/ui/organisms/confirm";
 import { Table } from "@/ui/organisms/table";
-import { PageHeader } from "@/ui/templates/page-header";
+import { PageHeader } from "@/ui/organisms/page-header";
 import {
   usd,
   useRefreshCosts,

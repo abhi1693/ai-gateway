@@ -5,7 +5,7 @@ import {
   readCircuit,
 } from "@/components/providers/circuit-settings";
 import { Check, Minus, ShieldCheck, Workflow } from "lucide-react";
-import { DetailList, DetailSection } from "@/ui/templates/detail";
+import { DetailList, DetailSection } from "@/ui/organisms/detail";
 import { Form, Button, Icon } from "@/ui/atoms";
 import { useSaveFeatures, type FeatureFlags } from "@/lib/api/generated";
 import { Panel } from "@/components/workspace/panel";

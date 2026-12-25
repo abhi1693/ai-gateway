@@ -1,4 +1,4 @@
-import { confirmed } from "@/components/notifications";
+import { confirmed } from "@/ui/feedback";
 import { CircleStop } from "lucide-react";
 import {
   type WorkspaceJob,

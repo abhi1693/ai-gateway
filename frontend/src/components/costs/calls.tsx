@@ -9,7 +9,8 @@ import {
   type CallCost,
 } from "@/lib/api/generated";
 import { poll } from "@/lib/api/polling";
-import { Button, Link, Select } from "@/ui/atoms";
+import { Button, Link } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Pager } from "@/ui/organisms/pager";
 import { Table } from "@/ui/organisms/table";
 import { traceLink } from "@/components/monitoring/links";

@@ -1,7 +1,7 @@
 "use client";
 
 import { fieldText } from "@/lib/field-value";
-import { confirmed } from "@/components/notifications";
+import { confirmed } from "@/ui/feedback";
 
 import { AmountField } from "@/components/costs/amount-field";
 import { useState } from "react";
@@ -12,7 +12,8 @@ import {
   type Correction,
   type Evidence,
 } from "@/lib/api/generated";
-import { Form, Button, Select, Textarea } from "@/ui/atoms";
+import { Form, Button, Textarea } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import { label } from "@/components/monitoring/format";
 import { amountPattern, usd, useRefreshCosts, type Scope } from "./shared";

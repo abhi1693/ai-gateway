@@ -1,4 +1,5 @@
-import { Label, Select } from "@/ui/atoms";
+import { Label } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 
 const levels = [
   "none",

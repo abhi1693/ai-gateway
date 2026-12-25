@@ -1,5 +1,5 @@
 "use client";
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 
 import { CheckCircle2, Plug } from "lucide-react";
 import { Button } from "@/ui/atoms";

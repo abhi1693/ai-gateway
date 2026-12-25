@@ -1,11 +1,11 @@
 "use client";
 
-import { confirmed, notifyError } from "@/components/notifications";
+import { confirmed, notifyError } from "@/ui/feedback";
 import { references } from "@/components/aliases/graph";
 import { AliasLinks } from "@/components/aliases/alias-links";
 import { Summary as CostSummary } from "@/components/costs/summary";
 import { replacePage, scopedHref } from "@/lib/navigation";
-import { DetailHeader, DetailList, DetailSection } from "@/ui/templates/detail";
+import { DetailHeader, DetailList, DetailSection } from "@/ui/organisms/detail";
 import { OpenPlayground } from "@/components/playground/open-playground";
 import { Link } from "@/ui/atoms";
 import { ProviderIcon } from "./provider-icon";
@@ -16,7 +16,7 @@ import {
   href,
   type Connection,
 } from "./connections";
-import { PageHeader } from "@/ui/templates/page-header";
+import { PageHeader } from "@/ui/organisms/page-header";
 import { SavedConnectionCheck } from "./saved-connection-check";
 import { ProviderModels } from "./provider-models";
 import { CopyField } from "@/ui/molecules/fields";

@@ -1,6 +1,7 @@
 import { enabledModels } from "./graph";
 import { Checkbox } from "@/ui/molecules/fields";
-import { Label, Select, Textarea } from "@/ui/atoms";
+import { Label, Textarea } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import type { Catalog } from "@/lib/api/generated";
 import type { EditorProps } from "./controls";
 

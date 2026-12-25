@@ -10,7 +10,7 @@ import {
 import type { Context } from "@/components/workspace/context";
 import type { WorkspaceCaching } from "@/lib/api/generated";
 import { Badge, Link } from "@/ui/atoms";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { Activity } from "./activity";
 import { AliasTable } from "./alias-table";
 import { DeleteCache } from "./delete-cache";

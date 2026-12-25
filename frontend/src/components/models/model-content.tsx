@@ -1,5 +1,5 @@
 "use client";
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 
 import { ModelDetail } from "./model-detail";
 import { ModelRuleForm } from "./model-rule-form";

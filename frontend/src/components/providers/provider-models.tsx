@@ -1,6 +1,6 @@
 "use client";
 import { compareIdentifiers } from "@/lib/compare";
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 
 import {
   modelLimit,
@@ -11,7 +11,7 @@ import { Box } from "lucide-react";
 import { useListModels, type WorkspaceInfo } from "@/lib/api/generated";
 import { Link } from "@/ui/atoms";
 import { Table, type Column } from "@/ui/organisms/table";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { CopyField } from "@/ui/molecules/fields";
 import { href as accountHref, type Connection } from "./connections";
 import {

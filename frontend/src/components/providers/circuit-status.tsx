@@ -1,6 +1,6 @@
 import { Activity } from "lucide-react";
 import type { Health } from "@/lib/api/generated";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { Table } from "@/ui/organisms/table";
 import { date, label } from "@/components/monitoring/format";
 

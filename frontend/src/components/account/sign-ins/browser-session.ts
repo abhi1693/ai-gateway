@@ -1,5 +1,5 @@
 import { replacePage } from "@/lib/navigation";
-import { confirmed, notifyError } from "@/components/notifications";
+import { confirmed, notifyError } from "@/ui/feedback";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {

@@ -1,4 +1,4 @@
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 import { Link } from "@/ui/atoms";
 import type { ReactNode } from "react";
 import { ApiError } from "@/lib/api/request";

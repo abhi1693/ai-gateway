@@ -1,5 +1,5 @@
 import type { AccountInfo } from "@/lib/api/generated";
-import { Select } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 
 export function WorkspaceFilter({
   workspaces,

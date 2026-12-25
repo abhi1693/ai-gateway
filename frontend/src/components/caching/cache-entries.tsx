@@ -1,4 +1,4 @@
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, Rows3 } from "lucide-react";
@@ -19,7 +19,7 @@ import { TableTools } from "@/ui/molecules/table-tools";
 import { Dialog } from "@/ui/organisms/dialog";
 import { Pager } from "@/ui/organisms/pager";
 import { Table } from "@/ui/organisms/table";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { bytes } from "./policy";
 
 function SavedTime({ unix }: Readonly<{ unix: number }>) {

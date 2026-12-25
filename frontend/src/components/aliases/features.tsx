@@ -1,5 +1,6 @@
 import { Checkbox } from "@/ui/molecules/fields";
-import { Label, Select } from "@/ui/atoms";
+import { Label } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import type { Alias, Catalog } from "@/lib/api/generated";
 import { imageKeys, imageLabels } from "@/components/image-features";
 import type { EditorProps } from "./controls";

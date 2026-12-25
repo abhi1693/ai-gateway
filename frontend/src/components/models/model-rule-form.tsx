@@ -1,7 +1,8 @@
 import { fieldText } from "@/lib/field-value";
 import { visit } from "@/lib/navigation";
 import { modelKey as key } from "@/components/model-link";
-import { Form, Button, Link, Input, Select, Label } from "@/ui/atoms";
+import { Form, Button, Link, Input, Label } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { MetadataForm } from "./metadata-form";
 import { href, type Model } from "@/components/workspace-models";
 import { Features } from "@/components/features/features";

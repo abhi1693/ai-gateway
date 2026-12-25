@@ -1,5 +1,5 @@
 import type { ImageProfile } from "@/lib/api/generated";
-import { Select } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import type { ImageSettings } from "./formats";
 import { dimensions, sizeFieldLabel, sizeOption } from "./dimensions";

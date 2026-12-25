@@ -1,6 +1,7 @@
 "use client";
 
-import { Select, Label } from "@/ui/atoms";
+import { Label } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import type { FeatureFlags } from "@/lib/api/generated";
 import { labels, keys, status } from "./flags";
 

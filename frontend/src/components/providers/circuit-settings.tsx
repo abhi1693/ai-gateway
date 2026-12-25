@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { Activity } from "lucide-react";
-import { Label, Input, Select } from "@/ui/atoms";
-import { DetailSection } from "@/ui/templates/detail";
+import { Label, Input } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
+import { DetailSection } from "@/ui/organisms/detail";
 import type { CircuitBreaker } from "@/lib/api/generated";
 
 const fields = [

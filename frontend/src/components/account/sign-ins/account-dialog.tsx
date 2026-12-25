@@ -1,12 +1,13 @@
 "use client";
 
-import { confirmed } from "@/components/notifications";
+import { confirmed } from "@/ui/feedback";
 import { Dialog } from "@/ui/organisms/dialog";
 import { useRef, useState, useEffect } from "react";
 import { Check, LogOut, Pencil } from "lucide-react";
 import type { AccountInfo } from "@/lib/api/generated";
 import { SearchField } from "@/ui/molecules/fields";
-import { Button, Icon, IconButton } from "@/ui/atoms";
+import { Button, Icon } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import { name, useBrowserActions } from "./browser-session";
 import { AccountActions } from "./account-actions";
 import { AccountLabelForm } from "./account-label-form";

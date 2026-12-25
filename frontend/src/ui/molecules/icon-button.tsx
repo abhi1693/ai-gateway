@@ -1,8 +1,8 @@
 import type { ComponentProps } from "react";
 import type { LucideIcon } from "lucide-react";
-import { classes } from "./button-styles";
-import { Button } from "./button";
-import { Icon } from "./icon";
+import { classes } from "../atoms/button-styles";
+import { Button } from "../atoms/button";
+import { Icon } from "../atoms/icon";
 
 export function IconButton({
   label,

@@ -1,6 +1,6 @@
 "use client";
 
-import { confirmed, notifyError } from "@/components/notifications";
+import { confirmed, notifyError } from "@/ui/feedback";
 import {
   CircuitSettings,
   readCircuit,
@@ -10,7 +10,7 @@ import { Form, Button, Icon, Link, Input, Label } from "@/ui/atoms";
 import { useEffect, useState } from "react";
 import { ExternalLink, Link2, Plug } from "lucide-react";
 import type { Context } from "@/components/workspace/context";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { AccountName } from "./account-name";
 import { useAccountUpdate } from "./account-update";
 import { ProviderPermissions } from "./provider-permissions";

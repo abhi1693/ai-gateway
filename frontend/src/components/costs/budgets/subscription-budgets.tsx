@@ -10,7 +10,8 @@ import {
   type UsageWindow,
 } from "@/lib/api/generated";
 import { poll } from "@/lib/api/polling";
-import { Button, Form, Input, Select } from "@/ui/atoms";
+import { Button, Form, Input } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import type { Scope } from "@/components/costs/shared";
 

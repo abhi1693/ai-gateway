@@ -16,7 +16,7 @@ import {
 import { visit } from "@/lib/navigation";
 import { Form, Button, Input, Link } from "@/ui/atoms";
 import { Checkbox, Field } from "@/ui/molecules/fields";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { readFeatures } from "@/components/features/flags";
 import type { Context } from "@/components/workspace/context";
 import { groupHref } from "./directory";

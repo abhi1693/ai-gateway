@@ -1,6 +1,7 @@
 "use client";
 
-import { Icon, IconLink, Link } from "@/ui/atoms";
+import { Icon, Link } from "@/ui/atoms";
+import { IconLink } from "@/ui/molecules";
 import { Pencil } from "lucide-react";
 
 export function Edit({

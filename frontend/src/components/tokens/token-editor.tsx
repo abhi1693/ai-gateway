@@ -3,7 +3,8 @@
 import { fieldText } from "@/lib/field-value";
 import { compareIdentifiers } from "@/lib/compare";
 import { Checkbox } from "@/ui/molecules/fields";
-import { Form, Fieldset, Button, Link, Input, Select, Label } from "@/ui/atoms";
+import { Form, Fieldset, Button, Link, Input, Label } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { useState } from "react";
 import { Panel } from "@/components/workspace/panel";
 import type { Context } from "@/components/workspace/context";

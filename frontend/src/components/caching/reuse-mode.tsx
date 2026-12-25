@@ -1,5 +1,5 @@
 import type { Defaults } from "@/lib/api/generated";
-import { Select } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import { modes } from "./policy";
 

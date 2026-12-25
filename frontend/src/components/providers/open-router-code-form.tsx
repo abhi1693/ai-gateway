@@ -1,7 +1,7 @@
 "use client";
 
 import { fieldText } from "@/lib/field-value";
-import { confirmed } from "@/components/notifications";
+import { confirmed } from "@/ui/feedback";
 import { visit } from "@/lib/navigation";
 import { Form, Button, Link, Input, Label } from "@/ui/atoms";
 import { useState } from "react";

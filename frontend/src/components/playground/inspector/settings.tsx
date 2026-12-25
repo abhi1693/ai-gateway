@@ -1,6 +1,7 @@
 import { Disclosure } from "@/ui/molecules/disclosure";
 import { RotateCcw } from "lucide-react";
-import { Button, Icon, Input, Select, Textarea } from "@/ui/atoms";
+import { Button, Icon, Input, Textarea } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Checkbox, Field } from "@/ui/molecules/fields";
 import { defaults } from "@/components/playground/model";
 import { canStream } from "@/components/playground/request";

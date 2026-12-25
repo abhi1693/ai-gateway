@@ -5,7 +5,7 @@ import type {
   WorkspaceInfo,
 } from "@/lib/api/generated";
 import { Badge, Link } from "@/ui/atoms";
-import { DetailList, DetailSection } from "@/ui/templates/detail";
+import { DetailList, DetailSection } from "@/ui/organisms/detail";
 import { connectionName, describe, duration, modes, summarize } from "./policy";
 
 export function AliasPreview({

@@ -2,7 +2,7 @@ import { Pencil, Route } from "lucide-react";
 import type { Context } from "@/components/workspace/context";
 import type { WorkspaceCaching } from "@/lib/api/generated";
 import { Badge, Link } from "@/ui/atoms";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { Table } from "@/ui/organisms/table";
 import { ClearCache } from "./clear-cache";
 import {

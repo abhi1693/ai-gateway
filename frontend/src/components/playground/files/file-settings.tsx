@@ -1,4 +1,5 @@
-import { Input, Select } from "@/ui/atoms";
+import { Input } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import { mode } from "@/components/media/formats";
 import { ImageOptions } from "@/components/media/image-options";

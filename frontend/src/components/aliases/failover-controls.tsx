@@ -1,5 +1,6 @@
 import type { Alias } from "@/lib/api/generated";
-import { Fieldset, Label, Select } from "@/ui/atoms";
+import { Fieldset, Label } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Checkbox } from "@/ui/molecules/fields";
 import { automaticFailover, failoverMode } from "./policy";
 import type { EditorProps } from "./controls";

@@ -1,14 +1,7 @@
 import { ArrowDown, ArrowUp, GripVertical, Trash2 } from "lucide-react";
 import type { AliasStrategy, AliasTarget } from "@/lib/api/generated";
-import {
-  Fieldset,
-  Icon,
-  IconButton,
-  Input,
-  Label,
-  Link,
-  Select,
-} from "@/ui/atoms";
+import { Fieldset, Icon, Input, Label, Link } from "@/ui/atoms";
+import { IconButton, Select } from "@/ui/molecules";
 import { Checkbox } from "@/ui/molecules/fields";
 import { Effort } from "./effort";
 import { modelsFor, role } from "./graph";

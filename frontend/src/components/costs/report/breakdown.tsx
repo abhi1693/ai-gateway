@@ -1,6 +1,7 @@
 "use client";
 
-import { Button, Select } from "@/ui/atoms";
+import { Button } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Table } from "@/ui/organisms/table";
 import { UsageChart } from "@/ui/organisms/usage-chart";
 import type { CostReport, SpendingGroup } from "@/lib/api/generated";

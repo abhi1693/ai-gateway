@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { confirmed, notifyError, ErrorToast } from "@/components/notifications";
-import { PageHeader } from "@/ui/templates/page-header";
+import { confirmed, notifyError } from "@/ui/feedback";
+import { ErrorToast } from "@/ui/organisms/notifications";
+import { PageHeader } from "@/ui/organisms/page-header";
 import { WorkspaceLayout } from "@/ui/templates/workspace-layout";
 import { Button, Link } from "@/ui/atoms";
 import {

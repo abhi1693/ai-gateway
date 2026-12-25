@@ -3,7 +3,8 @@
 import { MessagePrimitive } from "@assistant-ui/react";
 import { FileText, Pencil, Repeat2, RotateCcw } from "lucide-react";
 import { BrandMark } from "@/components/brand";
-import { Button, Icon, IconButton } from "@/ui/atoms";
+import { Button, Icon } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import { CopyButton } from "@/ui/molecules/fields";
 import { Files } from "@/components/media/files";
 import type { Line } from "@/components/playground/model";

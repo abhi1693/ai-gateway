@@ -1,5 +1,5 @@
 "use client";
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 
 import { Database, Plus } from "lucide-react";
 import { Missing } from "@/components/resources/missing";
@@ -9,8 +9,8 @@ import type { Context } from "@/components/workspace/context";
 import { useGetWorkspaceCaching } from "@/lib/api/generated";
 import { poll } from "@/lib/api/polling";
 import { Link } from "@/ui/atoms";
-import { DetailHeader } from "@/ui/templates/detail";
-import { PageHeader } from "@/ui/templates/page-header";
+import { DetailHeader } from "@/ui/organisms/detail";
+import { PageHeader } from "@/ui/organisms/page-header";
 import { DefaultsForm } from "./defaults-form";
 import { ConnectionForm } from "./connection-form";
 import { ConnectionDetail } from "./connection-detail";

@@ -1,11 +1,11 @@
 "use client";
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 
 import { Box } from "lucide-react";
 import { useGetModelRegistry, type WorkspaceInfo } from "@/lib/api/generated";
 import { Link } from "@/ui/atoms";
 import { Table } from "@/ui/organisms/table";
-import { DetailSection } from "@/ui/templates/detail";
+import { DetailSection } from "@/ui/organisms/detail";
 import { operations, page, distinct } from "@/components/registry/format";
 import { paths } from "@/components/registry/filters";
 

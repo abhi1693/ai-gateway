@@ -1,5 +1,5 @@
 "use client";
-import { Notifications } from "@/components/notifications";
+import { Notifications } from "@/ui/organisms/notifications";
 
 import {
   useId,
@@ -9,7 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { X } from "lucide-react";
-import { IconButton } from "../atoms";
+import { IconButton } from "../molecules";
 
 type DialogProps = {
   children: ReactNode;

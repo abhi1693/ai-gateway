@@ -16,7 +16,7 @@ import {
 } from "@/lib/api/generated";
 import { visit } from "@/lib/navigation";
 import { Button, Form, Link } from "@/ui/atoms";
-import { DetailList, DetailSection } from "@/ui/templates/detail";
+import { DetailList, DetailSection } from "@/ui/organisms/detail";
 import { ConnectionSelect } from "./connection-select";
 import { Lifetime } from "./lifetime";
 import { PolicyChoice } from "./policy-choice";

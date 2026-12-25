@@ -1,5 +1,6 @@
 import { FileText, Paperclip, X } from "lucide-react";
-import { Icon, IconButton } from "@/ui/atoms";
+import { Icon } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import { FilePicker } from "@/ui/molecules/file-picker";
 import { documents, extension, fileSize, fileTypes } from "./formats";
 

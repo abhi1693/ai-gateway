@@ -1,5 +1,6 @@
 import { Globe } from "lucide-react";
-import { Button, Icon, Select } from "@/ui/atoms";
+import { Button, Icon } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Attachments } from "@/components/media/attachments";
 import { documents, media } from "@/components/media/formats";
 import type { MediaProps } from "./inputs";

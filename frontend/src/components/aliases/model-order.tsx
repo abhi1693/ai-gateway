@@ -1,7 +1,8 @@
 "use client";
 
 import { ArrowUp, X } from "lucide-react";
-import { IconButton, Label, Select } from "@/ui/atoms";
+import { Label } from "@/ui/atoms";
+import { IconButton, Select } from "@/ui/molecules";
 
 export function ModelOrder({
   id,

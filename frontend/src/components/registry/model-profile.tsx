@@ -1,7 +1,7 @@
 "use client";
 
 import { Summary as CostSummary } from "@/components/costs/summary";
-import { DetailHeader } from "@/ui/templates/detail";
+import { DetailHeader } from "@/ui/organisms/detail";
 import { Link } from "@/ui/atoms";
 import { ModelIcon, ProviderIcon } from "@/components/providers/provider-icon";
 import {

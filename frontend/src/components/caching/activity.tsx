@@ -1,7 +1,7 @@
 import { Activity as Chart } from "lucide-react";
 import type { ConnectionInfo } from "@/lib/api/generated";
 import { Disclosure } from "@/ui/molecules/disclosure";
-import { DetailList, DetailSection } from "@/ui/templates/detail";
+import { DetailList, DetailSection } from "@/ui/organisms/detail";
 
 const format = (n: number) => n.toLocaleString("en-US");
 const money = new Intl.NumberFormat("en-US", {

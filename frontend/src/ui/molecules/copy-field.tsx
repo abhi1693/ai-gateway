@@ -3,7 +3,8 @@
 import { useCopy } from "./use-copy";
 import { useRef, type ReactNode } from "react";
 import { Copy, Check } from "lucide-react";
-import { Button, Icon, IconButton, Input, Label, Textarea } from "@/ui/atoms";
+import { Button, Icon, Input, Label, Textarea } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 
 export function CopyField({
   label,

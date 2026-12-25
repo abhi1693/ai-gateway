@@ -1,24 +1,16 @@
-import { Notifications } from "@/components/notifications";
+import { Notifications } from "@/ui/organisms/notifications";
 import "@/app/notifications.css";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { Box, Database, Plus, Plug, Layers, KeyRound } from "lucide-react";
 import { Brand } from "@/components/brand";
-import {
-  Badge,
-  Combobox,
-  Button,
-  Icon,
-  Input,
-  Label,
-  Progress,
-  Select,
-} from "@/ui/atoms";
+import { Badge, Button, Icon, Input, Label, Progress } from "@/ui/atoms";
+import { Combobox, Select } from "@/ui/molecules";
 import { Checkbox, CopyField, Field } from "@/ui/molecules/fields";
 import { Table } from "@/ui/organisms/table";
 import { Confirm } from "@/ui/organisms/confirm";
 import { WorkspaceLayout } from "@/ui/templates/workspace-layout";
-import { PageHeader } from "@/ui/templates/page-header";
+import { PageHeader } from "@/ui/organisms/page-header";
 import "@/ui/tokens.css";
 import "@/app/globals.css";
 import "@/ui/controls.css";

@@ -10,7 +10,7 @@ import {
 import { visit } from "@/lib/navigation";
 import { Button, Form, Input, Link } from "@/ui/atoms";
 import { Checkbox, Field } from "@/ui/molecules/fields";
-import { DetailList, DetailSection } from "@/ui/templates/detail";
+import { DetailList, DetailSection } from "@/ui/organisms/detail";
 import { bytes, cacheHref, KiB } from "./policy";
 import { TestCache } from "./test-cache";
 

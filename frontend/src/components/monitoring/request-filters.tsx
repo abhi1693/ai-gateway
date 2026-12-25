@@ -1,10 +1,11 @@
 "use client";
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 
 import { Disclosure } from "@/ui/molecules/disclosure";
 import { useQuery } from "@tanstack/react-query";
 import { visit, scopedHref } from "@/lib/navigation";
-import { Form, Button, Input, Label, Link, Select } from "@/ui/atoms";
+import { Form, Button, Input, Label, Link } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import {
   getGetAccountLogChoicesQueryOptions,
   getGetWorkspaceLogChoicesQueryOptions,

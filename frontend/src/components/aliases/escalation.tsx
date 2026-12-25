@@ -1,5 +1,6 @@
 import { Checkbox } from "@/ui/molecules/fields";
-import { Fieldset, Label, Select } from "@/ui/atoms";
+import { Fieldset, Label } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import type { EditorProps, Failure } from "./controls";
 
 const failures: Record<Failure, string> = {

@@ -1,6 +1,6 @@
 "use client";
 
-import { DetailList } from "@/ui/templates/detail";
+import { DetailList } from "@/ui/organisms/detail";
 import { Disclosure } from "@/ui/molecules/disclosure";
 import type { Spend } from "@/lib/api/generated";
 import { number, ms } from "@/components/monitoring/format";

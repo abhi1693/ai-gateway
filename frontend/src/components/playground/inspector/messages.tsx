@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
-import { Button, Icon, IconButton, Select, Textarea } from "@/ui/atoms";
+import { Button, Icon, Textarea } from "@/ui/atoms";
+import { IconButton, Select } from "@/ui/molecules";
 import { line, type Line, type Role } from "@/components/playground/model";
 import type { MessagesProps } from "./options";
 

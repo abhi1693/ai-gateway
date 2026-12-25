@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
 import { ArrowLeft, X, type LucideIcon } from "lucide-react";
-import { Icon, IconButton, Link } from "../atoms";
-import {
-  WorkspaceSwitcher,
-  type WorkspaceChoice,
-} from "../organisms/workspace-switcher";
+import { Icon, Link } from "../atoms";
+import { IconButton } from "../molecules";
+import { WorkspaceSwitcher, type WorkspaceChoice } from "./workspace-switcher";
 
 export type Destination = readonly [string, string, LucideIcon];
 export type SidebarProps = {

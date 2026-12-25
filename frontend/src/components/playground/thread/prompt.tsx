@@ -3,7 +3,7 @@
 import { ComposerPrimitive, useAui } from "@assistant-ui/react";
 import { ArrowUp, Square } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
-import { IconButton } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import type { PromptProps } from "./messages";
 
 export function Prompt({

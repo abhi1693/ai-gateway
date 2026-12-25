@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
-import { Button, Input, Label, Select, Icon } from "@/ui/atoms";
+import { Button, Input, Label, Icon } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import type { Check } from "@/lib/api/generated";
 
 const operators: Record<Check["operator"], string> = {

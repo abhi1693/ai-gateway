@@ -3,7 +3,7 @@ import { AliasLinks } from "@/components/aliases/alias-links";
 import { Summary as CostSummary } from "@/components/costs/summary";
 import { requestLink } from "@/components/monitoring/links";
 import { OpenPlayground } from "@/components/playground/open-playground";
-import { DetailHeader, DetailSection, DetailList } from "@/ui/templates/detail";
+import { DetailHeader, DetailSection, DetailList } from "@/ui/organisms/detail";
 import {
   getConnections,
   href as accountHref,

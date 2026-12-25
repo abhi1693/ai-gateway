@@ -1,4 +1,4 @@
-import { DetailList } from "@/ui/templates/detail";
+import { DetailList } from "@/ui/organisms/detail";
 import type { FailoverMetrics as Metrics } from "@/lib/api/generated";
 import { label, ms, number, usd } from "@/components/monitoring/format";
 

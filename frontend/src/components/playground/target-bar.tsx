@@ -1,6 +1,7 @@
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 import { KeyRound, Mic, Layers, Plug, Route, X } from "lucide-react";
-import { Button, Combobox, Icon, Link, Select } from "@/ui/atoms";
+import { Button, Icon, Link } from "@/ui/atoms";
+import { Combobox, Select } from "@/ui/molecules";
 import type { Targets } from "./targets";
 
 import type { useDictation } from "./dictation";

@@ -8,7 +8,8 @@ import {
   useGetWorkspaceJobResult,
   type WorkspaceJob,
 } from "@/lib/api/generated";
-import { Button, Icon, Link, Select } from "@/ui/atoms";
+import { Button, Icon, Link } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { CopyField } from "@/ui/molecules/fields";
 import type { Context } from "@/components/workspace/context";
 import { JobError } from "./job-error";

@@ -1,8 +1,8 @@
 import type { ComponentProps } from "react";
 import type { LucideIcon } from "lucide-react";
-import { classes } from "./button-styles";
-import { Icon } from "./icon";
-import { Link } from "./link";
+import { classes } from "../atoms/button-styles";
+import { Icon } from "../atoms/icon";
+import { Link } from "../atoms/link";
 
 export function IconLink({
   icon,

@@ -1,6 +1,6 @@
 "use client";
 import { compareIdentifiers } from "@/lib/compare";
-import { ErrorToast } from "@/components/notifications";
+import { ErrorToast } from "@/ui/organisms/notifications";
 
 import { useLayoutEffect, useState } from "react";
 import {

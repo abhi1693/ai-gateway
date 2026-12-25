@@ -1,9 +1,10 @@
-import { confirmed } from "@/components/notifications";
+import { confirmed } from "@/ui/feedback";
 import { visit } from "@/lib/navigation";
 import { useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { useRestartWorkspaceJob } from "@/lib/api/generated";
-import { Icon, Label, Link, Select } from "@/ui/atoms";
+import { Icon, Label, Link } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { Confirm } from "@/ui/organisms/confirm";
 import { availableTokens, newKey, problem } from "@/components/inference";
 import type { JobProps } from "./shared";

@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { Plug } from "lucide-react";
 import type { WorkspaceInfo } from "@/lib/api/generated";
 import { Link } from "@/ui/atoms";
-import { DetailHeader, DetailSection } from "@/ui/templates/detail";
+import { DetailHeader, DetailSection } from "@/ui/organisms/detail";
 import { ProviderModels } from "./provider-models";
 import { PublishedModels } from "./published-models";
 import { Table } from "@/ui/organisms/table";

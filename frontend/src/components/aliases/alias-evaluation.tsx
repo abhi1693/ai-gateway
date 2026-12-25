@@ -1,10 +1,12 @@
 "use client";
-import { notifyError, ErrorToast } from "@/components/notifications";
+import { notifyError } from "@/ui/feedback";
+import { ErrorToast } from "@/ui/organisms/notifications";
 
 import { EvaluationResults } from "./evaluation-results";
 import { Checkbox } from "@/ui/molecules/fields";
 import { useEffect, useRef, useState } from "react";
-import { Form, Button, Input, Label, Select, Textarea } from "@/ui/atoms";
+import { Form, Button, Input, Label, Textarea } from "@/ui/atoms";
+import { Select } from "@/ui/molecules";
 import { useEvaluateAlias, type Trial } from "@/lib/api/generated";
 import { useTargetCatalog } from "@/components/inference";
 import type { Context } from "@/components/workspace/context";

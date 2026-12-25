@@ -5,7 +5,7 @@ import {
   type WorkspaceCaching,
 } from "@/lib/api/generated";
 import { Badge, Link } from "@/ui/atoms";
-import { DetailHeader, DetailList, DetailSection } from "@/ui/templates/detail";
+import { DetailHeader, DetailList, DetailSection } from "@/ui/organisms/detail";
 import { Activity } from "./activity";
 import { CacheEntries } from "./cache-entries";
 import { DeleteCache } from "./delete-cache";

@@ -1,4 +1,5 @@
-import { confirmed, notifyError, ErrorToast } from "@/components/notifications";
+import { confirmed, notifyError } from "@/ui/feedback";
+import { ErrorToast } from "@/ui/organisms/notifications";
 import { Dialog } from "@/ui/organisms/dialog";
 import { useState } from "react";
 import {
@@ -8,7 +9,8 @@ import {
   Pencil,
   X,
 } from "lucide-react";
-import { Form, Button, Icon, IconButton, Input, Link } from "@/ui/atoms";
+import { Form, Button, Icon, Input, Link } from "@/ui/atoms";
+import { IconButton } from "@/ui/molecules";
 import { Confirm } from "@/ui/organisms/confirm";
 import { replacePage } from "@/lib/navigation";
 import {

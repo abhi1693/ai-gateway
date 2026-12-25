@@ -1,6 +1,6 @@
 "use client";
 
-import { DetailList } from "@/ui/templates/detail";
+import { DetailList } from "@/ui/organisms/detail";
 import type { CallCost } from "@/lib/api/generated";
 import { Link } from "@/ui/atoms";
 import { Table } from "@/ui/organisms/table";
