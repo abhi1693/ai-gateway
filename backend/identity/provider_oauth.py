@@ -661,6 +661,7 @@ def routes(
             404: missing_workspace,
             409: conflict,
             403: error_response("OpenRouter authorization is unavailable."),
+            422: error_response("The input is invalid or video is unavailable."),
         },
     )
     async def openrouter(
@@ -969,6 +970,7 @@ def routes(
         responses={
             404: expired_attempt,
             400: error_response("Grok authorization failed. Restart authorization."),
+            409: conflict,
         },
     )
     async def check(attempt: str, user: Annotated[dict[str, Any], session]) -> Progress:

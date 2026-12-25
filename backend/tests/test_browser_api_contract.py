@@ -49,6 +49,70 @@ def test_browser_transport_endpoints_are_in_generated_contract():
     for path in ("/api/workspace/costs/export", "/api/account/costs/export"):
         assert "text/csv" in paths[path]["get"]["responses"]["200"]["content"]
 
+    connection = "/api/workspace/caching/connections/{cid}"
+    for method, path in (
+        ("put", connection),
+        ("delete", connection),
+        ("post", connection + "/clear"),
+    ):
+        error = paths[path][method]["responses"]["404"]
+        assert error["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ErrorDetail"
+        }
+
+
+def test_workspace_mutations_document_configuration_and_conflict_errors():
+    app = workspace_app(
+        create_async_engine("postgresql+psycopg://"),
+        Login(
+            issuer="https://example.invalid",
+            client_id="schema",
+            origin="http://localhost:4501",
+        ),
+    )
+    paths = app.openapi()["paths"]
+    mutations = (
+        ("put", "/api/workspace/providers/{name}/video"),
+        ("put", "/api/workspace/providers/{name}/quota-budget"),
+        ("post", "/api/workspace/aliases/{name}"),
+        ("put", "/api/workspace/aliases/{name}"),
+        ("delete", "/api/workspace/aliases/{name}"),
+        ("put", "/api/workspace/features/{name}"),
+        ("post", "/api/workspace/providers/{name}"),
+        ("put", "/api/workspace/providers/{name}"),
+        ("delete", "/api/workspace/providers/{name}"),
+        ("put", "/api/workspace/providers/{name}/models"),
+        ("delete", "/api/workspace/providers/{name}/models"),
+        ("patch", "/api/workspace/tokens/{identifier}"),
+        ("delete", "/api/workspace/tokens/{identifier}"),
+    )
+    for method, path in mutations:
+        responses = paths[path][method]["responses"]
+        for status in ("400", "409"):
+            assert responses[status]["content"]["application/json"]["schema"] == {
+                "$ref": "#/components/schemas/ErrorDetail"
+            }, (method, path, status)
+
+
+def test_provider_authorization_documents_conflicts_and_invalid_preferences():
+    app = workspace_app(
+        create_async_engine("postgresql+psycopg://"),
+        Login(
+            issuer="https://example.invalid",
+            client_id="schema",
+            origin="http://localhost:4501",
+        ),
+    )
+    paths = app.openapi()["paths"]
+    for path, status in (
+        ("/api/workspace/xai/device/{attempt}", "409"),
+        ("/api/workspace/openrouter/{name}/login", "422"),
+    ):
+        error = paths[path]["post"]["responses"][status]
+        assert error["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ErrorDetail"
+        }, (path, status)
+
 
 def test_browser_contract_runtime_success_and_errors(storage):
     idp = IdP()

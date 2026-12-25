@@ -14712,6 +14712,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -14721,6 +14731,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -14790,6 +14810,16 @@
             },
             "description": "Sign in required."
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -14857,6 +14887,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -18171,6 +18211,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -18180,6 +18230,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -19662,7 +19722,7 @@
                 }
               }
             },
-            "description": "Invalid input."
+            "description": "The input is invalid or video is unavailable."
           }
         },
         "summary": "Openrouter"
@@ -20472,6 +20532,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -20481,6 +20551,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -20530,6 +20610,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -20539,6 +20629,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -20588,6 +20688,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -20597,6 +20707,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -20707,6 +20827,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -20716,6 +20846,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -20765,6 +20905,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -20774,6 +20924,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -20825,6 +20985,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -20834,6 +21004,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -20935,6 +21115,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -20944,6 +21134,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -21226,6 +21426,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -21235,6 +21445,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -21287,6 +21507,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace change is invalid."
+          },
           "401": {
             "content": {
               "application/json": {
@@ -21296,6 +21526,16 @@
               }
             },
             "description": "Sign in required."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace or connection changed."
           },
           "422": {
             "content": {
@@ -21623,6 +21863,16 @@
               }
             },
             "description": "The authorization attempt expired or was not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The workspace changed or the connection name is in use."
           },
           "422": {
             "content": {
