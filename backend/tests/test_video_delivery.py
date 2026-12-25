@@ -246,10 +246,9 @@ async def test_meter_recheck_and_dispatch():
 )
 async def test_worker_errors_are_projected(options, code):
     raw = CLIP if options else b"not a clip"
+    encoded_clip = base64.b64encode(raw).decode()
     with pytest.raises(VideoError) as exc:
-        await delivery.checked_clip(
-            base64.b64encode(raw).decode(), hosted=True, options=options
-        )
+        await delivery.checked_clip(encoded_clip, hosted=True, options=options)
     assert exc.value.code == code
 
 

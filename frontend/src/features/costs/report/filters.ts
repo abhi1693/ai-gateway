@@ -75,8 +75,8 @@ function periodFilter(q: URLSearchParams): Filters {
   const period = q.get("period");
   if (!period || !Object.hasOwn(windows, period)) return { period: "month" };
   if (period !== "custom") return { period: period as GetAccountCostsPeriod };
-  const start = Number(q.get("start")?.trim() || NaN);
-  const end = Number(q.get("end")?.trim() || NaN);
+  const start = Number(q.get("start")?.trim() || Number.NaN);
+  const end = Number(q.get("end")?.trim() || Number.NaN);
   if (
     Number.isInteger(start) &&
     start >= 0 &&

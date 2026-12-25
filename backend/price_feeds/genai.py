@@ -35,6 +35,21 @@ REQUESTS = {
 }
 
 
+def _token_dimensions(name: str) -> dict[str, str]:
+    medium, direction = TOKENS[name]
+    expected = {
+        "family": "tokens",
+        "direction": "input" if direction.startswith("cache") else direction,
+    }
+    if medium == "reasoning":
+        expected["token_type"] = "reasoning"
+    elif medium != "text":
+        expected["modality"] = medium
+    if direction.startswith("cache"):
+        expected["token_type"] = direction
+    return expected
+
+
 def units(registry: dict[str, dict[str, Any]]) -> dict[str, str]:
     result = {}
     for name, unit in registry.items():
@@ -43,23 +58,22 @@ def units(registry: dict[str, dict[str, Any]]) -> dict[str, str]:
             raise ValueError("Ambiguous unit")
         dimensions = unit["dimensions"]
         if name in TOKENS:
-            medium, direction = TOKENS[name]
-            expected = {
-                "family": "tokens",
-                "direction": "input" if direction.startswith("cache") else direction,
-            }
-            if medium == "reasoning":
-                expected["token_type"] = "reasoning"
-            elif medium != "text":
-                expected["modality"] = medium
-            if direction.startswith("cache"):
-                expected["token_type"] = direction
-            if dimensions != expected or unit["per"] != 1_000_000:
+            if dimensions != _token_dimensions(name) or unit["per"] != 1_000_000:
                 raise ValueError("Unexpected token dimensions")
         elif name in REQUESTS and (dimensions != REQUESTS[name] or unit["per"] != 1000):
             raise ValueError("Unexpected request unit")
         result[key] = name
     return result
+
+
+def _token_rates(name: str, value: Any) -> list[Rate]:
+    medium, direction = TOKENS[name]
+    if isinstance(value, dict):
+        if value.keys() != {"base", "tiers"}:
+            raise ValueError("Unknown context selector")
+        steps = [(t["start"], t["price"]) for t in value["tiers"]]
+        return context_rates(direction, value["base"], steps, medium)
+    return [rate(direction, amount(value), medium)]
 
 
 def rates(prices: dict[str, Any], registry: dict[str, str]) -> list[Rate]:
@@ -69,14 +83,7 @@ def rates(prices: dict[str, Any], registry: dict[str, str]) -> list[Rate]:
         if name is None:
             raise ValueError("Unsupported billing unit")
         if name in TOKENS:
-            medium, direction = TOKENS[name]
-            if isinstance(value, dict):
-                if value.keys() != {"base", "tiers"}:
-                    raise ValueError("Unknown context selector")
-                steps = [(t["start"], t["price"]) for t in value["tiers"]]
-                rows.extend(context_rates(direction, value["base"], steps, medium))
-            else:
-                rows.append(rate(direction, amount(value), medium))
+            rows.extend(_token_rates(name, value))
         elif name == "web_searches":
             rows.append(rate("request", amount(value), "web_search", "search"))
         elif name == "requests":
@@ -112,6 +119,27 @@ def block(item: dict[str, Any], registry: dict[str, str]) -> Block:
     return result
 
 
+def _optional_variant(
+    provider: str, item: dict[str, Any], registry: dict[str, str]
+) -> Block | None:
+    when = item["when"]
+    if provider == "openai" and when == {"processing": "batch"}:
+        variant = block(item, registry)
+        return (
+            {**variant, "tier": "batch"}
+            if complete(provider, variant["rates"])
+            else None
+        )
+    if when.keys() != {"service_tier"} or not item["prices"]:
+        return None
+    tier = when["service_tier"]
+    if tier == "batch":
+        return None
+    if not re.fullmatch("[a-z0-9][a-z0-9_.-]{0,47}", tier):
+        raise ValueError("Invalid service tier")
+    return {**block(item, registry), "tier": tier}
+
+
 def tables(
     provider: str, model: dict[str, Any], registry: dict[str, str]
 ) -> list[Block]:
@@ -123,24 +151,31 @@ def tables(
     blocks = [block(item, registry) for item in standard]
     if not all(complete(provider, b["rates"]) for b in blocks):
         raise ValueError("Incomplete rate table")
-    for item in model.get("price_variants", []):
-        when = item["when"]
-        if provider == "openai" and when == {"processing": "batch"}:
-            # Invalid optional Batch rates must not suppress the standard table.
-            try:
-                variant = block(item, registry)
-            except (ValueError, KeyError, TypeError, AttributeError):
-                continue
-            if complete(provider, variant["rates"]):
-                blocks.append({**variant, "tier": "batch"})
-        if when.keys() == {"service_tier"} and item["prices"]:
-            tier = when["service_tier"]
-            if tier == "batch":
-                continue
-            if not re.fullmatch("[a-z0-9][a-z0-9_.-]{0,47}", tier):
-                raise ValueError("Invalid service tier")
-            blocks.append({**block(item, registry), "tier": tier})
+    for item in model.get("price_variants") or []:
+        # A malformed optional tier must not suppress the standard table.
+        try:
+            variant = _optional_variant(provider, item, registry)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if variant is not None:
+            blocks.append(variant)
     return blocks
+
+
+def _model_entries(
+    provider: str, model: dict[str, Any], registry: dict[str, str]
+) -> Iterator[Entry]:
+    try:
+        blocks = tables(provider, model, registry)
+        match = model["match"]
+        names = {model["id"]}
+        for clause in match.get("or", [match]):
+            if clause.keys() == {"equals"}:
+                names.add(clause["equals"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return
+    for name in names:
+        yield provider, name, blocks
 
 
 class GenAIPrices(Feed):
@@ -154,14 +189,4 @@ class GenAIPrices(Feed):
             if provider not in HOSTED:
                 continue
             for model in source["models"]:
-                try:
-                    blocks = tables(provider, model, registry)
-                    match = model["match"]
-                    names = {model["id"]}
-                    for clause in match.get("or", [match]):
-                        if clause.keys() == {"equals"}:
-                            names.add(clause["equals"])
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    continue
-                for name in names:
-                    yield provider, name, blocks
+                yield from _model_entries(provider, model, registry)

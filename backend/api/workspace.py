@@ -384,11 +384,16 @@ def workspace_app(
     provider_oauth.routes(
         api, session, account_session, engine, entries, clients, transport
     )
+    mutation_errors: dict[int | str, dict[str, Any]] = {
+        400: error_response("The workspace change is invalid."),
+        409: error_response("The workspace or connection changed."),
+    }
 
     @api.put(
         "/api/workspace/providers/{name}/video",
         operation_id="setVideoGeneration",
         response_model=Revision,
+        responses=mutation_errors,
     )
     async def set_video(
         name: Name, body: VideoSetting, user: Annotated[dict[str, Any], session]
@@ -405,7 +410,8 @@ def workspace_app(
         operation_id="setSubscriptionBudget",
         response_model=Revision,
         responses={
-            422: error_response("The input or subscription quota window is invalid.")
+            **mutation_errors,
+            422: error_response("The input or subscription quota window is invalid."),
         },
     )
     async def subscription_budget(
@@ -522,7 +528,8 @@ def workspace_app(
         operation_id="createAlias",
         response_model=Revision,
         responses={
-            400: error_response("The requested search provider is not configured.")
+            **mutation_errors,
+            400: error_response("The requested search provider is not configured."),
         },
     )
     @api.put(
@@ -530,7 +537,8 @@ def workspace_app(
         operation_id="updateAlias",
         response_model=Revision,
         responses={
-            400: error_response("The requested search provider is not configured.")
+            **mutation_errors,
+            400: error_response("The requested search provider is not configured."),
         },
     )
     async def save_alias(
@@ -553,6 +561,7 @@ def workspace_app(
         "/api/workspace/aliases/{name}",
         operation_id="deleteAlias",
         response_model=Revision,
+        responses=mutation_errors,
     )
     async def delete_alias(
         name: Name, revision: int, user: Annotated[dict[str, Any], session]
@@ -591,6 +600,7 @@ def workspace_app(
         "/api/workspace/features/{name}",
         operation_id="saveFeatures",
         response_model=Revision,
+        responses=mutation_errors,
     )
     async def save_features(
         name: Name, body: FeatureChange, user: Annotated[dict[str, Any], session]
@@ -614,11 +624,13 @@ def workspace_app(
         "/api/workspace/providers/{name}",
         operation_id="createProvider",
         response_model=Revision,
+        responses=mutation_errors,
     )
     @api.put(
         "/api/workspace/providers/{name}",
         operation_id="updateProvider",
         response_model=Revision,
+        responses=mutation_errors,
     )
     async def save(
         request: Request,
@@ -692,6 +704,7 @@ def workspace_app(
         "/api/workspace/providers/{name}",
         operation_id="deleteProvider",
         response_model=Revision,
+        responses=mutation_errors,
     )
     async def remove(
         name: Name, user: Annotated[dict[str, Any], session]
@@ -702,6 +715,7 @@ def workspace_app(
         "/api/workspace/providers/{name}/models",
         operation_id="saveModelRule",
         response_model=Revision,
+        responses=mutation_errors,
     )
     async def switch(
         name: Name, body: Switch, user: Annotated[dict[str, Any], session]
@@ -714,6 +728,7 @@ def workspace_app(
         "/api/workspace/providers/{name}/models",
         operation_id="deleteModelRule",
         response_model=Revision,
+        responses=mutation_errors,
     )
     async def reset(
         name: Name, model: str, user: Annotated[dict[str, Any], session]
@@ -798,6 +813,7 @@ def workspace_app(
         "/api/workspace/tokens/{identifier}",
         operation_id="renameToken",
         response_model=dict[str, str],
+        responses=mutation_errors,
     )
     async def rename(
         identifier: str, body: TokenLabel, user: Annotated[dict[str, Any], session]
@@ -808,6 +824,7 @@ def workspace_app(
         "/api/workspace/tokens/{identifier}",
         operation_id="revokeToken",
         response_model=dict[str, bool],
+        responses=mutation_errors,
     )
     async def revoke(
         identifier: str, user: Annotated[dict[str, Any], session]

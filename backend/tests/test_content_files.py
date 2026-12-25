@@ -35,6 +35,31 @@ def test_attachment_text_limit_discounts_only_encoded_bytes():
 
 
 @pytest.mark.parametrize(
+    "kind,mime,name",
+    [("image_url", "image/png", "image.png"), ("video_url", "video/mp4", "video.mp4")],
+)
+def test_inline_media_part_info_accepts_only_valid_url_fields(kind, mime, name):
+    part = {"type": kind, kind: {"url": f"data:{mime};base64,YWJj"}}
+    assert files.part_info(part) == (name, name.rsplit(".", 1)[1], "YWJj", 3)
+    with pytest.raises(files.FileProblem, match="^invalid_attachment$"):
+        files.part_info({"type": kind, kind: {**part[kind], "extra": True}})
+
+
+@pytest.mark.parametrize("audio_format", ["wav", "mp3"])
+def test_audio_part_info_accepts_only_supported_format_and_exact_fields(audio_format):
+    audio = {"format": audio_format, "data": "YWJj"}
+    assert files.part_info({"type": "input_audio", "input_audio": audio}) == (
+        f"audio.{audio_format}",
+        audio_format,
+        "YWJj",
+        3,
+    )
+    for invalid in ({**audio, "extra": True}, {**audio, "format": "flac"}):
+        with pytest.raises(files.FileProblem, match="^unsupported_file_type$"):
+            files.part_info({"type": "input_audio", "input_audio": invalid})
+
+
+@pytest.mark.parametrize(
     "modes,code", [(["text"], "file_too_large"), (["image"], "image_input_limit")]
 )
 def test_file_count_is_shared_across_messages(modes, code):

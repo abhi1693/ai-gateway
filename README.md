@@ -75,7 +75,7 @@ Fill in these values in `.env`. Keep the default `OIDC_ORIGIN=http://localhost:4
 Back up the encryption key separately. Losing it makes stored provider credentials unreadable.
 
 ```sh
-docker compose up --build --watch
+python3 scripts/dev-watch.py
 ```
 
 Once migrations finish and the router starts, open [AI Gateway](http://localhost:4501/) and choose **Create account**. Registration creates your first workspace.
@@ -169,7 +169,7 @@ Keep your existing `.env`, including `PGUSER`, `PGDATABASE`, database password a
 
 **Check startup**
 
-Compose waits for an authenticated PostgreSQL query, runs the one-shot `migrate` container and starts the router and worker only after exit code 0. Alembic runs under a PostgreSQL transaction lock. Check `docker compose ps -a` and `docker compose logs migrate`. A successful migration container remains exited. The API refuses to start against an outdated schema. The migration, worker and router share the same build and Watch rules. After a code change, verify that the new migration exited successfully and both long-running services started. Run one watcher at a time. Restart Watch after changing Compose or deployment settings. A container restart alone skips dependencies.
+`scripts/dev-watch.py` requires Docker Compose 2.24.4 or newer. It waits for healthy PostgreSQL, runs the one-shot migration, then starts the router and worker. Alembic runs under a PostgreSQL transaction lock. During Watch, ordinary backend and frontend edits rebuild the application without starting `migrate`. Editing `backend/migrations/` stops the application, runs the migration, and rebuilds both services after it succeeds. If migration fails, the application stays stopped. Follow the launcher's output for migration results and check `docker compose ps -a` for router and worker status. The API also refuses to start against an outdated schema. Run one watcher at a time. Restart the launcher after changing Compose or `.env`. For an explicit deployment or upgrade, use the normal `docker compose up --build` flow, which retains the migration dependency gate. A container restart alone skips dependencies.
 
 </details>
 
@@ -186,7 +186,7 @@ Open [AI Gateway](http://localhost:4501/) and choose **Sign in** or **Create acc
 
 Browser sessions use a persistent HttpOnly cookie and a server-side record in PostgreSQL. A router restart or rebuild keeps the session until logout or expiry (the earlier of eight hours and the verified ID token expiry). Keep the PostgreSQL volume and use the same browser hostname and scheme. Localhost and LAN sessions are separate. Changing issuer, client, client authentication method or authorization scopes requires fresh sign-in. Provider endpoint changes leave current sessions intact.
 
-After editing Compose or `.env`, stop the old Watch process and start `docker compose up --build --watch` again. A running watcher may recreate containers from the configuration it loaded at startup. Recreating only the router leaves that watcher unchanged.
+After editing Compose or `.env`, stop the old Watch process and restart `python3 scripts/dev-watch.py`. A running watcher may recreate containers from the configuration it loaded at startup. Recreating only the router leaves that watcher unchanged.
 
 
 ## Account and workspaces
@@ -910,7 +910,7 @@ docker compose stop router
 docker compose run --rm --entrypoint router-admin router --workspace "$WORKSPACE" set-account primary
 docker compose run --rm router device-login "$WORKSPACE" primary
 docker compose run --rm --entrypoint router-admin router --workspace "$WORKSPACE" set-project app --provider codex --pin primary
-docker compose up --build --watch
+python3 scripts/dev-watch.py
 ```
 
 * Repeat `set-account` and `device-login` for each subscription. All eligible accounts are shared across the workspace by default. Create a round-robin alias to distribute requests. A pin never falls back.

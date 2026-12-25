@@ -1,5 +1,6 @@
 import re
 from dataclasses import replace
+from datetime import date
 
 from .base import Model
 from .capabilities import Capabilities, Metadata
@@ -22,9 +23,24 @@ HOSTED_VIDEO = Capabilities(
 
 # The models endpoint does not always publish tool capabilities. Restrict
 # fallback detection to known chat families on the official endpoint.
-SEARCH_MODELS = re.compile(
-    r"gpt-(?:6(?:\.\d+)?-(?:astra|sol|terra|luna)|5(?:\.\d+)?(?:-mini|-luna)?|4\.1(?:-mini)?|4o(?:-mini)?)(?:-\d{4}-\d{2}-\d{2})?"
+SEARCH_FAMILIES = (
+    re.compile(r"gpt-6(?:\.\d+)?-(?:astra|sol|terra|luna)"),
+    re.compile(r"gpt-5(?:\.\d+)?(?:-mini|-luna)?"),
+    re.compile(r"gpt-4\.1(?:-mini)?"),
+    re.compile(r"gpt-4o(?:-mini)?"),
 )
+SEARCH_DATE = re.compile(r"-\d{4}-\d{2}-\d{2}$")
+
+
+def _supports_search_fallback(model_id: str) -> bool:
+    dated = SEARCH_DATE.search(model_id)
+    if dated:
+        try:
+            date.fromisoformat(dated.group()[1:])
+        except ValueError:
+            return False
+        model_id = model_id[: dated.start()]
+    return any(family.fullmatch(model_id) for family in SEARCH_FAMILIES)
 
 
 class GPT(Model):
@@ -62,6 +78,6 @@ class GPT(Model):
         native = (
             caps.web_search
             if caps.web_search is not None
-            else bool(SEARCH_MODELS.fullmatch(self.id))
+            else _supports_search_fallback(self.id)
         )
         return replace(caps, responses_search=native, web_search=native)

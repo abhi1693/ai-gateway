@@ -6,7 +6,7 @@ export function JsonView({
   value,
 }: Readonly<{ title: string; value: Payload }>) {
   return (
-    <section className="pg-json">
+    <section className="pg-json" aria-label={title}>
       <div>
         <strong>{title}</strong>
         <CopyButton
@@ -14,9 +14,7 @@ export function JsonView({
           label={"Copy " + title.toLowerCase()}
         />
       </div>
-      <pre aria-label={title} role="region">
-        {displayJSON(value)}
-      </pre>
+      <pre>{displayJSON(value)}</pre>
     </section>
   );
 }

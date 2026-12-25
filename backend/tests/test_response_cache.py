@@ -1130,8 +1130,9 @@ async def test_response_cache_waiter_timeout_keeps_owner_and_no_lease(
     app = make(storage, handle)
     wait = LocalCoordinator.wait
 
-    async def timed(self, claim, timeout, **kw):
-        return await wait(self, claim, 0.02, **kw)
+    async def timed(self, claim, **kw):
+        async with asyncio.timeout(0.02):
+            return await wait(self, claim, **kw)
 
     monkeypatch.setattr(LocalCoordinator, "wait", timed)
     async with httpx.AsyncClient(
@@ -1219,7 +1220,8 @@ async def test_cancelled_hit_accounting_releases_fill(storage, monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             await request
         assert not cache.coordinator.pending
-        outcome = await cache.coordinator.wait(follower, timeout=1)
+        async with asyncio.timeout(1):
+            outcome = await cache.coordinator.wait(follower)
         assert outcome.kind == "ready"
         assert outcome.record is not None
         assert len(calls) == 1

@@ -51,7 +51,8 @@ async def test_invalid_client_calls_never_reach_worker(method, params, code):
         client, worker, AsyncMock(), AsyncMock(), None, blocked=["blocked"]
     )
     error = client.outgoing.get_nowait()
-    assert error["id"] == 1 and error["error"]["code"] == code
+    assert error["id"] == 1
+    assert error["error"]["code"] == code
     assert worker.outgoing.empty()
 
 

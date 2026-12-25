@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from typing import TYPE_CHECKING, Any, Protocol
 
 from concurrency.async_work import compute
@@ -23,9 +24,22 @@ if TYPE_CHECKING:
 OPENAI_CHAT = re.compile(
     r"(?:gpt-(?:4o|4\.1|5|6)(?:\.\d+)?|o[134])(?:-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?"
 )
-CLAUDE = re.compile(
-    r"anthropic/claude-(?:3(?:\.[57])?-(?:haiku|sonnet|opus)|(?:haiku|sonnet|opus)-[45](?:\.\d+)?)(?:-\d{8})?"
+CLAUDE_FAMILIES = (
+    re.compile(r"anthropic/claude-3(?:\.[57])?-(?:haiku|sonnet|opus)"),
+    re.compile(r"anthropic/claude-(?:haiku|sonnet|opus)-[45](?:\.\d+)?"),
 )
+CLAUDE_DATE = re.compile(r"-\d{8}$")
+
+
+def _supports_claude_write(model: str) -> bool:
+    dated = CLAUDE_DATE.search(model)
+    if dated:
+        try:
+            date.fromisoformat(dated.group()[1:])
+        except ValueError:
+            return False
+        model = model[: dated.start()]
+    return any(family.fullmatch(model) for family in CLAUDE_FAMILIES)
 
 
 @dataclass(slots=True)
@@ -151,7 +165,7 @@ def plan(
         return hint
     native = isinstance(adapter, Claude)
     if not native and (
-        not provider.openrouter_api or not CLAUDE.fullmatch(original["model"])
+        not provider.openrouter_api or not _supports_claude_write(original["model"])
     ):
         hint.reason = "unsupported_write"
         return hint

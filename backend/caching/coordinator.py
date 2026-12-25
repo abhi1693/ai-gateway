@@ -39,9 +39,7 @@ class Claim:
 class InFlightCoordinator(Protocol):
     def acquire(self, key: str, tags: set[str]) -> Claim | None: ...
     def dispatch(self, claim: Claim) -> None: ...
-    async def wait(
-        self, claim: Claim, timeout: float | None, *, hold: bool = False
-    ) -> Outcome: ...
+    async def wait(self, claim: Claim, *, hold: bool = False) -> Outcome: ...
     def release(self, claim: Claim) -> None: ...
     def reserve(self, claim: Claim, size: int) -> bool: ...
     def current(self, claim: Claim) -> bool: ...
@@ -107,14 +105,11 @@ class LocalCoordinator:
         group.reserved = 0
         self.delivering.discard(group)
 
-    async def wait(
-        self, claim: Claim, timeout: float | None, *, hold: bool = False
-    ) -> Outcome:
+    async def wait(self, claim: Claim, *, hold: bool = False) -> Outcome:
         group = claim.group
         keep = False
         try:
-            async with asyncio.timeout(timeout):
-                result = await asyncio.shield(group.result)
+            result = await asyncio.shield(group.result)
             keep = hold
             return Outcome("invalidated") if group.invalidated else result
         finally:

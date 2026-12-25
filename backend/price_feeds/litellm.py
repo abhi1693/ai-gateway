@@ -58,17 +58,24 @@ def namespace(name: str) -> str:
     return name.partition("/")[0] if "/" in name else "openai"
 
 
+def resolved_row(
+    name: str, row: dict[str, Any], body: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    if row.keys() != {"alias_of"}:
+        return row
+    target = row["alias_of"]
+    if not isinstance(target, str) or namespace(name) != namespace(target):
+        return {}
+    return body.get(target, {})
+
+
 class LiteLLM(Feed):
     url = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 
     def entries(self, body: dict[str, dict[str, Any]]) -> Iterator[Entry]:
         for name, row in body.items():
             # Only follow a single explicit alias in the same provider namespace.
-            if row.keys() == {"alias_of"}:
-                target = row["alias_of"]
-                if not isinstance(target, str) or namespace(name) != namespace(target):
-                    continue
-                row = body.get(target, {})
+            row = resolved_row(name, row, body)
             slug = row.get("litellm_provider")
             if not isinstance(slug, str):
                 continue

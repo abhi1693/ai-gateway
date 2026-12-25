@@ -128,6 +128,19 @@ def test_context_boundary_modes_and_missing_high_priority(low, high, limit):
     ].data
 
 
+def test_invalid_optional_execution_mode_preserves_standard_price():
+    base = card(0.0001, 0.0002)
+    incomplete_priority = {
+        "pricing_config": {"pay_as_you_go": {"request_token": {"price": 0.0003}}}
+    }
+    row = {**base, "custom_pricing": custom(base, priority=incomplete_priority)}
+    prices = FEEDS["portkey-openai"].parse({"m": row})
+    standard = FEEDS["portkey-openai"].parse(
+        {"m": {**base, "custom_pricing": custom(base)}}
+    )
+    assert prices["openai/m"] == standard["openai/m"]
+
+
 def test_paired_execution_modes_do_not_mix_schedules():
     def row(standard, flex):
         base = card(standard, standard)

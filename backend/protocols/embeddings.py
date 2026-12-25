@@ -115,6 +115,19 @@ def _vector_size(vector: object, encoding: str) -> int:
     return len(vector)
 
 
+def _row_index(row: object, result: list[dict[str, Any] | None]) -> int:
+    if not isinstance(row, dict) or row.get("object") != "embedding":
+        raise ValueError
+    index = row.get("index")
+    if (
+        type(index) is not int
+        or not 0 <= index < len(result)
+        or result[index] is not None
+    ):
+        raise ValueError
+    return index
+
+
 def validate(body: object, data: dict[str, Any], model: str) -> dict[str, Any]:
     if not isinstance(body, dict) or body.get("error") or body.get("object") != "list":
         raise ValueError
@@ -124,15 +137,7 @@ def validate(body: object, data: dict[str, Any], model: str) -> dict[str, Any]:
     result: list[dict[str, Any] | None] = [None] * len(rows)
     dim = data.get("dimensions")
     for row in rows:
-        if not isinstance(row, dict) or row.get("object") != "embedding":
-            raise ValueError
-        index = row.get("index")
-        if (
-            type(index) is not int
-            or not 0 <= index < len(rows)
-            or result[index] is not None
-        ):
-            raise ValueError
+        index = _row_index(row, result)
         vector = row.get("embedding")
         encoding = data.get("encoding_format", "float")
         if encoding == "base64" and isinstance(vector, list):

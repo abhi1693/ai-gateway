@@ -177,6 +177,16 @@ def prepare(
     return job
 
 
+def _error_view(job: Job) -> dict[str, Any]:
+    error: dict[str, Any] = {"code": job.error_code, "status": job.http_status}
+    error.update(cost_messages.explanation(job.error_code, job.cost_reason))
+    if job.provider_status is not None:
+        error["provider_status"] = job.provider_status
+    if job.provider_error:
+        error["provider_error"] = job.provider_error
+    return error
+
+
 def describe(job: Job, *, now: float | None = None) -> dict[str, Any]:
     if now is None:
         now = time.time()
@@ -204,13 +214,8 @@ def describe(job: Job, *, now: float | None = None) -> dict[str, Any]:
         view["processing"] = "batch"
     if job.trace_id:
         view["trace_id"] = job.trace_id
-    if job.error_code:
-        view["error"] = {"code": job.error_code, "status": job.http_status}
-        view["error"].update(cost_messages.explanation(job.error_code, job.cost_reason))
-        if job.provider_status is not None:
-            view["error"]["provider_status"] = job.provider_status
-        if job.provider_error:
-            view["error"]["provider_error"] = job.provider_error
+    if job.error_code and "error" not in view:
+        view["error"] = _error_view(job)
     return view
 
 
@@ -225,6 +230,38 @@ async def authorize(
 async def enqueue(meter: "Meter", job: Job, limit: int) -> tuple[dict[str, Any], bool]:
     rows, created = await enqueue_many(meter, [job], limit)
     return describe(rows[0]), created
+
+
+def _matches_replay(job: Job, old: Job) -> bool:
+    return (
+        old.scope == job.scope
+        and old.token_id == job.token_id
+        and old.owner == job.owner
+        and (job.group_id is None or old.group_id is not None)
+        and old.restart_of == job.restart_of
+        and old.fingerprint == job.fingerprint
+    )
+
+
+async def _replay_or_expire(
+    session: AsyncSession, jobs: list[Job], prior: dict[str, Job], now: float
+) -> list[Job] | None:
+    if not prior:
+        return None
+    if all(
+        j.finished and j.finished <= now - RETENTION_SECONDS for j in prior.values()
+    ):
+        for old in prior.values():
+            await session.delete(old)
+        await session.flush()
+        return None
+    # Partial replay could charge the caller twice for a completed item.
+    if len(prior) != len(jobs) or len({j.group_id for j in prior.values()}) != 1:
+        raise HTTPException(409, "idempotency_conflict")
+    for job in jobs:
+        if not _matches_replay(job, prior[job.dedupe]):
+            raise HTTPException(409, "idempotency_conflict")
+    return [prior[job.dedupe] for job in jobs]
 
 
 async def enqueue_many(
@@ -243,31 +280,8 @@ async def enqueue_many(
                 SUMMARY.where(col(Job.dedupe).in_([j.dedupe for j in jobs]))
             )
         }
-        if prior and all(
-            j.finished and j.finished <= now - RETENTION_SECONDS for j in prior.values()
-        ):
-            for old in prior.values():
-                await session.delete(old)
-            await session.flush()
-        elif prior:
-            # Partial replay could charge the caller twice for a completed item.
-            if (
-                len(prior) != len(jobs)
-                or len({j.group_id for j in prior.values()}) != 1
-            ):
-                raise HTTPException(409, "idempotency_conflict")
-            for job in jobs:
-                old = prior[job.dedupe]
-                if (
-                    old.scope != job.scope
-                    or old.token_id != job.token_id
-                    or old.owner != job.owner
-                    or (job.group_id is not None and old.group_id is None)
-                    or old.restart_of != job.restart_of
-                    or old.fingerprint != job.fingerprint
-                ):
-                    raise HTTPException(409, "idempotency_conflict")
-            return [prior[job.dedupe] for job in jobs], False
+        if replayed := await _replay_or_expire(session, jobs, prior, now):
+            return replayed, False
         await check_capacity(session, meter.owner, limit, len(jobs), now)
         session.add_all(jobs)
     return jobs, True
@@ -341,6 +355,41 @@ async def recent(meter: "Meter") -> list[dict[str, Any]]:
         return [describe(job) for job in rows]
 
 
+def _lookup_query(
+    meter: "Meter",
+    identifier: str,
+    *,
+    result: bool,
+    cancel: bool,
+    video: bool,
+    background: bool,
+    inputs: bool,
+    remove: bool,
+) -> SelectOfScalar[Job]:
+    query = scoped(meter, include_input=inputs or (result and not background)).where(
+        col(Job.id) == identifier
+    )
+    if video:
+        query = query.where(col(Job.video_options).is_not(None))
+    if background:
+        query = query.where(col(Job.group_id) == "resp_bg_" + identifier)
+    if cancel or remove:
+        query = query.with_for_update()
+    return query
+
+
+def _apply_lookup_action(
+    job: Job, now: float, *, cancel: bool, remove: bool, background: bool
+) -> None:
+    if remove:
+        if describe(job)["status"] in PENDING:
+            raise HTTPException(409, "response_in_progress")
+        job.group_id = job.request = job.response = None
+        end(job, "expired", now)
+    elif cancel and (not background or job.status in PENDING):
+        cancel_or_erase(job, now)
+
+
 async def lookup(
     meter: "Meter",
     identifier: str,
@@ -356,29 +405,26 @@ async def lookup(
         AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
     ):
-        await authorize(session, meter)
-        query = scoped(
-            meter, include_input=inputs or (result and not background)
-        ).where(col(Job.id) == identifier)
-        if video:
-            query = query.where(col(Job.video_options).is_not(None))
-        if background:
-            query = query.where(col(Job.group_id) == "resp_bg_" + identifier)
-        if cancel or remove:
-            query = query.with_for_update()
+        await authorize(session, meter, read=not (cancel or remove))
+        query = _lookup_query(
+            meter,
+            identifier,
+            result=result,
+            cancel=cancel,
+            video=video,
+            background=background,
+            inputs=inputs,
+            remove=remove,
+        )
         job = (await session.exec(query)).first()
         if job is None:
             if background:
                 raise HTTPException(404, "response_not_found")
             raise HTTPException(404, "video_not_found" if video else "job_not_found")
         now = time.time()
-        if remove:
-            if describe(job)["status"] in PENDING:
-                raise HTTPException(409, "response_in_progress")
-            job.group_id = job.request = job.response = None
-            end(job, "expired", now)
-        elif cancel and (not background or job.status in PENDING):
-            cancel_or_erase(job, now)
+        _apply_lookup_action(
+            job, now, cancel=cancel, remove=remove, background=background
+        )
         view = describe(job, now=now)
         value = None
         if result and view["status"] == "succeeded":

@@ -88,6 +88,29 @@ def regression(rows: Iterable[Mapping[str, Any]]) -> bool:
     )
 
 
+def repeated_task(rows: list[dict[str, Any]]) -> bool:
+    tasks: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        if (
+            row.get("task_id")
+            and row.get("feedback")
+            and row.get("decision_model")
+            and row.get("attempts")
+        ):
+            tasks[row["task_id"]].append(row)
+    for group in tasks.values():
+        if (
+            len(group) >= 20
+            and len({row["attempts"][-1]["model"] for row in group}) == 1
+            and interval(sum(row["feedback"]["accepted"] for row in group), len(group))[
+                0
+            ]
+            > 0.8
+        ):
+            return True
+    return False
+
+
 def recommendations(rows: list[dict[str, Any]], alias: Alias) -> list[str]:
     rows = [
         row
@@ -117,29 +140,10 @@ def recommendations(rows: list[dict[str, Any]], alias: Alias) -> list[str]:
             notes.append(
                 "Acceptance fell across two groups of 20 ratings. Compare the latest failures against a previous version."
             )
-    if alias.decision:
-        tasks: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
-        for r in rows:
-            if (
-                r.get("task_id")
-                and r.get("feedback")
-                and r.get("decision_model")
-                and r.get("attempts")
-            ):
-                tasks[r["task_id"]].append(r)
-        for group in tasks.values():
-            if (
-                len(group) >= 20
-                and len({r["attempts"][-1]["model"] for r in group}) == 1
-                and interval(sum(r["feedback"]["accepted"] for r in group), len(group))[
-                    0
-                ]
-                > 0.8
-            ):
-                notes.append(
-                    "A repeated task consistently selected the same model. Benchmark an exact task rule to save classification calls."
-                )
-                break
+    if alias.decision and repeated_task(rows):
+        notes.append(
+            "A repeated task consistently selected the same model. Benchmark an exact task rule to save classification calls."
+        )
     if any(
         a.get("structured") and a.get("schema_valid") is None
         for r in rows
@@ -168,6 +172,27 @@ def sample(row: dict[str, Any]) -> Sample:
         variant=row.get("variant"),
         benchmark=bool(row.get("benchmark")),
     )
+
+
+def add_cohort(
+    row: dict[str, Any],
+    monitor: dict[str, Any] | None,
+    delivery: dict[str, Any] | None,
+    outcome: str,
+    totals: Aggregate,
+    models: defaultdict[str, Aggregate],
+    variants: defaultdict[str, Aggregate],
+    suggestions: list[dict[str, Any]],
+) -> None:
+    totals.add(row, monitor, delivery)
+    if row.get("cache", {}).get("status") in {"HIT", "COALESCED"}:
+        return
+    if row["attempts"]:
+        models[row["attempts"][-1]["model"]].add(row, monitor, delivery)
+    if row.get("variant") in ("control", "candidate", "held"):
+        variants[row["variant"]].add(row, monitor, delivery)
+    if len(suggestions) < LIMIT:
+        suggestions.append({**row, "outcome": outcome})
 
 
 async def report(engine: AsyncEngine, owner: str, name: str, days: int) -> Report:
@@ -258,15 +283,9 @@ async def report(engine: AsyncEngine, owner: str, name: str, days: int) -> Repor
                 or row.get("benchmark")
             ):
                 continue
-            totals.add(row, monitor, delivery)
-            if row.get("cache", {}).get("status") in {"HIT", "COALESCED"}:
-                continue
-            if row["attempts"]:
-                models[row["attempts"][-1]["model"]].add(row, monitor, delivery)
-            if row.get("variant") in ("control", "candidate", "held"):
-                variants[row["variant"]].add(row, monitor, delivery)
-            if len(suggestions) < LIMIT:
-                suggestions.append({**row, "outcome": outcome})
+            add_cohort(
+                row, monitor, delivery, outcome, totals, models, variants, suggestions
+            )
     return Report(
         policy_id=fingerprint,
         days=days,

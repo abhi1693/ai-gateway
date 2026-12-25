@@ -830,10 +830,8 @@ async def test_binding_trust_and_billing_service(
     async with AsyncSession(storage) as session:
         binding = (await bindings(session, row))["x"]
     assert binding.connection_id == "stable"
-    assert (
-        binding.provider,
-        binding.subscription,
-        binding.service,
-        binding.local,
-    ) == expected
+    assert binding.provider == expected[0]
+    assert binding.subscription == expected[1]
+    assert binding.service == expected[2]
+    assert binding.local == expected[3]
     assert identity(config, "x") == expected[:2]

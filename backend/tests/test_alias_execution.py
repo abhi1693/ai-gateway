@@ -189,6 +189,14 @@ def test_schema_reference_diagnostics(schema, code, pointer):
     assert exc.value.detail == {"code": code, "keyword": "$ref", "pointer": pointer}
 
 
+def test_empty_schema_pattern_matches_any_string():
+    schema = {"type": "string", "pattern": ""}
+    validator = contracts.compile_schema(schema)
+    assert validator.is_valid("hello")
+    assert validator.is_valid("")
+    assert not validator.is_valid(42)
+
+
 def test_schema_expansion_counts_repeated_literals_across_branches():
     schema = {
         "$defs": {"x": {"description": "a" * 4000}},
@@ -538,6 +546,32 @@ def test_usage_update_accepts_pairs_and_keyword_overrides():
     usage = Usage()
     usage.update([("input_tokens", 1), ("output_tokens", 3)], input_tokens=5)
     assert usage["total_tokens"] == 8
+
+
+def test_usage_merges_cumulative_aliases_and_detail_counters():
+    usage = Usage()
+    usage.update(
+        input_tokens=4,
+        output_tokens=2,
+        input_tokens_details={"cached_tokens": 1, "cache_creation_tokens": 2},
+        output_tokens_details={"reasoning_tokens": 1},
+    )
+    usage.update(
+        prompt_tokens=3,
+        completion_tokens=5,
+        prompt_tokens_details={"cached_tokens": 2, "cache_write_tokens": 4},
+        completion_tokens_details={"reasoning_tokens": 3},
+    )
+    assert usage["prompt_tokens"] == 4
+    assert usage["input_tokens"] == 4
+    assert usage["completion_tokens"] == 5
+    assert usage["output_tokens"] == 5
+    assert usage["total_tokens"] == 9
+    assert usage["prompt_tokens_details"] == {
+        "cached_tokens": 2,
+        "cache_write_tokens": 4,
+    }
+    assert usage["completion_tokens_details"] == {"reasoning_tokens": 3}
 
 
 def test_monotonic():

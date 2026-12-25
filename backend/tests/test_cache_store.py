@@ -198,7 +198,7 @@ async def test_cache_coordinator():
     assert not owner.acquire("key", set())
     assert owner.reserve(first, 140)
     assert not owner.reserve(first, 120)
-    task = asyncio.create_task(owner.wait(waiting, 1))
+    task = asyncio.create_task(owner.wait(waiting))
     await asyncio.sleep(0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -208,17 +208,19 @@ async def test_cache_coordinator():
     next_owner = owner.acquire("key", set())
     assert next_owner.leader
     owner.finish(first, Outcome("retry"))
-    assert (await owner.wait(joining, 1)).record.payload == b"answer"
+    assert (await owner.wait(joining)).record.payload == b"answer"
     timed = owner.acquire("key", set())
+    timeout_context = asyncio.timeout(0.001)
     with pytest.raises(TimeoutError):
-        await owner.wait(timed, 0.001)
+        async with timeout_context:
+            await owner.wait(timed)
     assert next_owner.leader
     assert owner.reserve(next_owner, 250)
     owner.finish(next_owner, Outcome("retry"))
     first = owner.acquire("key", {"alias"})
     waiting = owner.acquire("key", {"alias"})
     owner.purge("alias")
-    assert (await owner.wait(waiting, 1)).kind == "invalidated"
+    assert (await owner.wait(waiting)).kind == "invalidated"
     assert not owner.current(first)
 
 

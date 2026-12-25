@@ -1,0 +1,27 @@
+# Used by scripts/dev-watch.py after the initial migration succeeds.
+x-app-watch: &app-watch
+  develop:
+    watch:
+      - action: rebuild
+        path: ./backend
+        ignore: [".venv/", "tests/", "migrations/", ".ruff_cache/", ".pytest_cache/", "**/__pycache__/", "**/*.pyc"]
+      - action: rebuild
+        path: ./frontend
+        ignore: ["node_modules/", ".next/", "out/", "tests/", "*.tsbuildinfo", "next-env.d.ts"]
+      - action: rebuild
+        path: ./Dockerfile
+
+services:
+  migrate:
+    # Keep this tag independent of app rebuilds; both images use the same Dockerfile.
+    image: ${AI_GATEWAY_MIGRATE_IMAGE:-ai-gateway:migrate-local}
+  worker:
+    <<: *app-watch
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+  router:
+    <<: *app-watch
+    depends_on: !override
+      postgres:
+        condition: service_healthy

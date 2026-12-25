@@ -1,18 +1,9 @@
-# All services using this image must participate in a Watch rebuild.
-# Otherwise Compose can recreate dependencies without starting them.
 x-application: &application
   image: ${AI_GATEWAY_IMAGE:-ai-gateway:local}
   build: .
-  develop:
-    watch:
-      - action: rebuild
-        path: ./backend
-        ignore: [".venv/", "tests/", ".ruff_cache/", ".pytest_cache/", "**/__pycache__/", "**/*.pyc"]
-      - action: rebuild
-        path: ./frontend
-        ignore: ["node_modules/", ".next/", "out/", "*.tsbuildinfo", "next-env.d.ts"]
-      - action: rebuild
-        path: ./Dockerfile
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
 
 services:
   searxng:
@@ -55,9 +46,6 @@ services:
     command: [migrate]
     volumes: ["./catalog:/opt/codex/catalog:ro"]
     restart: "no"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     networks: [database]
     tmpfs:
       - /tmp:mode=1777,size=32m
@@ -77,9 +65,6 @@ services:
     volumes: ["./catalog:/opt/codex/catalog:ro"]
     restart: unless-stopped
     init: true
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     networks: [default, database]
     depends_on:
       migrate:
@@ -130,10 +115,7 @@ services:
     command: [router]
     stop_grace_period: 25s
     restart: unless-stopped
-    read_only: true
     init: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports:
       - "127.0.0.1:4501:4501"

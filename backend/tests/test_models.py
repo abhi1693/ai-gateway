@@ -74,3 +74,23 @@ def test_search_model_preserves_explicit_denial_and_requires_search():
     assert caps.search_only
     assert not caps.web_search
     assert model.request_capabilities(Capabilities()).web_search
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("gpt-5", True),
+        ("gpt-5.1-mini", True),
+        ("gpt-6.3-astra-2026-12-01", True),
+        ("gpt-6.3-luna", True),
+        ("gpt-4.1-mini", True),
+        ("gpt-4o-mini", True),
+        ("gpt-5-2026-02-28", True),
+        ("gpt-5-2026-02-30", False),
+        ("gpt-5-2026-99-99", False),
+        ("gpt-5-2026-02-28-extra", False),
+    ],
+)
+def test_search_fallback_requires_known_family_and_valid_dated_suffix(name, expected):
+    caps = GPT(name).request_capabilities(Capabilities())
+    assert caps.web_search is expected

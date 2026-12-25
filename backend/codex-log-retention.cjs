@@ -88,7 +88,8 @@ async function run(directory) {
   const entries = (await fs.readdir(directory, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory() && /^\d+$/.test(entry.name));
   async function next() {
-    for (let entry; (entry = entries.pop());) {
+    while (entries.length) {
+      const entry = entries.pop();
       try {
         await maintain(path.join(directory, entry.name));
       } catch (error) {
@@ -97,7 +98,7 @@ async function run(directory) {
     }
   }
   await Promise.all([next(), next()]);
-  setTimeout(start, 30000, directory);
+  return setTimeout(start, 30000, directory);
 }
 
 function start(directory) {
@@ -118,4 +119,4 @@ if (!isMainThread) {
   start(directory);
 }
 
-module.exports = { retain, maintain, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS };
+module.exports = { retain, maintain, run, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS };

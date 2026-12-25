@@ -92,6 +92,24 @@ def _account(meter: "Meter", calls: dict[str, str], searches: set[str]) -> None:
         meter.pricing.count("searches", len(searches))
 
 
+def _attach_search_details(
+    result: dict[str, Any],
+    calls: dict[str, str],
+    queries: list[str],
+    sources: dict[str, dict[str, str]],
+    meter: "Meter|None",
+) -> None:
+    searches = {key for key, value in calls.items() if value == "search"}
+    if meter:
+        _account(meter, calls, searches)
+    result["web_search_calls"] = len(searches)
+    if searches:
+        result["web_search_provider"] = "openai"
+        result["web_search_details"] = {"sources": list(sources.values())}
+        if queries and (not meter or meter.include_search_query):
+            result["web_search_details"]["query"] = " · ".join(queries)
+
+
 def annotate(
     response: dict[str, Any], result: dict[str, Any], meter: "Meter|None"
 ) -> None:
@@ -108,14 +126,6 @@ def annotate(
                 if part["type"] == "output_text":
                     annotations.extend(_citations(part, offset, sources))
                     offset += len(part["text"])
-    searches = {key for key, value in calls.items() if value == "search"}
-    if meter:
-        _account(meter, calls, searches)
-    result["web_search_calls"] = len(searches)
-    if searches:
-        result["web_search_provider"] = "openai"
-        result["web_search_details"] = {"sources": list(sources.values())}
-        if queries and (not meter or meter.include_search_query):
-            result["web_search_details"]["query"] = " · ".join(queries)
+    _attach_search_details(result, calls, queries, sources, meter)
     if annotations:
         result["choices"][0]["message"]["annotations"] = annotations

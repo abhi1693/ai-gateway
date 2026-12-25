@@ -380,6 +380,38 @@ async def test_telemetry_windows_isolation_and_retention(storage):
         assert not (await s.exec(select(db.ModelMinute))).all()
 
 
+async def test_telemetry_target_filter_preserves_complete_sample_rate(storage):
+    obs = measurements.Observation()
+    obs.model = MODEL
+    obs.start -= 1
+    obs.dispatch()
+    obs.token()
+    obs.completed()
+    async with AsyncSession(storage) as s, s.begin():
+        await measurements.record(
+            s,
+            SimpleNamespace(
+                owner="local",
+                observation=obs,
+                connection="one",
+                stats={"prompt_tokens": 7, "completion_tokens": 4},
+            ),
+        )
+    async with AsyncSession(storage) as s:
+        assert not await measurements.summary(
+            s, "local", int(time.time()), targets={"other"}
+        )
+        rows = await measurements.summary(s, "local", int(time.time()), targets={"one"})
+    assert set(rows) == {("one", MODEL)}
+    assert set(rows["one", MODEL]) == {"24h"}
+    item = rows["one", MODEL]["24h"]
+    assert item["requests"] == 1
+    assert item["samples"] == 1
+    assert item["input_tokens"] == 7
+    assert item["output_tokens"] == 4
+    assert item["output_per_second"] > 0
+
+
 def test_schema_validation_is_local_and_bounded():
     schema = {
         "type": "object",
@@ -589,6 +621,25 @@ async def test_endpoint_http_errors_keep_snapshot_and_identify_public_model(
     assert "sensitive-response" not in caplog.text
     assert "secret=value" not in caplog.text
     assert retry_after == ({} if status == 503 else {KEY: now + 900})
+    async with AsyncSession(storage) as session:
+        old = await session.get(db.PublicFeed, key)
+        assert old.checked == now - 1000
+        assert old.data == {"previous": {}}
+
+
+async def test_endpoint_snapshot_rejects_suffix_only_model_id(storage):
+    now = int(time.time())
+    key = "endpoint/" + KEY
+    await worker.save(storage, key, {"previous": {}}, now - 1000)
+    retry_after = {}
+    payload = {"data": {"id": MODEL, "endpoints": []}}
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        cycle = worker._Refresh(storage, client, CONFIG, now, retry_after)
+        await cycle.fetch(key, worker.BASE + "/" + KEY + "/endpoints", worker.endpoints)
+
+    assert retry_after == {KEY: now + CONFIG.metadata_endpoint_seconds}
     async with AsyncSession(storage) as session:
         old = await session.get(db.PublicFeed, key)
         assert old.checked == now - 1000

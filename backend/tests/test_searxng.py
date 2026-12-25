@@ -17,6 +17,23 @@ from test_routing import AUTH, DATA, seed, update_alias
 OPTIONS = {"provider": "searxng"}
 
 
+def test_search_results_drop_embedded_credentials():
+    safe = {"title": "Safe", "url": "https://example.org/safe", "content": "result"}
+    rows = searxng.context(
+        {
+            "results": [
+                {
+                    "title": "Private",
+                    "url": "https://:secret@example.org/private",
+                    "content": "do not include",
+                },
+                safe,
+            ]
+        }
+    )
+    assert rows == [{"title": "Safe", "url": safe["url"], "snippet": "result"}]
+
+
 async def test_search_configuration(storage, monkeypatch):
     await seed(storage, Policy())
     calls = []

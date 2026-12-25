@@ -19,6 +19,7 @@ from identity.auth import Login
 from identity.token_policy import Policy
 from inference.service import Router
 from observability import analytics, monitoring, rollups, telemetry
+from observability.timeline import Timeline
 from sqlalchemy import delete, insert, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
@@ -38,6 +39,273 @@ from test_workspace import ISSUER, ORIGIN, PROVIDER, IdP
 BASE = "/api/workspace/monitoring"
 JOBS = "/api/workspace/logs"
 TOKEN = "metrics-token-" + ("z" * 36)
+
+
+def test_signals_record_only_known_dispatched_calls():
+    signals = telemetry.Signals()
+    signals.record(
+        "failed",
+        0.5,
+        False,
+        {
+            "retries": 1,
+            "cache": {"status": "MISS"},
+            "attempts": [
+                {
+                    "role": "answer",
+                    "dispatched": True,
+                    "success": False,
+                    "status": 429,
+                    "tokens": None,
+                    "dispatch_ms": 5,
+                    "first_ms": 3,
+                    "latency_ms": 15,
+                },
+                {"role": "private-role", "dispatched": True},
+                {"role": "answer", "dispatched": False},
+            ],
+            "auxiliary": [
+                {
+                    "role": "classifier",
+                    "dispatched": True,
+                    "success": True,
+                    "status": 200,
+                    "tokens": 7,
+                    "latency_ms": 12,
+                }
+            ],
+        },
+        [{"name": "admission", "start_ms": 0, "duration_ms": 10}],
+        None,
+    )
+    sample = signals.registry.get_sample_value
+    assert sample("ai_gateway_calls_total", {"role": "answer", "result": "failed"}) == 1
+    assert (
+        sample("ai_gateway_calls_total", {"role": "classifier", "result": "success"})
+        == 1
+    )
+    assert sample("ai_gateway_unknown_usage_total", {"role": "answer"}) == 1
+    assert sample("ai_gateway_tokens_total", {"role": "classifier"}) == 7
+    assert sample("ai_gateway_upstream_limits_total", {"role": "answer"}) == 1
+    assert sample("ai_gateway_response_cache_total", {"status": "MISS"}) == 1
+    assert (
+        sample("ai_gateway_phase_duration_seconds_count", {"phase": "admission"}) == 1
+    )
+    assert sample("ai_gateway_phase_duration_seconds_count", {"phase": "answer"}) == 1
+    assert (
+        sample("ai_gateway_calls_total", {"role": "private-role", "result": "failed"})
+        is None
+    )
+
+
+def test_otlp_spans_exclude_undispatched_and_unknown_roles():
+    timeline = Timeline()
+    timeline.steps = [
+        {"name": "admission", "start_ms": 1, "duration_ms": 3},
+        {"name": "private-phase", "start_ms": 2, "duration_ms": 4},
+    ]
+    timeline.calls = [
+        {
+            "role": role,
+            "index": 0,
+            "connection": "private-connection",
+            "target": "private-target",
+            "alias_path": ["private-alias"],
+            "start_ms": 5,
+        }
+        for role in ("answer", "classifier", "private-role")
+    ]
+    report = {
+        "trace_id": "a" * 32,
+        "attempts": [
+            {
+                "dispatched": True,
+                "latency_ms": 8,
+                "dispatch_ms": 2,
+                "success": True,
+                "usage": {"input_tokens": 7, "output_tokens": 3},
+            }
+        ],
+        "auxiliary": [{"dispatched": False}],
+    }
+    spans = telemetry.otlp_spans_v1(timeline, report, 20, "completed")
+    assert [span["name"] for span in spans] == [
+        "ai_gateway.request",
+        "ai_gateway.admission",
+        "chat",
+    ]
+    assert spans[2]["kind"] == 3
+    assert spans[2]["parentSpanId"] == spans[0]["spanId"]
+    assert {attribute["key"] for attribute in spans[2]["attributes"]} == {
+        "gen_ai.operation.name",
+        "ai_gateway.role",
+        "gen_ai.usage.input_tokens",
+        "gen_ai.usage.output_tokens",
+    }
+    assert "private-" not in json.dumps(spans)
+
+
+@pytest.mark.parametrize(
+    "path,method,claim,operation",
+    [
+        ("/v1/chat/completions", "POST", False, "chat"),
+        ("/v1/chat/completions", "GET", False, "stored_chat"),
+        ("/v1/chat/completions/validate", "POST", False, "preflight"),
+        ("/v1/responses/input_tokens", "POST", False, "token_count"),
+        ("/v1/responses/r1", "GET", False, "stored_response"),
+        ("/v1/conversations/c1", "GET", False, "conversation"),
+        ("/v1/videos/v1", "GET", False, "video"),
+        ("/v1/traces/t1", "GET", False, "traces"),
+        ("/v1/models/m1", "GET", False, "models"),
+        ("/v1/jobs/j1", "GET", False, "queue"),
+        ("/v1/chat/completions", "POST", True, "job_execution"),
+    ],
+)
+def test_observer_route_labels_preserve_operation_precedence(
+    path, method, claim, operation
+):
+    observer = telemetry.Observer(None)
+    observer.finish(
+        {"path": path, "method": method, "job_claim": claim}, 200, True, None, None
+    )
+    assert (
+        observer.signals.registry.get_sample_value(
+            "ai_gateway_http_requests_total",
+            {"operation": operation, "status_class": "2xx"},
+        )
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    "original,status,sent,error,expected,first_ms",
+    [
+        ("pending", 200, True, None, "failed", 7),
+        ("completed", 200, False, None, "cancelled", 7),
+        ("completed", 503, True, "upstream_failure", "failed", None),
+        ("completed", 200, True, None, "completed", 7),
+    ],
+)
+def test_observer_delivery_outcome_and_first_output(
+    original, status, sent, error, expected, first_ms
+):
+    from types import SimpleNamespace
+
+    observer = telemetry.Observer(None)
+    observer.running = True
+    job = SimpleNamespace(
+        registered=True,
+        timeline=Timeline(),
+        meter=SimpleNamespace(owner="local"),
+        report={
+            "trace_id": "a" * 32,
+            "attempts": [],
+            "auxiliary": [],
+            "outcome": original,
+        },
+    )
+    observer.finish(
+        {"path": "/v1/chat/completions", "execution": job},
+        status,
+        sent,
+        7,
+        error,
+    )
+    delivery = observer.deliveries.get_nowait()["info"]
+    assert delivery["outcome"] == expected
+    assert delivery["first_ms"] == first_ms
+    assert delivery.get("error") == (error if expected != "completed" else None)
+
+
+@pytest.mark.parametrize(
+    "cache,usage,expected",
+    [
+        ({}, [], (None, None)),
+        ({"status": "HIT"}, [], (0, 0)),
+        ({"status": "COALESCED"}, [{}], (0, 0)),
+        ({}, [{"input_tokens": 4, "output_tokens": 2}], (4, 2)),
+        ({}, [{"prompt_tokens": 3, "completion_tokens": 1}, {}], (None, None)),
+    ],
+)
+def test_monitoring_log_usage_preserves_unknown_and_cached_tokens(
+    cache, usage, expected
+):
+    log = db.RequestLog(
+        trace_id="a" * 32,
+        owner="local",
+        token_id="test",
+        scope="chat",
+        requested="model",
+        created=1,
+        data={
+            "outcome": "completed",
+            "cache": cache,
+            "attempts": [{"dispatched": True, "usage": item} for item in usage],
+        },
+    )
+    job = monitoring.entry(log, "test")
+    assert (job.input_tokens, job.output_tokens) == expected
+
+
+def test_monitoring_calls_keep_relative_timing_and_sort_unknown_starts_last():
+    log = db.RequestLog(
+        trace_id="a" * 32,
+        owner="local",
+        token_id="test",
+        scope="chat",
+        requested="model",
+        created=1,
+        data={
+            "attempts": [
+                {"model": "first", "dispatch_ms": 20, "latency_ms": 15, "first_ms": 10},
+                {"model": "unlinked"},
+            ],
+            "auxiliary": [{"role": "classifier", "model": "judge", "latency_ms": 5}],
+        },
+        monitor={
+            "calls": [
+                {"role": "answer", "index": 0, "start_ms": 100},
+                {"role": "classifier", "index": 0, "start_ms": 50},
+            ]
+        },
+    )
+    calls = monitoring.call_details(log)
+    assert [call.model for call in calls] == ["judge", "first", "unlinked"]
+    assert calls[1].start_ms == 120
+    assert calls[1].duration_ms == 0
+    assert calls[1].first_token_ms == 0
+    assert calls[2].start_ms is None
+
+
+@pytest.mark.parametrize(
+    "outcome,expected",
+    [
+        (
+            "pending",
+            "The request is still open. Check its deadline before submitting another job.",
+        ),
+        (
+            "interrupted",
+            "Check router restarts and database readiness. Confirm upstream usage before retrying.",
+        ),
+        (
+            "cancelled",
+            "Check the client's timeout and network. An upstream call may already have incurred usage.",
+        ),
+    ],
+)
+def test_monitoring_terminal_recommendation_precedes_provider_error(outcome, expected):
+    log = db.RequestLog(
+        trace_id="a" * 32,
+        owner="local",
+        token_id="test",
+        scope="chat",
+        requested="model",
+        created=1,
+        data={"outcome": outcome},
+        monitor={"provider_status": 429},
+    )
+    assert monitoring.recommend(monitoring.entry(log, "test")) == expected
 
 
 def observed(storage, send, settings=None):

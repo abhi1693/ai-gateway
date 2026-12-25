@@ -39,6 +39,15 @@ MIME_EXTENSIONS = {v: k for k, v in reversed(FORMATS.items())} | {
 }
 
 
+def _audio_extension(file: UploadFile) -> str:
+    ext = (file.filename or "").lower().rpartition(".")[2]
+    if ext not in FORMATS:
+        ext = MIME_EXTENSIONS.get((file.content_type or "").lower(), "")
+    if ext not in FORMATS:
+        raise content_files.FileProblem("unsupported_audio_file")
+    return ext
+
+
 def fields(form: FormData) -> tuple[tuple[str, bytes, str], dict[str, Any]]:
     data = dict(form)
     if len(data) != len(form.multi_items()) or data.keys() - {
@@ -54,11 +63,7 @@ def fields(form: FormData) -> tuple[tuple[str, bytes, str], dict[str, Any]]:
         raise content_files.FileProblem("missing_audio_file")
     if file.size > content_files.BYTES_LIMIT:
         raise OverflowError
-    ext = (file.filename or "").lower().rpartition(".")[2]
-    if ext not in FORMATS:
-        ext = MIME_EXTENSIONS.get((file.content_type or "").lower(), "")
-    if ext not in FORMATS:
-        raise content_files.FileProblem("unsupported_audio_file")
+    ext = _audio_extension(file)
     model = data.get("model")
     if (
         not isinstance(model, str)

@@ -69,47 +69,51 @@ class SearchError(Exception):
     pass
 
 
+def _result(item: object, seen: set[str]) -> dict[str, str] | None:
+    if not isinstance(item, dict):
+        return None
+    url = item.get("url")
+    title = item.get("title")
+    snippet = item.get("content") or ""
+    if (
+        not isinstance(title, str)
+        or not isinstance(url, str)
+        or not isinstance(snippet, str)
+        or len(url) > 512
+        or url in seen
+    ):
+        return None
+    try:
+        parts = urlsplit(url)
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.username
+            or parts.password
+        ):
+            return None
+    except ValueError:
+        return None
+    row = {"title": title[:140], "url": url, "snippet": snippet[:500]}
+    if (
+        len(
+            json.dumps(json.dumps(row, ensure_ascii=False), ensure_ascii=False).encode()
+        )
+        > 1450
+    ):
+        return None
+    return row
+
+
 def context(payload: object) -> list[dict[str, str]]:
     rows = []
-    seen = set()
+    seen: set[str] = set()
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         raise SearchError("searxng_unavailable")
     for item in payload["results"][:40]:
-        if not isinstance(item, dict):
-            continue
-        url = item.get("url")
-        title = item.get("title")
-        snippet = item.get("content") or ""
-        if (
-            not isinstance(title, str)
-            or not isinstance(url, str)
-            or not isinstance(snippet, str)
-            or len(url) > 512
-            or url in seen
-        ):
-            continue
-        try:
-            parts = urlsplit(url)
-            if (
-                parts.scheme not in ("http", "https")
-                or not parts.hostname
-                or parts.username
-            ):
-                continue
-        except ValueError:
-            continue
-        row = {"title": title[:140], "url": url, "snippet": snippet[:500]}
-        if (
-            len(
-                json.dumps(
-                    json.dumps(row, ensure_ascii=False), ensure_ascii=False
-                ).encode()
-            )
-            > 1450
-        ):
-            continue
-        rows.append(row)
-        seen.add(url)
+        if row := _result(item, seen):
+            rows.append(row)
+            seen.add(row["url"])
         if len(rows) == 5:
             break
     if not rows:

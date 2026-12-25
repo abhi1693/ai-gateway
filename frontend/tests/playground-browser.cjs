@@ -403,6 +403,10 @@ async function run({ origin, workspace, cookies, job }) {
     await pickOption(get("combobox", "Output format"), "txt");
     await waitReady();
     await button("Inspect request").click();
+    assert.equal(
+      await get("region", "Next request").evaluate((element) => element.tagName),
+      "SECTION",
+    );
     await p
       .locator(".pg-json pre")
       .filter({ hasText: /inline file/ })

@@ -537,6 +537,22 @@ async def overview(
     )
 
 
+def token_total(
+    cache: dict[str, Any], usage: list[dict[str, Any]], key: str, alternate: str
+) -> int | None:
+    if cache.get("status") in {"HIT", "COALESCED"}:
+        return 0
+    if not usage:
+        return None
+    result = 0
+    for item in usage:
+        value = item.get(key, item.get(alternate))
+        if value is None:
+            return None
+        result += value
+    return result
+
+
 def entry(log: db.RequestLog, label: str) -> Job:
     data = log.data
     delivery = log.delivery or {}
@@ -557,26 +573,13 @@ def entry(log: db.RequestLog, label: str) -> Job:
 
     cache = data.get("cache", {})
 
-    def total(key: str, alternate: str) -> int | None:
-        if cache.get("status") in {"HIT", "COALESCED"}:
-            return 0
-        if not usage:
-            return None
-        result = 0
-        for item in usage:
-            value = item.get(key, item.get(alternate))
-            if value is None:
-                return None
-            result += value
-        return result
-
     return Job(
         cache_status=cache.get("status"),
         cache_reason=cache.get("reason"),
         failover=data.get("failover"),
         workspace_id=log.owner,
-        input_tokens=total("prompt_tokens", "input_tokens"),
-        output_tokens=total("completion_tokens", "output_tokens"),
+        input_tokens=token_total(cache, usage, "prompt_tokens", "input_tokens"),
+        output_tokens=token_total(cache, usage, "completion_tokens", "output_tokens"),
         trace_id=log.trace_id,
         request_id=monitor.get("request_id"),
         created=log.created,
@@ -614,6 +617,55 @@ def entry(log: db.RequestLog, label: str) -> Job:
     )
 
 
+def call_detail(item: dict[str, Any], link: dict[str, Any], role: str) -> Call:
+    usage = item.get("usage") or {}
+    start = link.get("start_ms")
+    offset = item.get("dispatch_ms", 0)
+    duration = item.get("latency_ms")
+    return Call(
+        fallback=item.get("fallback", False),
+        session_affinity=item.get("session_affinity", False),
+        failure=item.get("failure") or item.get("error"),
+        circuit=item.get("circuit"),
+        cooldown_seconds=item.get("cooldown_seconds"),
+        slow=item.get("slow", False),
+        role=role,
+        model=item["model"],
+        reported_model=item.get("reported_model"),
+        connection=link.get("connection"),
+        provider_id=link.get("provider_id"),
+        model_id=link.get("model_id"),
+        offering_id=link.get("offering_id"),
+        operation=link.get("operation"),
+        catalog_revision=link.get("catalog_revision"),
+        target=link.get("target"),
+        alias_path=link.get("alias_path", item.get("alias_path", [])),
+        start_ms=start + offset if start is not None else None,
+        duration_ms=(max(0, duration - offset) if duration is not None else None),
+        first_token_ms=(
+            max(0, item["first_ms"] - offset) if "first_ms" in item else None
+        ),
+        dispatched=bool(item.get("dispatched")),
+        success=item.get("success"),
+        status=item.get("status"),
+        provider_status=item.get("provider_status"),
+        effort=item.get("effort"),
+        validation=item.get("validation"),
+        schema_valid=item.get("schema_valid"),
+        tokens=item.get("tokens"),
+        estimated_usd=item.get("usage_estimate_usd"),
+        searches=item.get("searches", 0),
+        web_operations=item.get("web_operations", 0),
+        generated_images=item.get("generated_images"),
+        input_tokens=usage.get("prompt_tokens", usage.get("input_tokens")),
+        output_tokens=usage.get("completion_tokens", usage.get("output_tokens")),
+        cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
+        reasoning_tokens=(usage.get("completion_tokens_details") or {}).get(
+            "reasoning_tokens"
+        ),
+    )
+
+
 def call_details(row: db.RequestLog) -> list[Call]:
     monitor = row.monitor or {}
     answers = row.data.get("attempts", [])
@@ -624,74 +676,20 @@ def call_details(row: db.RequestLog) -> list[Call]:
         for index, item in enumerate(group):
             role = item.get("role", "answer")
             link = links.get((role, index), {})
-            usage = item.get("usage") or {}
-            start = link.get("start_ms")
-            offset = item.get("dispatch_ms", 0)
-            duration = item.get("latency_ms")
-            calls.append(
-                Call(
-                    fallback=item.get("fallback", False),
-                    session_affinity=item.get("session_affinity", False),
-                    failure=item.get("failure") or item.get("error"),
-                    circuit=item.get("circuit"),
-                    cooldown_seconds=item.get("cooldown_seconds"),
-                    slow=item.get("slow", False),
-                    role=role,
-                    model=item["model"],
-                    reported_model=item.get("reported_model"),
-                    connection=link.get("connection"),
-                    provider_id=link.get("provider_id"),
-                    model_id=link.get("model_id"),
-                    offering_id=link.get("offering_id"),
-                    operation=link.get("operation"),
-                    catalog_revision=link.get("catalog_revision"),
-                    target=link.get("target"),
-                    alias_path=link.get("alias_path", item.get("alias_path", [])),
-                    start_ms=start + offset if start is not None else None,
-                    duration_ms=(
-                        max(0, duration - offset) if duration is not None else None
-                    ),
-                    first_token_ms=(
-                        max(0, item["first_ms"] - offset)
-                        if "first_ms" in item
-                        else None
-                    ),
-                    dispatched=bool(item.get("dispatched")),
-                    success=item.get("success"),
-                    status=item.get("status"),
-                    provider_status=item.get("provider_status"),
-                    effort=item.get("effort"),
-                    validation=item.get("validation"),
-                    schema_valid=item.get("schema_valid"),
-                    tokens=item.get("tokens"),
-                    estimated_usd=item.get("usage_estimate_usd"),
-                    searches=item.get("searches", 0),
-                    web_operations=item.get("web_operations", 0),
-                    generated_images=item.get("generated_images"),
-                    input_tokens=usage.get("prompt_tokens", usage.get("input_tokens")),
-                    output_tokens=usage.get(
-                        "completion_tokens", usage.get("output_tokens")
-                    ),
-                    cached_tokens=(usage.get("prompt_tokens_details") or {}).get(
-                        "cached_tokens"
-                    ),
-                    reasoning_tokens=(usage.get("completion_tokens_details") or {}).get(
-                        "reasoning_tokens"
-                    ),
-                )
-            )
+            calls.append(call_detail(item, link, role))
     return sorted(
         calls, key=lambda c: c.start_ms if c.start_ms is not None else float("inf")
     )
 
 
 def recommend(job: Job) -> str:
-    if job.outcome == "pending":
-        return "The request is still open. Check its deadline before submitting another job."
-    if job.outcome == "interrupted":
-        return "Check router restarts and database readiness. Confirm upstream usage before retrying."
-    if job.outcome == "cancelled":
-        return "Check the client's timeout and network. An upstream call may already have incurred usage."
+    terminal_advice = {
+        "pending": "The request is still open. Check its deadline before submitting another job.",
+        "interrupted": "Check router restarts and database readiness. Confirm upstream usage before retrying.",
+        "cancelled": "Check the client's timeout and network. An upstream call may already have incurred usage.",
+    }
+    if job.outcome in terminal_advice:
+        return terminal_advice[job.outcome]
     if job.provider_status is not None:
         return provider_hint(
             job.provider_status,
@@ -774,19 +772,12 @@ async def details(engine: AsyncEngine, owner: Scope, trace_id: str) -> Detail:
         )
 
 
-def page_query(
-    owner: Scope, f: QueryFields, now: float, position: float | None = None
-) -> LogQuery:
+def call_filter_conditions(f: QueryFields) -> list[ColumnElement[bool]]:
     row = db.RequestLog
     data = cast(col(row.data), JSONB)
-    statement = select(row).where(
-        in_scope(col(row.owner), owner),
-        col(row.created) >= now - rollups.WINDOWS[f.period],
-        func.coalesce(col(row.data)["benchmark"].as_boolean(), False)
-        == (f.mode == "evaluation"),
-    )
+    conditions: list[ColumnElement[bool]] = []
     if f.target:
-        statement = statement.where(
+        conditions.append(
             or_(
                 col(row.requested) == f.target,
                 col(row.monitor)["calls"].contains([{"alias_path": [f.target]}]),
@@ -806,7 +797,7 @@ def page_query(
             else_=data["auxiliary"],
         )
         call = func.jsonb_extract_path(calls, link["index"].as_string(), type_=JSONB)
-        statement = statement.where(
+        conditions.append(
             select(1)
             .select_from(links)
             .where(
@@ -820,11 +811,11 @@ def page_query(
             .exists()
         )
     elif f.connection:
-        statement = statement.where(
+        conditions.append(
             col(row.monitor)["calls"].contains([{"connection": f.connection}])
         )
     if f.model and not f.connection:
-        statement = statement.where(
+        conditions.append(
             or_(
                 *[
                     data[part].contains([{key: f.model}])
@@ -833,6 +824,13 @@ def page_query(
                 ]
             )
         )
+    return conditions
+
+
+def metadata_filter_conditions(f: QueryFields) -> list[ColumnElement[bool]]:
+    row = db.RequestLog
+    data = cast(col(row.data), JSONB)
+    conditions: list[ColumnElement[bool]] = []
     for field, value in (
         (col(row.trace_id), f.trace_id),
         (col(row.token_id), f.token_id),
@@ -859,12 +857,12 @@ def page_query(
         ),
     ):
         if value is not None:
-            statement = statement.where(field == value)
+            conditions.append(field == value)
     if f.outcome == "recovered":
-        statement = statement.where(data["retries"].as_integer() > 0)
+        conditions.append(data["retries"].as_integer() > 0)
     if f.feedback:
         accepted = data["feedback"]["accepted"].as_boolean()
-        statement = statement.where(
+        conditions.append(
             accepted.is_(None if f.feedback == "unrated" else f.feedback == "accepted")
         )
     if f.validation:
@@ -876,9 +874,9 @@ def page_query(
         }
         if f.validation == "unchecked":
             sample["structured"] = True
-        statement = statement.where(data["attempts"].contains([sample]))
+        conditions.append(data["attempts"].contains([sample]))
     if f.reason:
-        statement = statement.where(
+        conditions.append(
             or_(
                 col(row.delivery)["error"].as_string() == f.reason,
                 col(row.monitor)["error"].as_string() == f.reason,
@@ -887,13 +885,28 @@ def page_query(
             )
         )
     if f.min_ms is not None:
-        statement = statement.where(
+        conditions.append(
             func.coalesce(
                 col(row.delivery)["elapsed_ms"].as_float(),
                 data["elapsed_ms"].as_float(),
             )
             >= f.min_ms
         )
+    return conditions
+
+
+def page_query(
+    owner: Scope, f: QueryFields, now: float, position: float | None = None
+) -> LogQuery:
+    row = db.RequestLog
+    statement = select(row).where(
+        in_scope(col(row.owner), owner),
+        col(row.created) >= now - rollups.WINDOWS[f.period],
+        func.coalesce(col(row.data)["benchmark"].as_boolean(), False)
+        == (f.mode == "evaluation"),
+        *call_filter_conditions(f),
+        *metadata_filter_conditions(f),
+    )
     if f.cursor:
         if position is None:
             raise HTTPException(400, "Page has expired. Refresh the request list.")

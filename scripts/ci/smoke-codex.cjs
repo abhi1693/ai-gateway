@@ -29,7 +29,7 @@ function track(child) {
 }
 
 async function stop(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (child?.exitCode !== null || child?.signalCode !== null) return;
   child.kill("SIGTERM");
   await Promise.race([once(child, "exit"), pause(2000)]);
   if (child.exitCode === null) child.kill("SIGKILL");

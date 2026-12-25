@@ -12,7 +12,8 @@ source = (
     / "require_release_ci.py"
 )
 spec = importlib.util.spec_from_file_location("require_release_ci", source)
-assert spec and spec.loader
+assert spec is not None
+assert spec.loader is not None
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 

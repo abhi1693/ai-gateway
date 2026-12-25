@@ -102,6 +102,47 @@ def context_bounds(
         yield tiers[high], {"min_context": maximum + 1}
 
 
+def _mode_block(
+    provider: str, mode: str, entry: Payload, custom: Payload, currency: str
+) -> Block:
+    cards = (
+        context_bounds(custom["context_tier_map"], entry["context_tiers"])
+        if "context_tier_map" in custom
+        else [(entry, {})]
+    )
+    rows = []
+    for card, bounds in cards:
+        unit_prices = prices(card["pricing_config"], currency)
+        part = token_rates(unit_prices, **bounds)
+        if not complete(provider, part):
+            raise ValueError("Incomplete execution mode")
+        rows.extend(part)
+    block: Block = {"rates": rows}
+    if mode != "standard":
+        block["tier"] = mode
+    return block
+
+
+def _custom_blocks(
+    provider: str, config: Payload, custom: Payload, currency: str
+) -> list[Block]:
+    modes = custom["regions"]["default"]["execution_modes"]
+    blocks = []
+    for mode in ("standard", "priority", "flex", "fast", "ultrafast"):
+        if mode != "standard" and mode not in modes:
+            continue
+        try:
+            block = _mode_block(
+                provider, mode, modes[mode], custom, config.get("currency", currency)
+            )
+        except (ValueError, TypeError, KeyError, AttributeError):
+            if mode == "standard":
+                raise
+            continue
+        blocks.append(block)
+    return blocks
+
+
 def tables(provider: str, model: str, row: Payload, currency: str) -> list[Block]:
     config = row["pricing_config"]
     pay = prices(config, currency)
@@ -133,32 +174,38 @@ def tables(provider: str, model: str, row: Payload, currency: str) -> list[Block
 
     # Only default-region synchronous modes are comparable to gateway calls.
     # Portkey doesn't supply a UTC schedule for the off_peak mode.
-    custom = row["custom_pricing"]
-    modes = custom["regions"]["default"]["execution_modes"]
-    blocks = []
-    for mode in ("standard", "priority", "flex", "fast", "ultrafast"):
-        if mode != "standard" and mode not in modes:
-            continue
-        entry = modes[mode]
-        cards = (
-            context_bounds(custom["context_tier_map"], entry["context_tiers"])
-            if "context_tier_map" in custom
-            else [(entry, {})]
+    return _custom_blocks(provider, config, row["custom_pricing"], currency)
+
+
+def _model_parts(
+    provider: str, model: str, row: Payload, currency: str
+) -> Iterator[Part]:
+    try:
+        blocks = tables(provider, model, row, currency)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return
+    if not blocks:
+        return
+    threshold, high = 0, False
+    if match := re.fullmatch(r"(?a)(.+)-(lte|gt)-([1-9]\d{0,6})k", model):
+        if "context_tier_map" in row.get("custom_pricing", {}):
+            return
+        model, high, threshold = (
+            match[1],
+            match[2] == "gt",
+            int(match[3]) * 1000,
         )
-        rows = []
-        for card, bounds in cards:
-            unit_prices = prices(
-                card["pricing_config"], config.get("currency", currency)
-            )
-            part = token_rates(unit_prices, **bounds)
-            if not complete(provider, part):
-                raise ValueError("Incomplete execution mode")
-            rows.extend(part)
-        block: Block = {"rates": rows}
-        if mode != "standard":
-            block["tier"] = mode
-        blocks.append(block)
-    return blocks
+    yield provider, model, blocks, threshold, high
+    # Fireworks publishes short names for its own serverless models.
+    # Never expand other accounts, provider paths or size-based defaults.
+    if provider == "fireworks" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", model):
+        yield (
+            provider,
+            "accounts/fireworks/models/" + model,
+            blocks,
+            threshold,
+            high,
+        )
 
 
 class Portkey(PairedFeed):
@@ -176,31 +223,4 @@ class Portkey(PairedFeed):
                 provider == "fireworks" and re.fullmatch(r"\d+b", model)
             ):
                 continue
-            try:
-                blocks = tables(provider, model, row, currency)
-            except (ValueError, TypeError, KeyError, AttributeError):
-                continue
-            if not blocks:
-                continue
-            threshold, high = 0, False
-            if match := re.fullmatch(r"(?a)(.+)-(lte|gt)-([1-9]\d{0,6})k", model):
-                if "context_tier_map" in row.get("custom_pricing", {}):
-                    continue
-                model, high, threshold = (
-                    match[1],
-                    match[2] == "gt",
-                    int(match[3]) * 1000,
-                )
-            yield provider, model, blocks, threshold, high
-            # Fireworks publishes short names for its own serverless models.
-            # Never expand other accounts, provider paths or size-based defaults.
-            if provider == "fireworks" and re.fullmatch(
-                r"[A-Za-z0-9][A-Za-z0-9_.-]*", model
-            ):
-                yield (
-                    provider,
-                    "accounts/fireworks/models/" + model,
-                    blocks,
-                    threshold,
-                    high,
-                )
+            yield from _model_parts(provider, model, row, currency)

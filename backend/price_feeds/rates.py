@@ -96,6 +96,38 @@ def complete(provider: str, rows: list[Rate], operation: str | None = None) -> b
     return "input" in directions and (provider == "typesafe" or "output" in directions)
 
 
+def _tier_rates(blocks: list[Block]) -> dict[str | None, list[Rate]] | None:
+    tiers: dict[str | None, list[Rate]] = {}
+    for block in blocks:
+        tier = block.get("tier")
+        rows = block["rates"]
+        if tier in tiers and tiers[tier] != rows:
+            return None
+        tiers[tier] = rows
+    return tiers
+
+
+def _paired_table(
+    provider: str, threshold: int, parts: dict[bool, list[Block]]
+) -> list[Block] | None:
+    if not parts.get(False) or not parts.get(True):
+        return None
+    low = _tier_rates(parts[False])
+    high = _tier_rates(parts[True])
+    if low is None or high is None or low.keys() != high.keys():
+        return None
+    if not all(
+        complete(provider, rows) for side in (low, high) for rows in side.values()
+    ):
+        return None
+    table = []
+    for tier, rows in low.items():
+        rates = [{**r, "max_context": threshold} for r in rows]
+        rates.extend({**r, "min_context": threshold + 1} for r in high[tier])
+        table.append({"rates": rates, **({"tier": tier} if tier else {})})
+    return table
+
+
 def paired(entries: Iterable[Part]) -> Iterator[Entry]:
     """Join matching low/high records for each mode. Never emit tier IDs as models."""
     pairs: defaultdict[tuple[str, str, int], dict[bool, list[Block]]] = defaultdict(
@@ -109,21 +141,8 @@ def paired(entries: Iterable[Part]) -> Iterator[Entry]:
             if parts.setdefault(is_high, table) != table:
                 parts[is_high] = []
     for (provider, model, threshold), parts in pairs.items():
-        if not parts.get(False) or not parts.get(True):
-            continue
-        low, high = (
-            {b.get("tier"): b["rates"] for b in parts[side]} for side in (False, True)
-        )
-        if low.keys() != high.keys() or not all(
-            complete(provider, part) for side in (low, high) for part in side.values()
-        ):
-            continue
-        table = []
-        for tier, rows in low.items():
-            rates = [{**r, "max_context": threshold} for r in rows]
-            rates.extend({**r, "min_context": threshold + 1} for r in high[tier])
-            table.append({"rates": rates, **({"tier": tier} if tier else {})})
-        yield provider, model, table
+        if joined := _paired_table(provider, threshold, parts):
+            yield provider, model, joined
 
 
 def collect(entries: Iterable[Entry]) -> dict[str, list[Block]]:
@@ -154,11 +173,46 @@ def collect(entries: Iterable[Entry]) -> dict[str, list[Block]]:
     return {k: v for k, v in result.items() if v}
 
 
+def _active_block(
+    block: Block, day: str, seconds: int, midnight: int, expires: float
+) -> tuple[bool, float]:
+    if "date" in block:
+        expires = min(expires, midnight + 86400)
+        if day < block["date"]:
+            return False, expires
+    if "window" in block:
+        start, end = block["window"]
+        for boundary in (start, end):
+            expires = min(
+                expires, midnight + boundary + (86400 if seconds >= boundary else 0)
+            )
+        active = (
+            start <= seconds < end if start < end else seconds >= start or seconds < end
+        )
+        if not active:
+            return False, expires
+    return True, expires
+
+
+def _record_variant(
+    block: Block,
+    tier: str,
+    variants: dict[tuple[str, tuple[str, str]], list[Rate]],
+) -> None:
+    groups: defaultdict[tuple[str, str], list[Rate]] = defaultdict(list)
+    for row in block["rates"]:
+        groups[row["medium"], row["direction"]].append({**row, "tier": tier})
+    for key, rows in groups.items():
+        variants.setdefault((tier, key), rows)
+
+
 def effective(
     blocks: list[Block], now: float, expires: float
 ) -> tuple[list[Rate], float]:
     """Select the last active standard table and first matching variant per unit."""
-    if len(blocks) == 1:
+    if len(blocks) == 1 and not any(
+        key in blocks[0] for key in ("date", "window", "tier")
+    ):
         return blocks[0]["rates"], expires
     stamp = datetime.fromtimestamp(now, UTC)
     day = stamp.date().isoformat()
@@ -167,29 +221,11 @@ def effective(
     standard: list[Rate] = []
     variants: dict[tuple[str, tuple[str, str]], list[Rate]] = {}
     for block in blocks:
-        if "date" in block:
-            expires = min(expires, midnight + 86400)
-            if day < block["date"]:
-                continue
-        if "window" in block:
-            start, end = block["window"]
-            for boundary in (start, end):
-                expires = min(
-                    expires, midnight + boundary + (86400 if seconds >= boundary else 0)
-                )
-            active = (
-                start <= seconds < end
-                if start < end
-                else seconds >= start or seconds < end
-            )
-            if not active:
-                continue
+        active, expires = _active_block(block, day, seconds, midnight, expires)
+        if not active:
+            continue
         if tier := block.get("tier"):
-            groups: defaultdict[tuple[str, str], list[Rate]] = defaultdict(list)
-            for r in block["rates"]:
-                groups[r["medium"], r["direction"]].append({**r, "tier": tier})
-            for key, rows in groups.items():
-                variants.setdefault((tier, key), rows)
+            _record_variant(block, tier, variants)
         else:
             standard = block["rates"]
     return standard + [r for rows in variants.values() for r in rows], expires

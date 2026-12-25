@@ -65,6 +65,11 @@ jobs:
             test -s "reports/coverage-shard-$shard"
             cp "reports/coverage-shard-$shard" ".coverage.shard-$shard"
           done
+          COVERAGE_FILE=.coverage.dev-watch \
+            uv run --project backend --locked --no-build coverage run \
+              --include='*/scripts/dev-watch.py' \
+              -m pytest backend/tests/test_dev_watch.py
+          test -s .coverage.dev-watch
           uv run --project backend --locked --no-build coverage combine
           uv run --project backend --locked --no-build coverage xml -o reports/coverage.xml
           uv run --project backend --locked --no-build coverage report --skip-covered | tee reports/coverage.txt
@@ -297,6 +302,17 @@ jobs:
           pattern: browser-shard-*-${{ github.run_attempt }}
           merge-multiple: true
           path: reports
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.12.1'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Measure backend Node coverage
+        run: |
+          npm ci --ignore-scripts --prefix backend
+          ./backend/node_modules/.bin/c8 --reporter=lcov --report-dir=backend/reports/node-coverage node --test backend/tests/*.test.cjs
+          test -s backend/reports/node-coverage/lcov.info
+          sed -i "s|^SF:backend/|SF:${GITHUB_WORKSPACE}/backend/|" backend/reports/node-coverage/lcov.info
       - name: Cache SonarQube packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

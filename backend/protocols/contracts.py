@@ -103,7 +103,7 @@ def _pattern(expr: str, path: Path) -> SchemaValidator:
     # Restrict to a portable subset of the Rust regex engine. Reject inline
     # options, backreferences, lookaround and engine-specific character classes.
     if (
-        not 1 <= len(expr) <= 256
+        len(expr) > 256
         or not expr.isascii()
         or re.search(r"\(\?(?!:)|\\[A-Za-z0-9]|&&|~~|--", expr)
     ):
@@ -128,6 +128,25 @@ class ValidationLimit(ValueError):
     """The instance exceeds safe local measurement limits."""
 
 
+def _array_work(
+    schema: Mapping[str, Any], items: list[JsonValue], remaining: int
+) -> int:
+    if len(items) > remaining:
+        raise ValidationLimit
+    for item in items:
+        remaining = _work(schema, item, remaining)
+    return remaining
+
+
+def _alternative_work(
+    schema: Mapping[str, Any], instance: JsonValue, remaining: int
+) -> int:
+    for key in ("allOf", "anyOf", "oneOf"):
+        for branch in schema.get(key, ()):
+            remaining = _work(branch, instance, remaining)
+    return remaining
+
+
 def _work(schema: Mapping[str, Any], instance: JsonValue, remaining: int) -> int:
     # A small schema can apply hundreds of checks to every item of a large
     # array. Bound the cross product before jsonschema constructs error trees.
@@ -137,18 +156,13 @@ def _work(schema: Mapping[str, Any], instance: JsonValue, remaining: int) -> int
     )
     if remaining < 0:
         raise ValidationLimit
-    for key in ("allOf", "anyOf", "oneOf"):
-        for branch in schema.get(key, ()):
-            remaining = _work(branch, instance, remaining)
+    remaining = _alternative_work(schema, instance, remaining)
     if isinstance(instance, dict):
         for name, child in props.items():
             if name in instance:
                 remaining = _work(child, instance[name], remaining)
     if isinstance(instance, list) and "items" in schema:
-        if len(instance) > remaining:
-            raise ValidationLimit
-        for item in instance:
-            remaining = _work(schema["items"], item, remaining)
+        remaining = _array_work(schema["items"], instance, remaining)
     return remaining
 
 
@@ -192,22 +206,12 @@ class _SchemaExpander:
         self, node: object, path: Path = (), parents: References = (), depth: int = 0
     ) -> Schema:
         self.nodes += 1
-        if (
-            depth > MAX_DEPTH
-            or self.nodes > MAX_NODES
-            or self.size > MAX_EXPANDED_LITERALS
-        ):
-            raise Issue("schema", path, "schema_too_complex")
-        if not isinstance(node, dict):
-            raise Issue("schema", path, "invalid_schema")
+        node = self._check_limits(node, path, depth)
         result: Schema = {}
         ref = None
         for key, value in node.items():
             here = (*path, key)
-            if not path and key == SCHEMA_KEY:
-                continue
-            if not path and key in ("definitions", "$defs"):
-                self._definitions(key, value, here)
+            if self._root_keyword(path, key, value, here):
                 continue
             if key not in KEYWORDS:
                 raise Issue(key, here)
@@ -218,6 +222,27 @@ class _SchemaExpander:
         if ref is not None:
             return {"allOf": [ref, result]} if result else ref
         return result
+
+    def _root_keyword(self, path: Path, key: str, value: object, here: Path) -> bool:
+        if path:
+            return False
+        if key == SCHEMA_KEY:
+            return True
+        if key in ("definitions", "$defs"):
+            self._definitions(key, value, here)
+            return True
+        return False
+
+    def _check_limits(self, node: object, path: Path, depth: int) -> Schema:
+        if (
+            depth > MAX_DEPTH
+            or self.nodes > MAX_NODES
+            or self.size > MAX_EXPANDED_LITERALS
+        ):
+            raise Issue("schema", path, "schema_too_complex")
+        if not isinstance(node, dict):
+            raise Issue("schema", path, "invalid_schema")
+        return node
 
     def _definitions(self, key: str, value: object, here: Path) -> None:
         if not isinstance(value, dict):
@@ -265,24 +290,32 @@ class _SchemaExpander:
         if key == "items":
             return self.walk(value, here, parents, depth + 1)
         if key in {"anyOf", "allOf", "oneOf"}:
-            if not isinstance(value, list) or not 1 <= len(value) <= 8:
-                raise Issue(key, here, "invalid_alternatives")
-            return [
-                self.walk(child, (*here, i), parents, depth + 1)
-                for i, child in enumerate(value)
-            ]
+            return self._alternatives(key, value, here, parents, depth)
         if key == "additionalProperties" and type(value) is not bool:
             raise Issue(key, here)
-        if key == "pattern" and (
-            not isinstance(value, str) or value not in self.patterns
-        ):
-            if len(self.patterns) >= 16:
-                raise Issue(key, here, "schema_too_complex")
-            if not isinstance(value, str):
-                raise Issue(key, here, "unsupported_pattern")
-            self.patterns[value] = _pattern(value, here)
+        if key == "pattern":
+            self._remember_pattern(value, here)
         self.size += _literal_size(value)
         return value
+
+    def _alternatives(
+        self, key: str, value: object, here: Path, parents: References, depth: int
+    ) -> list[Schema]:
+        if not isinstance(value, list) or not 1 <= len(value) <= 8:
+            raise Issue(key, here, "invalid_alternatives")
+        return [
+            self.walk(child, (*here, i), parents, depth + 1)
+            for i, child in enumerate(value)
+        ]
+
+    def _remember_pattern(self, value: object, here: Path) -> None:
+        if isinstance(value, str) and value in self.patterns:
+            return
+        if len(self.patterns) >= 16:
+            raise Issue("pattern", here, "schema_too_complex")
+        if not isinstance(value, str):
+            raise Issue("pattern", here, "unsupported_pattern")
+        self.patterns[value] = _pattern(value, here)
 
 
 def compile_schema(schema: object) -> LocalValidator:
