@@ -104,12 +104,10 @@ async def install(
     )
 
 
-def upstream(calls, *, fail=False):
+def upstream(calls, *, fail=False, models=(CLAUDE, GPT, "other")):
     def handle(request):
         if request.method == "GET":
-            return httpx.Response(
-                200, json={"data": [{"id": name} for name in (CLAUDE, GPT, "other")]}
-            )
+            return httpx.Response(200, json={"data": [{"id": name} for name in models]})
         data = json.loads(request.content)
         calls.append((request.headers, data))
         if fail and len(calls) == 1:
@@ -235,6 +233,26 @@ async def test_prompt_cache_write_requires_covered_price_and_consent(
         stats = next(iter(activity.values()))
         assert stats.prompt_reads == 30
         assert stats.prompt_writes == 20
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        (CLAUDE + "-20260228", True),
+        ("anthropic/claude-3.5-sonnet-20260228", True),
+        (CLAUDE + "-20260230", False),
+        (CLAUDE + "-20269999", False),
+    ],
+)
+async def test_prompt_cache_write_requires_valid_dated_claude_model(
+    storage, model, expected
+):
+    await install(storage, model=model, price=True)
+    calls = []
+    with TestClient(make(storage, upstream(calls, models=(model,)))) as client:
+        result = request(client)
+    assert ("cache_control" in json.dumps(calls[0][1])) is expected
+    assert result.json()["routing"]["prompt_cache"]["explicit_write"] is expected
 
 
 @pytest.mark.parametrize("priced", [True, False])
