@@ -1,0 +1,32 @@
+name: Task
+description: Track a scoped maintenance or implementation task
+title: "task: "
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: State the result this task should achieve.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: Identify affected components and relevant constraints.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Give concrete, verifiable completion criteria.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: Describe how completion will be checked.
+    validations:
+      required: true

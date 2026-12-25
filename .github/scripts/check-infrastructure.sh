@@ -14,4 +14,4 @@ docker compose -f compose.yaml --env-file .env.example config --format json |
       all(.depends_on.migrate.condition == "service_completed_successfully"))
   '
 kubectl kustomize deploy > /dev/null
-python3 -m unittest discover -s .github/tests
+python3 -m unittest discover -s backend/tests -p test_release_ci.py

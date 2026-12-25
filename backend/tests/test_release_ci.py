@@ -1,12 +1,20 @@
+import importlib.util
 import json
-import sys
 import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import require_release_ci as release
+source = (
+    Path(__file__).resolve().parents[2]
+    / ".github"
+    / "scripts"
+    / "require_release_ci.py"
+)
+spec = importlib.util.spec_from_file_location("require_release_ci", source)
+assert spec and spec.loader
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
 
 
 class ReleaseTests(unittest.TestCase):
