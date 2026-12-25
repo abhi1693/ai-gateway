@@ -216,6 +216,22 @@ def test_malformed_output(vector):
         )
 
 
+@pytest.mark.parametrize("indices", [[0, 0], [0, 2], [0, True]])
+def test_embedding_indices_must_be_unique_in_range_integers(indices):
+    from protocols.embeddings import validate
+
+    body = {
+        "object": "list",
+        "data": [
+            {"object": "embedding", "index": index, "embedding": [0.25]}
+            for index in indices
+        ],
+        "usage": {"prompt_tokens": 1, "total_tokens": 1},
+    }
+    with pytest.raises(ValueError):
+        validate(body, {"input": ["first", "second"]}, "test")
+
+
 @pytest.mark.parametrize(
     "service,model",
     [
