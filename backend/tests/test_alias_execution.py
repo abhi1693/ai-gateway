@@ -189,6 +189,14 @@ def test_schema_reference_diagnostics(schema, code, pointer):
     assert exc.value.detail == {"code": code, "keyword": "$ref", "pointer": pointer}
 
 
+def test_empty_schema_pattern_matches_any_string():
+    schema = {"type": "string", "pattern": ""}
+    validator = contracts.compile_schema(schema)
+    assert validator.is_valid("hello")
+    assert validator.is_valid("")
+    assert not validator.is_valid(42)
+
+
 def test_schema_expansion_counts_repeated_literals_across_branches():
     schema = {
         "$defs": {"x": {"description": "a" * 4000}},
