@@ -30,7 +30,11 @@ test("shared UI imports only its own or lower atomic layers", () => {
             : null;
         if (!target) continue;
         const fromSrc = relative(src, target).split(sep);
-        if (fromSrc[0] === "components" || fromSrc[0] === "app") {
+        if (
+          fromSrc[0] === "components" ||
+          fromSrc[0] === "app" ||
+          (fromSrc[0] === "lib" && fromSrc[1] === "api")
+        ) {
           violations.push(`${relative(src, file)} imports ${specifier}`);
         }
         const fromUi = relative(ui, target).split(sep);

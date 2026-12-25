@@ -1,5 +1,5 @@
 import { Notifications } from "@/ui/organisms/notifications";
-import "@/app/notifications.css";
+import "@/ui/notifications.css";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { Box, Database, Plus, Plug, Layers, KeyRound } from "lucide-react";

@@ -13,11 +13,12 @@ The layers describe what a component composes, not its size:
 - `templates` arrange sections into a page layout. `WorkspaceLayout` owns the shared page shell.
 
 An atomic layer may import its own layer or a lower one. Shared UI may use `lib` helpers but must not import
-`src/components` or `src/app`. `frontend/tests/atomic-architecture.test.mjs` checks these boundaries in CI.
+`src/components`, `src/app`, or `src/lib/api`. `frontend/tests/atomic-architecture.test.mjs` checks these boundaries
+in CI.
 
 - `tokens.css` defines semantic colors, spacing, control sizes, motion and focus. `controls.css` defines shared
   controls. `workspace.css` handles the shell and responsive layouts. `table.css` defines the shared account table
-  layout.
+  layout. `notifications.css` styles shared toasts.
 - `atoms` exposes typed controls. Supply a variant to Button or Link for primary, secondary, quiet and destructive
   actions. `molecules` provides IconButton for commands and IconLink for navigation when only an icon is visible. Supply
   an accessible label for both. Button defaults to `type="button"`. Use `type="submit"` to submit a form. Form prevents
