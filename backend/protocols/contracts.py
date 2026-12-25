@@ -199,14 +199,7 @@ class _SchemaExpander:
         self, node: object, path: Path = (), parents: References = (), depth: int = 0
     ) -> Schema:
         self.nodes += 1
-        if (
-            depth > MAX_DEPTH
-            or self.nodes > MAX_NODES
-            or self.size > MAX_EXPANDED_LITERALS
-        ):
-            raise Issue("schema", path, "schema_too_complex")
-        if not isinstance(node, dict):
-            raise Issue("schema", path, "invalid_schema")
+        node = self._check_limits(node, path, depth)
         result: Schema = {}
         ref = None
         for key, value in node.items():
@@ -225,6 +218,17 @@ class _SchemaExpander:
         if ref is not None:
             return {"allOf": [ref, result]} if result else ref
         return result
+
+    def _check_limits(self, node: object, path: Path, depth: int) -> Schema:
+        if (
+            depth > MAX_DEPTH
+            or self.nodes > MAX_NODES
+            or self.size > MAX_EXPANDED_LITERALS
+        ):
+            raise Issue("schema", path, "schema_too_complex")
+        if not isinstance(node, dict):
+            raise Issue("schema", path, "invalid_schema")
+        return node
 
     def _definitions(self, key: str, value: object, here: Path) -> None:
         if not isinstance(value, dict):
@@ -280,16 +284,19 @@ class _SchemaExpander:
             ]
         if key == "additionalProperties" and type(value) is not bool:
             raise Issue(key, here)
-        if key == "pattern" and (
-            not isinstance(value, str) or value not in self.patterns
-        ):
-            if len(self.patterns) >= 16:
-                raise Issue(key, here, "schema_too_complex")
-            if not isinstance(value, str):
-                raise Issue(key, here, "unsupported_pattern")
-            self.patterns[value] = _pattern(value, here)
+        if key == "pattern":
+            self._remember_pattern(value, here)
         self.size += _literal_size(value)
         return value
+
+    def _remember_pattern(self, value: object, here: Path) -> None:
+        if isinstance(value, str) and value in self.patterns:
+            return
+        if len(self.patterns) >= 16:
+            raise Issue("pattern", here, "schema_too_complex")
+        if not isinstance(value, str):
+            raise Issue("pattern", here, "unsupported_pattern")
+        self.patterns[value] = _pattern(value, here)
 
 
 def compile_schema(schema: object) -> LocalValidator:
