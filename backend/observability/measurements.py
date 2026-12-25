@@ -135,6 +135,39 @@ async def record(session: "AsyncSession", meter: "Meter") -> None:
         await SQLAlchemySession.execute(session, INCREMENT, params=values)
 
 
+def window_metrics(values: dict[str, int]) -> dict[str, int | float] | None:
+    n = values["requests"]
+    if not n:
+        return None
+    duration = values["duration"]
+    samples = values["samples"]
+    item: dict[str, int | float] = {
+        "requests": n,
+        "success_pct": 100 * values["success"] / n,
+        "timeouts": values["timeouts"],
+        "limited": values["limited"],
+        "duration_ms": duration / n,
+        "dispatch_ms": values["queue_ms"] / n,
+        "samples": samples,
+        "structured": values["structured"],
+        "checked": values["checked_schema"],
+        "unchecked": values["structured"] - values["checked_schema"],
+        "invalid": values["checked_schema"] - values["valid"],
+    }
+    if values["first_count"]:
+        item["first_ms"] = values["first_ms"] / values["first_count"]
+    if values["checked_schema"]:
+        item["structured_valid_pct"] = 100 * values["valid"] / values["checked_schema"]
+    if samples:
+        item.update(
+            input_tokens=values["input_tokens"],
+            output_tokens=values["output_tokens"],
+        )
+        if samples == n and duration:
+            item["output_per_second"] = 1000 * values["output_tokens"] / duration
+    return item
+
+
 async def summary(
     session: "AsyncSession",
     owner: str,
@@ -167,39 +200,8 @@ async def summary(
                 for c in table.columns
                 if not c.primary_key
             }
-            n = values["requests"]
-            if not n:
-                continue
-            duration = values["duration"]
-            samples = values["samples"]
-            item: dict[str, int | float] = {
-                "requests": n,
-                "success_pct": 100 * values["success"] / n,
-                "timeouts": values["timeouts"],
-                "limited": values["limited"],
-                "duration_ms": duration / n,
-                "dispatch_ms": values["queue_ms"] / n,
-                "samples": samples,
-                "structured": values["structured"],
-                "checked": values["checked_schema"],
-                "unchecked": values["structured"] - values["checked_schema"],
-                "invalid": values["checked_schema"] - values["valid"],
-            }
-            if values["first_count"]:
-                item["first_ms"] = values["first_ms"] / values["first_count"]
-            if values["checked_schema"]:
-                item["structured_valid_pct"] = (
-                    100 * values["valid"] / values["checked_schema"]
-                )
-            if samples:
-                item.update(
-                    input_tokens=values["input_tokens"],
-                    output_tokens=values["output_tokens"],
-                )
-                if samples == n and duration:
-                    item["output_per_second"] = (
-                        1000 * values["output_tokens"] / duration
-                    )
-            windows[window] = item
+            item = window_metrics(values)
+            if item is not None:
+                windows[window] = item
         results[row["name"], row["model"]] = windows
     return results

@@ -380,6 +380,38 @@ async def test_telemetry_windows_isolation_and_retention(storage):
         assert not (await s.exec(select(db.ModelMinute))).all()
 
 
+async def test_telemetry_target_filter_preserves_complete_sample_rate(storage):
+    obs = measurements.Observation()
+    obs.model = MODEL
+    obs.start -= 1
+    obs.dispatch()
+    obs.token()
+    obs.completed()
+    async with AsyncSession(storage) as s, s.begin():
+        await measurements.record(
+            s,
+            SimpleNamespace(
+                owner="local",
+                observation=obs,
+                connection="one",
+                stats={"prompt_tokens": 7, "completion_tokens": 4},
+            ),
+        )
+    async with AsyncSession(storage) as s:
+        assert not await measurements.summary(
+            s, "local", int(time.time()), targets={"other"}
+        )
+        rows = await measurements.summary(s, "local", int(time.time()), targets={"one"})
+    assert set(rows) == {("one", MODEL)}
+    assert set(rows["one", MODEL]) == {"24h"}
+    item = rows["one", MODEL]["24h"]
+    assert item["requests"] == 1
+    assert item["samples"] == 1
+    assert item["input_tokens"] == 7
+    assert item["output_tokens"] == 4
+    assert item["output_per_second"] > 0
+
+
 def test_schema_validation_is_local_and_bounded():
     schema = {
         "type": "object",
