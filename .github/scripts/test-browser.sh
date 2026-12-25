@@ -17,5 +17,5 @@ if [[ -n $shard ]]; then
   coverage_report="reports/browser-shard-$shard.info"
 fi
 uv run --project backend --locked --no-build pytest "${pytest_args[@]}" \
-  "--junitxml=$report" 2>&1 | tee "$BROWSER_ARTIFACTS/pytest.log"
+  "--junitxml=$report" --junitprefix=backend 2>&1 | tee "$BROWSER_ARTIFACTS/pytest.log"
 cat "$BROWSER_COVERAGE"/*/lcov.info > "$coverage_report"

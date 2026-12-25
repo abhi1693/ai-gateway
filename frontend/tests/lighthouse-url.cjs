@@ -49,7 +49,7 @@ async function main() {
             LIGHTHOUSE_REPORT_DIR: output,
             LIGHTHOUSE_COOKIE: "must-not-leak-to-public-url",
             LIGHTHOUSE_COOKIE_NAME: "private-session",
-            LIGHTHOUSE_ORIGIN: "http://private.invalid",
+            LIGHTHOUSE_ORIGIN: "https://private.invalid",
           },
           stdio: "inherit",
         },
@@ -68,7 +68,12 @@ async function main() {
           );
           const result = JSON.parse(report);
           assert.equal(result.requestedUrl, url);
-          assert.deepEqual(Object.keys(result.categories).sort(), categories);
+          assert.deepEqual(
+            Object.keys(result.categories).sort((left, right) =>
+              left.localeCompare(right),
+            ),
+            categories,
+          );
           assert(!report.includes("must-not-leak-to-public-url"));
         }
       }

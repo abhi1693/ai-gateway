@@ -68,5 +68,6 @@ Use `github-workflow-quality` when the fix touches a workflow or shared Actions 
 its approval step does not replace authorization already given for the fix.
 The CI workflow in `.github/workflows/ci.yml` includes backend, typing, frontend, browser, infrastructure, security,
 SonarQube, container verification, and `Required`; some jobs run conditionally. Distinguish passed, skipped,
-pending, and unobserved results. SonarQube's new-code coverage gate is a hosted result, not a substitute for
-behavior tests. Stop polling when the user asks and report the last observed status.
+pending, and unobserved results. Inspect the PR's actual SonarQube gate conditions and new issues after analysis;
+check report-import warnings when coverage or test reports changed. SonarQube's new-code coverage gate is a hosted
+result, not a substitute for behavior tests. Stop polling when the user asks and report the last observed status.

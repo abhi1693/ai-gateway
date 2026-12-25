@@ -21,9 +21,10 @@ For a workflow edit, run `actionlint` and `zizmor` as executable checks. Use the
 check and its obstacle.
 Run the repository's focused contract or script tests. A change in `abhi1693/actions` also needs its existing
 `tests/test_contracts.py`, runtime fixtures, and `.github/workflows/validate.yml` checks. A local parse or contract
-pass does not prove a hosted workflow ran. For CI speed changes, compare duration and correctness on equivalent jobs
-before and after; do not trade scan or test coverage for speed. Report the observed run state without polling when
-the user asks to stop.
+pass does not prove a hosted workflow ran. For coverage or test-report changes, inspect the hosted SonarQube import
+logs and PR quality gate conditions; artifact creation alone does not prove the reports were mapped to source files.
+For CI speed changes, compare duration and correctness on equivalent jobs before and after; do not trade scan or
+test coverage for speed. Report the observed run state without polling when the user asks to stop.
 
 Use [github-actions-security](https://github.com/konstruktoid/agent-instructions-skills)
 for a deeper workflow security review and

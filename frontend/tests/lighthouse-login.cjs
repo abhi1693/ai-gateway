@@ -1,4 +1,4 @@
-module.exports = async (browser, context) => {
+module.exports = async function login(browser, context) {
   const origin = process.env.LIGHTHOUSE_ORIGIN;
   const workspace = process.env.LIGHTHOUSE_WORKSPACE;
   const cookieName = process.env.LIGHTHOUSE_COOKIE_NAME;
