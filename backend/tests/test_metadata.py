@@ -593,3 +593,22 @@ async def test_endpoint_http_errors_keep_snapshot_and_identify_public_model(
         old = await session.get(db.PublicFeed, key)
         assert old.checked == now - 1000
         assert old.data == {"previous": {}}
+
+
+async def test_endpoint_snapshot_rejects_suffix_only_model_id(storage):
+    now = int(time.time())
+    key = "endpoint/" + KEY
+    await worker.save(storage, key, {"previous": {}}, now - 1000)
+    retry_after = {}
+    payload = {"data": {"id": MODEL, "endpoints": []}}
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        cycle = worker._Refresh(storage, client, CONFIG, now, retry_after)
+        await cycle.fetch(key, worker.BASE + "/" + KEY + "/endpoints", worker.endpoints)
+
+    assert retry_after == {KEY: now + CONFIG.metadata_endpoint_seconds}
+    async with AsyncSession(storage) as session:
+        old = await session.get(db.PublicFeed, key)
+        assert old.checked == now - 1000
+        assert old.data == {"previous": {}}
