@@ -55,6 +55,46 @@ export function useConversation(
       onSaved(poll.data);
     }
   }, [watching, poll.data, onSaved]);
+  function navigate(id: string) {
+    if (alive.current)
+      window.history.replaceState(
+        window.history.state,
+        "",
+        scopedHref(chatURL(id)),
+      );
+  }
+
+  // Stop or a network interruption can precede the response headers.
+  // Look up the client-generated turn ID without replaying inference.
+  async function recoverTurn(body: SendChat, accepted: string, issue: string) {
+    let saved: ChatDetail;
+    try {
+      saved = await getPlaygroundChat(accepted || body.chat_id || body.turn_id);
+    } catch {
+      if (alive.current)
+        setError(
+          accepted
+            ? "Could not load the saved turn. Reopen this chat before retrying."
+            : issue,
+        );
+      return;
+    }
+    if (!alive.current) return;
+    if (saved.chat.head !== body.turn_id) {
+      setError(
+        accepted
+          ? "Another turn was added. Reopen this chat from history."
+          : issue,
+      );
+      return;
+    }
+    navigate(saved.chat.id);
+    setValue(saved);
+    onSaved(saved);
+    if (!["completed", "failed", "cancelled"].includes(saved.status))
+      setError(issue);
+  }
+
   const execute = useMutation({
     mutationFn: async (body: SendChat) => {
       const cancel = new AbortController();
@@ -66,15 +106,6 @@ export function useConversation(
       };
       const checking = !!body.validate_only;
       let accepted = "";
-      function navigate(id: string) {
-        accepted = id;
-        if (alive.current)
-          window.history.replaceState(
-            window.history.state,
-            "",
-            scopedHref(chatURL(id)),
-          );
-      }
       if (!checking) {
         setLive(messages);
         setStreaming(false);
@@ -88,7 +119,10 @@ export function useConversation(
           body,
           ctx.options,
           cancel.signal,
-          navigate,
+          (id) => {
+            accepted = id;
+            navigate(id);
+          },
           (text) => {
             if (!alive.current) return;
             setStreaming(true);
@@ -104,37 +138,10 @@ export function useConversation(
         if (checking && alive.current)
           setValidation({ valid: false, error: issue });
       }
-      if (!alive.current) return;
       try {
-        // A Stop or network interruption can precede the response headers.
-        // Recover by the client-generated turn ID without replaying inference.
-        if (!checking && (accepted || interrupted)) {
-          const saved = await getPlaygroundChat(
-            accepted || body.chat_id || body.turn_id,
-          );
-          if (!alive.current) return;
-          if (saved.chat.head === body.turn_id) {
-            navigate(saved.chat.id);
-            setValue(saved);
-            onSaved(saved);
-            if (
-              saved.status !== "completed" &&
-              saved.status !== "failed" &&
-              saved.status !== "cancelled"
-            )
-              setError(issue);
-            return;
-          }
-          if (accepted)
-            issue = "Another turn was added. Reopen this chat from history.";
-        }
-        if (!checking) setError(issue);
-      } catch {
-        setError(
-          accepted
-            ? "Could not load the saved turn. Reopen this chat before retrying."
-            : issue,
-        );
+        if (!alive.current || checking) return;
+        if (accepted || interrupted) await recoverTurn(body, accepted, issue);
+        else setError(issue);
       } finally {
         setLive(null);
         controller.current = null;
@@ -167,6 +174,7 @@ export function useConversation(
     stop = async () => {
       try {
         await cancelPlaygroundTurn(value.chat.id, value.chat.head, ctx.options);
+        setError("");
         await poll.refetch();
       } catch {
         setError(

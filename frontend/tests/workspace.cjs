@@ -322,7 +322,16 @@ function staticPath(s) {
       s,
     );
   if (profile) return profile[1] + "/record.html";
-  if (["/overview", "/logs", "/budgets", "/jobs", "/providers"].includes(s))
+  if (
+    [
+      "/overview",
+      "/logs",
+      "/budgets",
+      "/jobs",
+      "/providers",
+      "/playground",
+    ].includes(s)
+  )
     return s.slice(1) + ".html";
   if (/^\/logs\/[^/]+$/.test(s)) return "logs/record.html";
   if (/^\/account\/logs\/[^/]+$/.test(s)) return "account/logs/record.html";
