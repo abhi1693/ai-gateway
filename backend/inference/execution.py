@@ -136,40 +136,59 @@ def invalid(
     messages: Sequence[dict[str, Any]] = (),
 ) -> str | None:
     choices = result.get("choices")
-    if not choices:
+    if not isinstance(choices, list) or not choices:
         return "empty_output"
     for choice in choices:
-        if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
-            return "empty_output"
-        if (
-            choice["message"].get("refusal")
-            or choice.get("finish_reason") == "content_filter"
-        ):
-            return "refused"
-        if choice.get("finish_reason") != "stop":
-            return "incomplete_output"
-        content = (choice.get("message") or {}).get("content")
-        if not isinstance(content, str) or not content.strip():
-            if not (json_object or schemas or checks) and any(
-                choice["message"].get(k) for k in ("audio", "images", "videos")
-            ):
-                continue
-            return "empty_output"
-        if json_object or schemas:
-            try:
-                value = document(content)
-                if json_object and not isinstance(value, dict):
-                    return "invalid_json_object"
-                if any(not schema.is_valid(value) for schema in schemas):
-                    return "schema_mismatch"
-            except ValidationLimit:
-                return "validation_limit"
-            except (ValueError, TypeError, RecursionError, ArithmeticError):
-                return "invalid_json_object" if json_object else "schema_mismatch"
-        if checks and not policies.check_fields(content, checks, messages):
-            return "check_failed"
+        if issue := _choice_error(choice, schemas, json_object, checks, messages):
+            return issue
     if require_search and not result.get("web_search_calls"):
         return "search_missing"
+    return None
+
+
+def _choice_error(
+    choice: object,
+    schemas: Sequence[LocalValidator],
+    json_object: bool,
+    checks: Sequence[Check],
+    messages: Sequence[dict[str, Any]],
+) -> str | None:
+    if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+        return "empty_output"
+    message = choice["message"]
+    if message.get("refusal") or choice.get("finish_reason") == "content_filter":
+        return "refused"
+    if choice.get("finish_reason") != "stop":
+        return "incomplete_output"
+    content = message.get("content")
+    if not isinstance(content, str) or not content.strip():
+        if not (json_object or schemas or checks) and any(
+            message.get(k) for k in ("audio", "images", "videos")
+        ):
+            return None
+        return "empty_output"
+    if issue := _structured_error(content, schemas, json_object):
+        return issue
+    if checks and not policies.check_fields(content, checks, messages):
+        return "check_failed"
+    return None
+
+
+def _structured_error(
+    content: str, schemas: Sequence[LocalValidator], json_object: bool
+) -> str | None:
+    if not json_object and not schemas:
+        return None
+    try:
+        value = document(content)
+        if json_object and not isinstance(value, dict):
+            return "invalid_json_object"
+        if any(not schema.is_valid(value) for schema in schemas):
+            return "schema_mismatch"
+    except ValidationLimit:
+        return "validation_limit"
+    except (ValueError, TypeError, RecursionError, ArithmeticError):
+        return "invalid_json_object" if json_object else "schema_mismatch"
     return None
 
 
@@ -252,23 +271,9 @@ class Execution:
             and request.headers.get("x-ai-cache", "").lower() != "bypass"
             else 0
         )
-        try:
-            self.schemas = policies.enforcement(self.alias, data, schema)
-        except (ValueError, TypeError, RecursionError, ArithmeticError):
-            raise HTTPException(400, "unsupported_validation_schema") from None
+        self.schemas = self._validated_schemas(data, schema)
         self.entry_schemas = self.schemas
-        self.verify = bool(
-            alias
-            and (
-                alias.validate_output
-                or alias.require_search
-                or self.schemas
-                or alias.checks
-                or alias.evaluator
-                or alias.structured_output == "require"
-            )
-        )
-        self.buffered = self.verify or policies.observe_limits(alias)
+        self._set_output_policy(alias)
         self.json_object = (
             isinstance(data.get("response_format"), dict)
             and data["response_format"].get("type") == "json_object"
@@ -288,9 +293,36 @@ class Execution:
         self.operations = 0
         self.search_attempts = 0
         self.retrieval: tuple[str, dict[str, Any]] | None = None
+        self._initialize_report(request, alias, data["model"], task_id)
+
+    def _validated_schemas(
+        self, data: dict[str, Any], schema: dict[str, Any] | None
+    ) -> list[LocalValidator]:
+        try:
+            return policies.enforcement(self.alias, data, schema)
+        except (ValueError, TypeError, RecursionError, ArithmeticError):
+            raise HTTPException(400, "unsupported_validation_schema") from None
+
+    def _set_output_policy(self, alias: "Alias | None") -> None:
+        self.verify = bool(
+            alias
+            and (
+                alias.validate_output
+                or alias.require_search
+                or self.schemas
+                or alias.checks
+                or alias.evaluator
+                or alias.structured_output == "require"
+            )
+        )
+        self.buffered = self.verify or policies.observe_limits(alias)
+
+    def _initialize_report(
+        self, request: "Request", alias: "Alias | None", model: str, task_id: str | None
+    ) -> None:
         self.report: dict[str, Any] = {
             "trace_id": secrets.token_hex(16),
-            "requested": data["model"],
+            "requested": model,
             "policy_revision": self.meter.revision,
             "created": int(time.time()),
             "strategy": self.alias.strategy if self.alias else "direct",
@@ -315,7 +347,7 @@ class Execution:
         ):
             self.pin_key = affinity.digest(
                 self.meter,
-                data["model"],
+                model,
                 self.task,
                 self.chat_id,
                 affinity.session(request.headers),
@@ -470,22 +502,12 @@ class Execution:
             task=self.task,
             search_provider=self.search_provider,
         )
-        if self.alias is not root:
-            try:
-                self.schemas = policies.enforcement(self.alias, data, self.schema)
-            except (ValueError, TypeError, RecursionError, ArithmeticError):
-                raise HTTPException(400, "unsupported_validation_schema") from None
-        else:
-            self.schemas = self.entry_schemas
-        self.verify = bool(
-            self.alias.validate_output
-            or self.alias.require_search
-            or self.schemas
-            or self.alias.checks
-            or self.alias.evaluator
-            or self.alias.structured_output == "require"
+        self.schemas = (
+            self._validated_schemas(data, self.schema)
+            if self.alias is not root
+            else self.entry_schemas
         )
-        self.buffered = self.verify or policies.observe_limits(self.alias)
+        self._set_output_policy(self.alias)
         if choice.reasoning_effort:
             data["reasoning_effort"] = choice.reasoning_effort
         if self.buffered:
@@ -634,6 +656,13 @@ class Execution:
             schema_valid=obs.valid,
         )
         bill = ledger.describe(meter)
+        self._record_provider_outcome(meter)
+        return bill
+
+    @staticmethod
+    def _record_provider_outcome(meter: "Meter") -> None:
+        item = meter.call
+        obs = meter.observation
         if obs.failure:
             item["failure"] = obs.failure
             if (
@@ -656,8 +685,6 @@ class Execution:
             item["provider_status"] = obs.provider_status
         if obs.status and not item.get("status"):
             item["status"] = obs.status
-
-        return bill
 
     def calls(self) -> list[dict[str, Any]]:
         return [*self.report["attempts"], *self.report["auxiliary"]]
@@ -831,12 +858,13 @@ def policy_id(alias: "Alias", graph: "dict[str, Alias]") -> str:
     while pending:
         for target in pending.pop().targets:
             key = target.alias
-            if key and key not in dependencies:
-                # A historical revision can reference a now-deleted alias.
-                child = graph.get(key)
-                dependencies[key] = child.model_dump() if child else None
-                if child:
-                    pending.append(child)
+            if not key or key in dependencies:
+                continue
+            # A historical revision can reference a now-deleted alias.
+            child = graph.get(key)
+            dependencies[key] = child.model_dump() if child else None
+            if child:
+                pending.append(child)
     policy = alias.model_dump()
     if dependencies:
         policy["dependencies"] = dependencies
