@@ -643,3 +643,47 @@ test("an enforced token policy uses the selected identifier even when labels mat
     safety_margin_pct: 10,
   });
 });
+
+test("a retired model stays identifiable and locked when its catalog is absent", async ({
+  app,
+  page,
+}) => {
+  const current = budget({
+    scope: "model",
+    subject: "archive/text",
+    provider: null,
+  });
+  const choices = budgets(false, [current]);
+  delete choices.subjects.provider;
+  delete choices.subjects.model;
+  const writes = [];
+  await open(
+    { app, page },
+    {
+      choices,
+      write: (route, request) => {
+        writes.push(request.postDataJSON());
+        return route.fulfill({
+          json: budget({ ...current, limit_usd: "18", revision: 12 }),
+        });
+      },
+    },
+  );
+  await row(page, "archive/text")
+    .getByRole("button", { name: /Edit budget/ })
+    .click();
+  await expect(combo(page, "Provider")).toBeDisabled();
+  await expect(field(page, "Model")).toHaveValue("archive/text");
+  await expect(field(page, "Model")).not.toBeEditable();
+  await field(page, "Limit in USD").fill("18");
+  await app.button("Save changes").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    subject: "archive/text",
+    scope: "model",
+    provider: null,
+    limit_usd: "18",
+    revision: 11,
+  });
+});
