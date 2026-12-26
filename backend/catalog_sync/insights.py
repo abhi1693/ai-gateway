@@ -274,6 +274,39 @@ async def registry_hints(
     return {r.id: RegistryHint(*r) for r in rows}
 
 
+def _visible_facts(
+    item: dict[str, Any],
+    snap: db.InventorySnapshot,
+    row: db.Workspace,
+    name: str,
+    provider: str | None,
+    sub: bool,
+    registry: Mapping[str, RegistryHint],
+) -> dict[str, dict[str, Any]]:
+    """Apply current adapter support even to a previously saved default."""
+    offline = "error" in item
+    if offline:
+        item["models"] = {
+            m: ("disabled" if m in row.disabled.get(name, ()) else "listed")
+            for m in catalog.visible_names(snap.data["models"])
+        }
+    models = item.get("models", {})
+    facts = {}
+    for model in catalog.visible_names(snap.data["models"]):
+        reg = registry.get(offering_id(provider, sub, model)) if provider else None
+        if reg and not adapter(
+            reg.provider, reg.channel, reg.upstream_id, reg.operation, reg.protocols
+        ):
+            models.pop(model, None)
+            continue
+        if model in snap.data["facts"]:
+            facts[model] = snap.data["facts"][model]
+    if offline or "defaults" in item:
+        defaults = snap.data["defaults"] if offline else item["defaults"]
+        item["defaults"] = [m for m in defaults if m in models]
+    return facts
+
+
 async def enrich(
     engine: AsyncEngine,
     row: db.Workspace,
@@ -343,32 +376,11 @@ async def enrich(
                 continue
             provider, sub = identity(row.config, name)
             item["checked"] = snap.checked
-            if "error" in item:
-                item["models"] = {
-                    m: ("disabled" if m in row.disabled.get(name, ()) else "listed")
-                    for m in catalog.visible_names(snap.data["models"])
-                }
-                item["defaults"] = [
-                    m for m in snap.data["defaults"] if m in item["models"]
-                ]
             item["insights"] = {}
-            for model, native in snap.data["facts"].items():
-                if not catalog.is_visible(snap.data["models"], model):
-                    continue
-                reg = (
-                    feeds["registry"].get(offering_id(provider, sub, model))
-                    if provider
-                    else None
-                )
-                if reg and not adapter(
-                    reg.provider,
-                    reg.channel,
-                    reg.upstream_id,
-                    reg.operation,
-                    reg.protocols,
-                ):
-                    item.get("models", {}).pop(model, None)
-                    continue
+            facts = _visible_facts(
+                item, snap, row, name, provider, sub, feeds["registry"]
+            )
+            for model, native in facts.items():
                 item["insights"][model] = combine(
                     provider,
                     sub,
@@ -456,6 +468,16 @@ class _Projection:
                     self.values[key], self.sources[key] = rate["usd"], source
 
 
+def _batch_prices(
+    feeds: dict[str, Any], key: str, now: int, ttl: int
+) -> dict[str, Any] | None:
+    table = select_prices(feeds, key, now, ttl)
+    if not table:
+        return None
+    rates = [r for r in table["rates"] if r.get("tier") == "batch"]
+    return {**table, "rates": rates} if rates else None
+
+
 def _public_prices(
     projection: _Projection,
     provider: str | None,
@@ -479,12 +501,29 @@ def _public_prices(
             return table
     # Native or reviewed standard prices do not cover asynchronous Batch.
     if provider == "openai" and operation == "chat":
-        table = select_prices(feeds, key, now, ttl)
-        if table:
-            rates = [r for r in table["rates"] if r.get("tier") == "batch"]
-            if rates:
-                return {**table, "rates": rates}
+        return _batch_prices(feeds, key, now, ttl)
     return None
+
+
+def _add_reference_data(
+    projection: _Projection,
+    provider: str | None,
+    key: str | None,
+    feeds: dict[str, Any],
+    settings: SyncSettings,
+) -> None:
+    if key and (feed := feeds.get("openrouter")):
+        data = feed.data.get(key, {})
+        if provider != "openrouter":
+            data = {
+                k: v
+                for k, v in data.items()
+                if k.endswith("_index")
+                or (k in ("context", "output") and k not in projection.values)
+            }
+        projection.add(
+            "OpenRouter", data, feed.checked, settings.metadata_catalog_seconds
+        )
 
 
 def combine(
@@ -510,18 +549,7 @@ def combine(
     )
     if entry:
         projection.add("Registry", entry.hints, entry.checked, REVIEW_TTL)
-    if key and (feed := feeds.get("openrouter")):
-        data = feed.data.get(key, {})
-        if provider != "openrouter":
-            data = {
-                k: v
-                for k, v in data.items()
-                if k.endswith("_index")
-                or (k in ("context", "output") and k not in projection.values)
-            }
-        projection.add(
-            "OpenRouter", data, feed.checked, settings.metadata_catalog_seconds
-        )
+    _add_reference_data(projection, provider, key, feeds, settings)
     endpoint = feeds.get("endpoint/" + key) if key else None
     if endpoint:
         projection.times["Endpoints"] = endpoint.checked
