@@ -47,6 +47,46 @@ async function writeReport(chunks, outputDir, sourceRoot = "src/") {
     throw new Error("Missing TypeScript coverage for " + outputDir);
 }
 
+async function watchDocumentChanges(page, session, snapshot) {
+  // Taking precise coverage resets V8's counters. A history update can run
+  // in the middle of a branch, splitting its counts across two snapshots.
+  // Flush just before the browser leaves the current document instead.
+  await session.send("Page.enable");
+  let documentVersion = 0;
+  session.on("Page.frameNavigated", ({ frame }) => {
+    if (!frame.parentId) documentVersion++;
+  });
+  await session.send("Debugger.enable");
+  const breakpoint = { eventName: "coverage-checkpoint" };
+  await session.send("DOMDebugger.setEventListenerBreakpoint", breakpoint);
+  await page.addInitScript((eventName) => {
+    window.addEventListener(eventName, () => undefined);
+    window.navigation.addEventListener("navigate", (event) => {
+      if (!event.destination.sameDocument)
+        window.dispatchEvent(new Event(eventName));
+    });
+  }, breakpoint.eventName);
+  const navigations = [];
+  function onPause() {
+    const version = documentVersion;
+    navigations.push(
+      snapshot().finally(async () => {
+        // Traversing browser history can replace the document during a
+        // snapshot. A replacement has no paused script to resume.
+        if (version === documentVersion) await session.send("Debugger.resume");
+      }),
+    );
+  }
+  session.on("Debugger.paused", onPause);
+  return async function stop() {
+    // The destination may still be handling a redirect when its URL matches.
+    // Stop accepting pauses and finish every resume before detaching.
+    await session.send("DOMDebugger.removeEventListenerBreakpoint", breakpoint);
+    session.off("Debugger.paused", onPause);
+    await Promise.all(navigations);
+  };
+}
+
 module.exports = async function collectCoverage(page, name) {
   const directory = process.env.BROWSER_COVERAGE;
   if (!directory) return;
@@ -69,38 +109,9 @@ module.exports = async function collectCoverage(page, name) {
       scripts.get(file).push(entry);
     }
   }
-  // Location changes can replace the document before another Playwright
-  // checkpoint. Take a snapshot at the navigate event, before that happens.
-  // The listener also covers pages that have no navigation handler of their own.
-  await session.send("Page.enable");
-  let documentVersion = 0;
-  session.on("Page.frameNavigated", ({ frame }) => {
-    if (!frame.parentId) documentVersion++;
-  });
-  await session.send("Debugger.enable");
-  const breakpoint = { eventName: "navigate", targetName: "Navigation" };
-  await session.send("DOMDebugger.setEventListenerBreakpoint", breakpoint);
-  await page.addInitScript(() => {
-    window.navigation.addEventListener("navigate", () => undefined);
-  });
-  const navigations = [];
-  function onPause() {
-    const version = documentVersion;
-    navigations.push(
-      snapshot().finally(async () => {
-        // Traversing browser history can replace the document during a
-        // snapshot. A replacement has no paused script to resume.
-        if (version === documentVersion) await session.send("Debugger.resume");
-      }),
-    );
-  }
-  session.on("Debugger.paused", onPause);
+  const stop = await watchDocumentChanges(page, session, snapshot);
   async function finish() {
-    // The destination may still be handling a redirect when its URL matches.
-    // Stop accepting pauses and finish every resume before detaching.
-    await session.send("DOMDebugger.removeEventListenerBreakpoint", breakpoint);
-    session.off("Debugger.paused", onPause);
-    await Promise.all(navigations);
+    await stop();
     await snapshot();
     await session.detach();
     const { mergeScriptCovs } = require("@bcoe/v8-coverage");
@@ -114,3 +125,4 @@ module.exports = async function collectCoverage(page, name) {
 
 module.exports.readMap = readMap;
 module.exports.writeReport = writeReport;
+module.exports.watchDocumentChanges = watchDocumentChanges;
