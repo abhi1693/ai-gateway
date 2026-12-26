@@ -5,6 +5,7 @@ import { Button } from "@/ui/atoms";
 import { IconButton } from "@/ui/molecules";
 import {
   listPlaygroundTargets,
+  type PlaygroundTarget,
   sendPlaygroundTranscription,
 } from "@/lib/api/generated";
 import type { Context } from "@/features/workspace/context";
@@ -18,7 +19,48 @@ const formats = [
   ["audio/mp4", "m4a"],
   ["audio/ogg", "ogg"],
 ] as const;
+type RecordingFormat = (typeof formats)[number];
 const limit = 5 * 1024 ** 2;
+
+function recordingFormat() {
+  if (
+    !window.isSecureContext ||
+    !navigator.mediaDevices?.getUserMedia ||
+    typeof MediaRecorder === "undefined"
+  )
+    return;
+  return formats.find(([mime]) => MediaRecorder.isTypeSupported(mime));
+}
+
+function dictationModel(
+  rows: PlaygroundTarget[],
+  targets: Targets,
+  selected?: string,
+) {
+  if (selected) return rows.find((row) => row.id === selected)?.id;
+  const account = targets.choices.find(
+    (item) => item.id === targets.target && !item.is_alias,
+  )?.owned_by;
+  return (
+    rows.find((row) => row.id === targets.target) ??
+    rows.find((row) => row.is_alias) ??
+    rows.find((row) => row.owned_by === account) ??
+    rows[0]
+  )?.id;
+}
+
+function dictationError(e: unknown, attempt: string) {
+  if (attempt && e instanceof ApiError && e.status === 400)
+    return (
+      attempt +
+      " — " +
+      e.message +
+      " Try a short WAV clip or another dictation model."
+    );
+  if (e instanceof DOMException)
+    return "Dictation failed (" + e.name + "). Try again.";
+  return e instanceof Error ? e.message : problem(e);
+}
 
 function release(stream: MediaStream) {
   for (const track of stream.getTracks()) track.stop();
@@ -59,12 +101,10 @@ async function microphone() {
 }
 
 async function record(
+  format: RecordingFormat,
   signal: AbortSignal,
   ready: (recorder: MediaRecorder) => void,
 ) {
-  const format = formats.find(([mime]) => MediaRecorder.isTypeSupported(mime));
-  if (!format)
-    throw new Error("This browser cannot record a supported audio format.");
   const [mimeType, extension] = format;
   const stream = await microphone();
   try {
@@ -148,7 +188,21 @@ export function useDictation(
     setStatus("");
     setRecorder(undefined);
   }
-  async function start(upload?: File) {
+  async function getClip(
+    input: File | RecordingFormat,
+    signal: AbortSignal,
+    model: string,
+  ) {
+    if (input instanceof File) return input;
+    setStatus("Waiting for microphone access…");
+    return record(input, signal, (device) => {
+      setRecorder(device);
+      setSeconds(0);
+      setStatus("Recording · " + model);
+    });
+  }
+
+  async function start(input: File | RecordingFormat) {
     if (pending.current || disabled) return;
     setClip(undefined);
 
@@ -169,17 +223,7 @@ export function useDictation(
         options,
       );
       if (signal.aborted) return;
-      const account = targets.choices.find(
-        (item) => item.id === targets.target && !item.is_alias,
-      )?.owned_by;
-      const model = selected
-        ? rows.find((row) => row.id === selected)?.id
-        : (
-            rows.find((row) => row.id === targets.target) ??
-            rows.find((row) => row.is_alias) ??
-            rows.find((row) => row.owned_by === account) ??
-            rows[0]
-          )?.id;
+      const model = dictationModel(rows, targets, selected);
       if (!model) {
         notifyError(
           selected
@@ -188,14 +232,7 @@ export function useDictation(
         );
         return;
       }
-      if (!upload) setStatus("Waiting for microphone access…");
-      const clipFile =
-        upload ??
-        (await record(signal, (device) => {
-          setRecorder(device);
-          setSeconds(0);
-          setStatus("Recording · " + model);
-        }));
+      const clipFile = await getClip(input, signal, model);
       if (signal.aborted) return;
       setRecorder(undefined);
       setStatus("Transcribing…");
@@ -211,19 +248,7 @@ export function useDictation(
       if (result.text.trim()) append(result.text.trim());
       else notifyError("No speech detected. Try again.");
     } catch (e) {
-      function errorMessage() {
-        if (attempt && e instanceof ApiError && e.status === 400)
-          return (
-            attempt +
-            " — " +
-            e.message +
-            " Try a short WAV clip or another dictation model."
-          );
-        if (e instanceof DOMException)
-          return "Dictation failed (" + e.name + "). Try again.";
-        return e instanceof Error ? e.message : problem(e);
-      }
-      if (!signal.aborted) notifyError(errorMessage());
+      if (!signal.aborted) notifyError(dictationError(e, attempt));
     } finally {
       if (!signal.aborted) {
         pending.current = null;
@@ -269,16 +294,12 @@ export function useDictation(
           onClick={() => {
             if (recorder) {
               if (recorder.state === "recording") recorder.stop();
-            } else if (
-              !window.isSecureContext ||
-              !navigator.mediaDevices?.getUserMedia ||
-              typeof MediaRecorder === "undefined" ||
-              !formats.some(([mime]) => MediaRecorder.isTypeSupported(mime))
-            ) {
-              // Open synchronously while the browser still has the user's click.
-
-              picker.current?.click();
-            } else void start();
+              return;
+            }
+            const format = recordingFormat();
+            // Open synchronously while the browser still has the user's click.
+            if (!format) picker.current?.click();
+            else void start(format);
           }}
         />
       </>

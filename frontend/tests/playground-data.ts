@@ -4,6 +4,7 @@ import type {
   ChatHistory,
   GetWorkspaceJobResult200,
   SendChat,
+  SendPlaygroundTranscription200,
   TargetCapabilities,
   TargetVariant,
   PlaygroundTarget,
@@ -132,4 +133,22 @@ export function result(
     requested_output: "text",
     ...fields,
   };
+}
+
+export const listener: PlaygroundTarget = {
+  ...target,
+  id: "personal/listener",
+};
+export const fallbackListener: PlaygroundTarget = {
+  id: "alternative/listener",
+  owned_by: "alternative",
+  is_alias: false,
+};
+export const voiceRoute: PlaygroundTarget = {
+  id: "dictate",
+  owned_by: "workspace",
+  is_alias: true,
+};
+export function transcription(text: string): SendPlaygroundTranscription200 {
+  return { text };
 }
