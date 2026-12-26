@@ -67,13 +67,13 @@ async def test_without_storage_only_local_counters_are_recorded():
 
 async def test_drop_metric_accumulates_only_new_console_losses(monkeypatch):
     observer = telemetry.Observer(None)
-    monkeypatch.setattr(console.LogQueue, "dropped", 3)
+    monkeypatch.setattr(console.LogQueue, "dropped", 0)
     counter = "ai_gateway_telemetry_dropped_total"
     task = asyncio.create_task(observer._loop_probe())
     try:
         async with asyncio.timeout(4):
             for total in (3, 8):
-                console.LogQueue.dropped = total
+                monkeypatch.setattr(console.LogQueue, "dropped", total)
                 while observer.logged_drops < total:
                     await asyncio.sleep(0.01)
                 assert (
