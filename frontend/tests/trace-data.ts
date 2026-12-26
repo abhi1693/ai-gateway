@@ -1,4 +1,12 @@
-import type { Call, Detail, Job, FailoverSummary } from "@/lib/api/generated";
+import type {
+  Call,
+  Detail,
+  Job,
+  FailoverSummary,
+  AccountToken,
+  Jobs,
+  LogChoices,
+} from "@/lib/api/generated";
 import { workspace } from "./app-data";
 
 export const trace = "b".repeat(32);
@@ -96,5 +104,35 @@ export function detail(fields: Partial<Job> = {}, calls: Call[] = []): Detail {
     reset_decisions: [],
     strategy: null,
     task_rule: false,
+  };
+}
+
+export const logChoices: LogChoices = {
+  connections: ["personal"],
+  models: ["astra"],
+  targets: ["route", "personal/astra"],
+};
+
+export function historyPage(...details: Detail[]): Jobs {
+  return {
+    as_of: Math.floor(Date.now() / 1000),
+    items: details.map(({ job, calls }) => ({ ...job, calls })),
+    next_cursor: null,
+  };
+}
+
+export function accountToken(
+  name: string,
+  id: string,
+  workspace_id: string,
+): AccountToken {
+  return {
+    name,
+    id,
+    workspace_id,
+    created: 1,
+    expires: null,
+    last_used: null,
+    status: "active",
   };
 }

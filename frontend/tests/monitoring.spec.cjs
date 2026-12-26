@@ -1,5 +1,13 @@
 const { test, expect } = require("./screen.cjs");
-const { trace, detail, call, failover } = require("./trace-data.ts");
+const {
+  trace,
+  detail,
+  call,
+  failover,
+  historyPage,
+  logChoices,
+  accountToken,
+} = require("./trace-data.ts");
 const { error } = require("./app-data.ts");
 const { configureAlias } = require("./alias-data.ts");
 
@@ -432,4 +440,151 @@ test("a removed alias that shares an object property name stays plain text on it
     page.getByRole("heading", { name: "constructor", exact: true }),
   ).toBeVisible();
   await expect(link(page, "constructor")).toHaveCount(0);
+});
+
+test("request history separates cache hits from shared generations and keeps modified clicks out of the trace drawer", async ({
+  app,
+  page,
+  context,
+}) => {
+  configureAlias(app.data);
+  const current = detail({
+    requested: "route",
+    cache_status: "COALESCED",
+    outcome: "completed",
+    status: 200,
+    streaming: true,
+    queue_wait_ms: null,
+    model: null,
+  });
+  const next = detail({
+    trace_id: "f".repeat(32),
+    cache_status: "HIT",
+    outcome: "completed",
+    status: 200,
+    queue_wait_ms: null,
+    retries: 2,
+    streaming: false,
+  });
+  await page.route("**/api/workspace/logs?*", (route) =>
+    route.fulfill({ json: historyPage(current, next) }),
+  );
+  await page.route("**/api/workspace/logs/choices?*", (route) =>
+    route.fulfill({ json: logChoices }),
+  );
+  await page.route(logs, (route) => route.fulfill({ json: current }));
+  await page.route("**/api/workspace/logs/" + next.job.trace_id, (route) =>
+    route.fulfill({ json: next }),
+  );
+  await app.open("/logs?token_id=notebook");
+  const first = page.getByRole("row").filter({ hasText: "Shared generation" });
+  await expect(first).toContainText("Streaming");
+  const other = page.getByRole("row").filter({ hasText: "Cached response" });
+  await expect(other).toContainText("2 retries");
+  const alias = first.getByRole("link", { name: "route", exact: true });
+  const modal = page.getByRole("dialog", { name: "Request details" });
+  const url = new URL(await alias.getAttribute("href"), page.url()).href;
+  await context.route("**/*", app.serve);
+  await context.route(logs, (route) => route.fulfill({ json: current }));
+  const opening = context.waitForEvent("page");
+  await alias.click({ modifiers: ["Shift"] });
+  const tab = await opening;
+  await tab.waitForURL(url);
+  await expect(tab).toHaveURL(url);
+  await expect(
+    tab.getByRole("heading", { name: "route", exact: true }),
+  ).toBeVisible();
+  await tab.close();
+  await expect(modal).toHaveCount(0);
+  await alias.click();
+  await expect(
+    modal.getByRole("link", { name: "route", exact: true }),
+  ).toHaveAttribute("href", "/w/" + app.data.owner + "/aliases/route");
+  await app.button("Next request").click();
+  await expect(
+    modal.getByRole("heading", { name: "personal/astra" }),
+  ).toBeVisible();
+  await expect(app.button("Next request")).toBeDisabled();
+  await app.button("Previous request").click();
+  await expect(
+    modal.getByRole("heading", { name: "route", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modal).not.toBeVisible();
+});
+
+test("account log filters list tokens only in scope and preserve unavailable model choices", async ({
+  page,
+  app,
+}) => {
+  const other = "f".repeat(32);
+  app.identity.workspaces.push({
+    ...app.identity.workspaces[0],
+    id: other,
+    name: "Research",
+    is_default: false,
+  });
+  await page.route("**/api/account/tokens", (route) =>
+    route.fulfill({
+      json: [
+        accountToken("Analyst", "notebook", app.data.owner),
+        accountToken("Trainer", "other", other),
+      ],
+    }),
+  );
+  await page.route("**/api/account/logs?*", (route) => {
+    const entry = detail(
+      { model: "retired", accepted: false, queue_wait_ms: 4 },
+      [call({ connection: null, success: null })],
+    );
+    return route.fulfill({ json: historyPage(entry) });
+  });
+  await page.route("**/api/account/logs/choices?*", (route) =>
+    route.fulfill({ json: logChoices }),
+  );
+  await app.account(
+    "logs?workspace_id=" + app.data.owner + "&model=retired&view=calls",
+  );
+  await expect(
+    page.getByRole("combobox", { name: "Model", exact: true }),
+  ).toHaveValue("retired (unavailable)");
+  await expect(
+    page.getByRole("row").filter({ hasText: "Unknown" }),
+  ).toContainText("Studio");
+  await page.getByText("More filters", { exact: true }).click();
+  const token = page.getByRole("combobox", { name: "API token", exact: true });
+  await token.click();
+  await expect(
+    page.getByRole("option", { name: "Analyst · Studio" }),
+  ).toBeVisible();
+  await expect(page.getByRole("option", { name: /Trainer/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await app.snapshot();
+  await app.account("logs?model=retired");
+  await page.getByText("More filters", { exact: true }).click();
+  await token.click();
+  await expect(
+    page.getByRole("option", { name: "Trainer · Research" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("option", { name: "Analyst · Studio" }),
+  ).toBeVisible();
+});
+
+test("a failed filter lookup leaves the requested model and log rows usable", async ({
+  app,
+  page,
+}) => {
+  await page.route("**/api/workspace/logs?*", (route) =>
+    route.fulfill({ json: historyPage(detail()) }),
+  );
+  await page.route("**/api/workspace/logs/choices?*", (route) =>
+    route.fulfill({ status: 503, json: error("Unavailable") }),
+  );
+  await app.open("/logs?model=astra");
+  await expect(app.error(/Couldn’t load log filters/)).toBeVisible();
+  await expect(
+    page.getByRole("combobox", { name: "Model", exact: true }),
+  ).toHaveValue("astra");
+  await expect(link(page, "personal/astra")).toBeVisible();
 });

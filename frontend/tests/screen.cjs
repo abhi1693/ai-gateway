@@ -60,7 +60,8 @@ const test = base.extend({
           .locator("[data-sonner-toast][data-type=error]")
           .filter({ hasText: message }),
     };
-    await page.route("**/*", (route) => respond(route, app));
+    app.serve = (route) => respond(route, app);
+    await page.route("**/*", app.serve);
     await use(app);
     await coverage?.finish();
     expect(unexpected).toEqual([]);
