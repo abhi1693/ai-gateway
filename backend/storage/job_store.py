@@ -97,6 +97,16 @@ def result_bytes(job: Job, encrypted: bytes) -> bytes:
     return render(result)
 
 
+def _reply_message(result: object) -> dict[str, Any]:
+    """Validate retained output before using it as input to another paid call."""
+    match result:
+        case {"choices": [{"message": dict() as message}, *_]}:
+            audio = message.get("audio")
+            if audio is None or isinstance(audio, dict):
+                return message
+    raise HTTPException(503, "job_input_unavailable")
+
+
 def follow_up(
     job: Job, encrypted: bytes, content: str, search_query: str | None = None
 ) -> tuple[dict[str, Any], bytes]:
@@ -107,7 +117,7 @@ def follow_up(
         raise HTTPException(410, "job_input_unavailable")
     headers, body = json.loads(decrypt(job, "request", job.request))
     result = json.loads(decrypt(job, "response", encrypted))
-    message = result["choices"][0]["message"]
+    message = _reply_message(result)
     if (
         "image" in body.get("modalities", ())
         and message.get("images")
