@@ -237,10 +237,10 @@ async def generate(
     limit: int | None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Create, run and collect once. Never replay a paid operation on failure."""
-    container_id = None
+    cleanup_url = None
 
-    async def create() -> None:
-        nonlocal container_id
+    async def create() -> str:
+        nonlocal cleanup_url
         name = "animation-" + secrets.token_hex(12)
         body = render(
             {
@@ -259,10 +259,13 @@ async def generate(
             or not re.fullmatch(r"cntr_[a-zA-Z0-9_-]{1,160}", identifier)
         ):
             raise VideoError("invalid_provider_response")
-        container_id = identifier
+        # Keep the cleanup target even if cancellation prevents the caller
+        # receiving the ID or the container fails the policy checks.
+        cleanup_url = f"{CONTAINERS}/{identifier}"
         if pricing := getattr(meter, "pricing", None):
             pricing.count("containers", 1)
         check_container_limits(container)
+        return identifier
 
     if not headers.get("Authorization"):
         raise VideoError("provider_credentials_unavailable")
@@ -270,9 +273,7 @@ async def generate(
         stage = "container"
         try:
             # Finish a bounded create even on disconnect so we can delete by ID.
-            await complete(create())
-            if container_id is None:
-                raise VideoError("invalid_provider_response")
+            container_id = await complete(create())
             stage = "responses"
             console.event(
                 logging.INFO, event="hosted_video", stage=stage, max_output_tokens=limit
@@ -309,5 +310,5 @@ async def generate(
             )
             raise
         finally:
-            if container_id:
-                await complete(remove(client, headers, f"{CONTAINERS}/{container_id}"))
+            if cleanup_url:
+                await complete(remove(client, headers, cleanup_url))
