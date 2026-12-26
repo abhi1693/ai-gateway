@@ -349,6 +349,28 @@ def test_messages_stream(tool, include, interrupted):
             assert chunks[1]["choices"][0]["delta"]["content"] == "hello"
 
 
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"type": "message_stop"},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_start", "message": MESSAGE},
+    ],
+)
+def test_out_of_order_messages_stream_fails_without_done(event):
+    start = {"type": "message_start", "message": {**MESSAGE, "content": []}}
+    finish = {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}
+    events = [start, event, finish, {"type": "message_stop"}]
+    wire = "".join(f"data: {json.dumps(item)}\n\n" for item in events)
+    reply = httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, content=wire
+    )
+    with client_for(reply, []) as client:
+        response = client.post(CHAT, json={**REQUEST, "stream": True})
+    assert "upstream_error" in response.text
+    assert "[DONE]" not in response.text
+
+
 @pytest.mark.parametrize("index", [False, 0.0, "0", 1])
 def test_stream_rejects_invalid_block_index(index):
     stream = MessagesStream(REQUEST, MODEL, None)
