@@ -381,3 +381,130 @@ test("OpenRouter can redirect directly to the approval page without a paste step
   await app.button("Continue with OpenRouter").click();
   await expect(page).toHaveURL(authorization.url);
 });
+
+test("an expired OpenRouter session returns to sign-in", async ({
+  app,
+  page,
+}) => {
+  await page.route("**/openrouter/openrouter/login", (route) =>
+    route.fulfill({ json: approval }),
+  );
+  await page.route("**/openrouter/complete", (route) =>
+    route.fulfill({ status: 401, json: error("Sign in again") }),
+  );
+  await app.open(start("openrouter"));
+  await app.button("Continue with OpenRouter").click();
+  await code(page).fill("expired");
+  await app.button("Connect account").click();
+  await expect(page).toHaveURL("https://router.invalid/");
+  await expect(code(page)).toHaveCount(0);
+});
+
+test("OpenRouter reconnection submits the one-time code only once", async ({
+  app,
+  page,
+}) => {
+  app.data.providers.studio = oauthAccount("openrouter");
+  await page.route("**/openrouter/studio/login", (route) =>
+    route.fulfill({ json: approval }),
+  );
+  const pending = Promise.withResolvers();
+  let completions = 0;
+  await page.route("**/openrouter/complete", async (route) => {
+    completions++;
+    expect(route.request().postDataJSON()).toEqual({
+      attempt: approval.attempt,
+      code: "single",
+    });
+    await pending.promise;
+    await route.fulfill({ json: connected });
+  });
+  await app.open(connections + "/provider-studio/edit");
+  await app.button("Continue with OpenRouter").click();
+  await code(page).fill("single");
+  await app.button("Connect account").click();
+  try {
+    await expect(app.button("Connecting…")).toBeDisabled();
+    await expect(app.button("Cancel")).toBeDisabled();
+    await expect(code(page)).toHaveValue("");
+    await code(page).evaluate((input) => input.form.requestSubmit());
+    await expect(code(page)).toBeDisabled();
+    await app.snapshot();
+  } finally {
+    pending.resolve();
+  }
+  await expect(page).toHaveURL(/\/connections\/provider-studio$/);
+  await expect(
+    page.getByText("Provider reconnected.", { exact: true }),
+  ).toBeVisible();
+  expect(completions).toBe(1);
+});
+
+for (const reconnect of [false, true]) {
+  const name = reconnect ? "studio" : "openrouter";
+  test(
+    "interrupted navigation after approval preserves one confirmation for " +
+      name,
+    async ({ app, page }) => {
+      if (reconnect) app.data.providers[name] = oauthAccount("openrouter");
+      const detail = connections + "/provider-" + name;
+      await page.route("**/openrouter/" + name + "/login", (route) =>
+        route.fulfill({ json: approval }),
+      );
+      await page.route("**/openrouter/complete", (route) => {
+        app.data.providers[name] = oauthAccount("openrouter");
+        return route.fulfill({ json: connected });
+      });
+      await app.open(reconnect ? detail + "/edit" : start(name));
+      await app.button("Continue with OpenRouter").click();
+      await code(page).fill("once");
+      // A 204 navigation leaves the submitting document in place.
+      await page.route(
+        "**" + detail,
+        (route) => route.fulfill({ status: 204 }),
+        { times: 1 },
+      );
+      const interrupted = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(detail) && response.status() === 204,
+      );
+      await app.button("Connect account").click();
+      await interrupted;
+      await expect(code(page)).toHaveValue("");
+      await expect(code(page)).toBeEnabled();
+      await app.snapshot();
+      await app.open(detail);
+      const message = page.getByText(
+        reconnect ? "Provider reconnected." : "Provider connected.",
+        { exact: true },
+      );
+      await expect(message).toBeVisible();
+      await page.reload();
+      await expect(message).toHaveCount(0);
+    },
+  );
+}
+
+test("a blocked session redirect clears the submitted code and releases the form", async ({
+  app,
+  page,
+}) => {
+  await app.open(start("openrouter"));
+  await page.route("**/openrouter/openrouter/login", (route) =>
+    route.fulfill({ json: approval }),
+  );
+  await page.route("**/openrouter/complete", (route) =>
+    route.fulfill({ status: 401, json: error("Sign in again") }),
+  );
+  await page.route("https://router.invalid/", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  await app.button("Continue with OpenRouter").click();
+  await code(page).fill("expired");
+  const redirect = page.waitForRequest("https://router.invalid/");
+  await app.button("Connect account").click();
+  expect((await redirect).isNavigationRequest()).toBe(true);
+  await expect(code(page)).toHaveValue("");
+  await expect(app.button("Connect account")).toBeEnabled();
+  await expect(app.error("Sign in again")).toHaveCount(0);
+});
