@@ -56,6 +56,45 @@ def inline_scripts(html: str) -> list[str]:
     return parser.bodies
 
 
+def _read_page(slug: str) -> HTMLResponse:
+    path = ROOT / (slug + ".html")
+    if not path.is_file():
+        raise HTTPException(503, "Frontend build unavailable")
+    html = path.read_text()
+    hashes = " ".join(
+        "'sha256-"
+        + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
+        + "'"
+        for body in inline_scripts(html)
+    )
+    return HTMLResponse(
+        html,
+        headers={
+            "Content-Security-Policy": f"default-src 'none'; script-src 'self' {hashes}; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src data: blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+
+async def _page_access(
+    request: Request, account: "SessionDependency", require: "SessionDependency"
+) -> bool:
+    if "job_id" in request.path_params and not re.fullmatch(
+        r"[a-f0-9]{32}", request.path_params["job_id"]
+    ):
+        raise HTTPException(404, "Job not found")
+    authenticate = require if "workspace_id" in request.path_params else account
+    try:
+        await authenticate(request)
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+        return False
+    return True
+
+
 def mount_pages(
     api: FastAPI, account: "SessionDependency", require: "SessionDependency"
 ) -> None:
@@ -64,45 +103,9 @@ def mount_pages(
 
     def page(slug: str) -> "Callable[[Request], Awaitable[Response]]":
         async def render(request: Request) -> Response:
-            if "job_id" in request.path_params and not re.fullmatch(
-                r"[a-f0-9]{32}", request.path_params["job_id"]
-            ):
-                raise HTTPException(404, "Job not found")
-            if slug != "index":
-                try:
-                    await (
-                        require(request)
-                        if "workspace_id" in request.path_params
-                        else account(request)
-                    )
-                except HTTPException as exc:
-                    if exc.status_code != 401:
-                        raise
-                    return RedirectResponse(
-                        "/", 303, headers={"Cache-Control": "no-store"}
-                    )
-            return await file_io(read)
-
-        def read() -> HTMLResponse:
-            path = ROOT / (slug + ".html")
-            if not path.is_file():
-                raise HTTPException(503, "Frontend build unavailable")
-            html = path.read_text()
-            hashes = " ".join(
-                "'sha256-"
-                + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
-                + "'"
-                for body in inline_scripts(html)
-            )
-            return HTMLResponse(
-                html,
-                headers={
-                    "Content-Security-Policy": f"default-src 'none'; script-src 'self' {hashes}; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src data: blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-                    "Cache-Control": "no-store",
-                    "X-Content-Type-Options": "nosniff",
-                    "Referrer-Policy": "no-referrer",
-                },
-            )
+            if slug != "index" and not await _page_access(request, account, require):
+                return RedirectResponse("/", 303, headers={"Cache-Control": "no-store"})
+            return await file_io(_read_page, slug)
 
         return render
 
