@@ -470,6 +470,12 @@ def end(
     response: bytes | None = None,
     ttl: float | None = None,
 ) -> None:
+    if response is not None:
+        if ttl is None:
+            raise ValueError("A stored job result requires a retention period")
+        job.expires = now + ttl
+    elif status == "expired":
+        job.expires = now
     job.finished = job.finished or now
     job.status = status
     job.ticket = job.lease_until = None
@@ -479,11 +485,6 @@ def end(
     job.provider_status = provider_status
     job.provider_error = provider_error
     job.response = response
-    if response is not None:
-        assert ttl is not None
-        job.expires = now + ttl
-    elif status == "expired":
-        job.expires = now
 
 
 @dataclass(frozen=True, slots=True)
@@ -638,12 +639,10 @@ async def finish(
         ).first()
         if row is None:
             return None
-        # The queue constraint requires a lease for running and cancelling jobs.
-        assert row.lease_until is not None
         now = time.time()
         if row.status == "cancelling":
             end(row, "cancelled", now)
-        elif row.lease_until <= now:
+        elif row.lease_until is None or row.lease_until <= now:
             end(row, "interrupted", now, error="job_interrupted", code=503)
         elif denied:
             end(row, "failed", now, error=denied, code=409)

@@ -14,6 +14,7 @@ from costs import journal
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from sqlalchemy import func, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
 from sqlalchemy.orm import defer
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -365,8 +366,10 @@ async def page(
             if before
             else (stamp.desc(), col(Job.group_id).desc())
         )
-        assert isinstance(keys, SelectOfScalar)
-        ids = (await session.exec(keys.order_by(*order).limit(limit + 1))).all()
+        page_keys = await SQLAlchemySession.execute(
+            session, keys.order_by(*order).limit(limit + 1)
+        )
+        ids = page_keys.scalars().all()
         rows = await session.exec(query.where(col(Job.group_id).in_(ids[:limit])))
         groups: dict[str | None, list[Job]] = {key: [] for key in ids[:limit]}
         for row in rows:

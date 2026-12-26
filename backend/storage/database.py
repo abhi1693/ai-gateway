@@ -1105,9 +1105,8 @@ async def _move_provider(
         )
     ):
         raise ConnectionConflict("Provider credentials are refreshing. Try again.")
-    if name in row.credentials:
-        key = read_key(row, name)
-        assert key is not None
+    key = read_key(row, name)
+    if key is not None:
         creds = dict(row.credentials)
         del creds[name]
         creds[replacement] = seal(row.id, replacement, providers[name]["base_url"], key)
