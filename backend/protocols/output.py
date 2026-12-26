@@ -7,6 +7,7 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import httpx
@@ -35,7 +36,6 @@ from .streaming import ResponsesStream, verified_events
 
 if TYPE_CHECKING:
     from identity.token_policy import Meter
-    from inference.execution import Execution
 
     from .registry import Native
 
@@ -178,6 +178,16 @@ OUTPUTS: dict[str, type[ResponseAdapter]] = {
 }
 
 
+def _observe_routed(body: Payload, meter: Meter | None) -> None:
+    if body.get("error"):
+        failover.in_band(meter, body)
+    elif body.get("status") == "completed" and body.get("output") == []:
+        capture_usage(body, meter)
+        if meter:
+            meter.observation.failure = "empty_response"
+        raise ValueError
+
+
 async def receive(
     response: httpx.Response,
     mime: str,
@@ -195,10 +205,8 @@ async def receive(
         if mime != "text/event-stream":
             raise ValueError
         stream = ResponsesStream if native.protocol == "responses" else Stream
-        return stream(
-            _events(response, native, meter, stored_id, inputs, adapter, routed),
-            stack,
-        )
+        delivery = _NativeStream(native, adapter, meter, stored_id, inputs, routed)
+        return stream(delivery.events(response), stack)
     if mime != "application/json":
         raise ValueError
     raw = b"".join([part async for part in bounded(response)])
@@ -208,13 +216,7 @@ async def receive(
             adapter.count(body), headers={"Cache-Control": "no-store"}
         )
     if routed and isinstance(body, dict):
-        if body.get("error"):
-            failover.in_band(meter, body)
-        elif body.get("status") == "completed" and body.get("output") == []:
-            capture_usage(body, meter)
-            if meter:
-                meter.observation.failure = "empty_response"
-            raise ValueError
+        _observe_routed(body, meter)
     try:
         adapter.observe(body, meter)
     except (AttributeError, KeyError) as exc:
@@ -245,27 +247,29 @@ def validation_view(body: Payload, model: str) -> Payload:
 
 
 async def finish_alias(
-    response: Response, run: Execution, stack: AsyncExitStack
+    response: Response,
+    native: Native,
+    requested: str,
+    meter: Meter | None,
+    stack: AsyncExitStack,
 ) -> Response:
     """Publish the requested alias and persist only after validation and review."""
     if isinstance(response, Stream):
         return response
-    native = run.native
-    assert native is not None
     body = await unpack(response)
     key = response_store.identifier()
-    body.update(model=run.report["requested"], id=key, store=False)
+    body.update(model=requested, id=key, store=False)
     alias_fields(body, native)
     if native.body.get("stream"):
         body["store"] = native.body.get("store", False)
         if native.previous_id:
             body["previous_response_id"] = native.previous_id
-        return ResponsesStream(verified_events(body, native, run.meter), stack)
+        return ResponsesStream(verified_events(body, native, meter), stack)
     return await deliver(
         body,
         len(response.body),
         native,
-        run.meter,
+        meter,
         stored_id=key if native.body.get("store") else None,
     )
 
@@ -304,83 +308,97 @@ def alias_fields(body: Payload, native: Native) -> None:
     body["usage"] = response_usage(body.get("usage"))
 
 
-async def _events(
-    response: httpx.Response,
-    native: Native,
-    meter: Meter | None,
-    stored_id: str | None,
-    inputs: str | list[Payload] | None,
-    adapter: ResponseAdapter,
-    routed: bool,
-) -> AsyncGenerator[bytes, None]:
-    public_id = stored_id or (response_store.identifier() if routed else None)
+@dataclass(frozen=True, slots=True)
+class _NativeStream:
+    native: Native
+    adapter: ResponseAdapter
+    meter: Meter | None
+    stored_id: str | None
+    inputs: str | list[Payload] | None
+    routed: bool
 
-    conversation = native.conversation
-    obs = meter.observation if meter else None
+    def _kind(self, event: Payload) -> str:
+        kind: str = event["type"]
+        if self.routed and (event.get("error") or kind in ("response.failed", "error")):
+            failover.in_band(self.meter, event.get("response") or event)
+        if (
+            not re.fullmatch(r"[a-z_][a-z0-9_.]{0,96}", kind)
+            or event.get("error")
+            or kind == "error"
+        ):
+            raise ValueError
+        if (
+            self.routed
+            and kind == "response.completed"
+            and event["response"].get("output") == []
+        ):
+            capture_usage(event["response"], self.meter)
+            if self.meter:
+                self.meter.observation.failure = "empty_response"
+            raise ValueError
+        return kind
 
-    try:
-        async for raw in event_data(response):
-            event = await decode(raw, object_pairs_hook=unique_object)
-            kind = event["type"]
-            if routed and (event.get("error") or kind in ("response.failed", "error")):
-                failover.in_band(meter, event.get("response") or event)
-            if (
-                not re.fullmatch(r"[a-z_][a-z0-9_.]{0,96}", kind)
-                or event.get("error")
-                or kind == "error"
-            ):
+    def _rewrite(self, event: Payload, public_id: str | None) -> Payload:
+        if public_id and "response_id" in event:
+            event["response_id"] = public_id
+        if "response" not in event:
+            return {}
+        nested: Payload = event.get("response") or {}
+        if public_id:
+            nested.update(id=public_id, store=bool(self.stored_id))
+        if self.routed:
+            nested["model"] = self.native.body["model"]
+            alias_fields(nested, self.native)
+        if self.native.previous_id:
+            nested["previous_response_id"] = self.native.previous_id
+        if self.native.conversation:
+            nested["conversation"] = {"id": self.native.conversation.row.id}
+        return nested
+
+    async def _publish(
+        self, event: Payload, public_id: str | None, done: bool, raw: bytes
+    ) -> bytes:
+        conversation = self.native.conversation
+        if not (public_id or conversation or self.native.previous_id):
+            return raw
+        if "response" not in event and "response_id" not in event:
+            return raw
+        nested = self._rewrite(event, public_id)
+        if done and (self.stored_id or conversation):
+            error = await response_store.save(
+                self.meter, nested, self.stored_id, conversation, self.inputs
+            )
+            if error is not None:
                 raise ValueError
-            if (
-                routed
-                and kind == "response.completed"
-                and event["response"].get("output") == []
-            ):
-                capture_usage(event["response"], meter)
-                if obs:
-                    obs.failure = "empty_response"
-                raise ValueError
-            done = adapter.event(event, meter)
-            if (public_id or conversation or native.previous_id) and (
-                "response" in event or "response_id" in event
-            ):
-                nested = event.get("response") or {}
-                if public_id and "response_id" in event:
-                    event["response_id"] = public_id
-                if "response" in event:
-                    if public_id:
-                        nested.update(id=public_id, store=bool(stored_id))
-                    if routed:
-                        nested["model"] = native.body["model"]
-                        alias_fields(nested, native)
-                    if native.previous_id:
-                        nested["previous_response_id"] = native.previous_id
-                    if conversation:
-                        nested["conversation"] = {"id": conversation.row.id}
-                if (
-                    done
-                    and (stored_id or conversation)
-                    and await response_store.save(
-                        meter, nested, stored_id, conversation, inputs
-                    )
-                    is not None
-                ):
-                    raise ValueError
-                # Alias frames can inherit the entire tool catalog.
-                size = None if routed and native.body.get("tools") else len(raw)
-                raw = await sized_compute(size, render, event)
-            yield b"event: " + kind.encode() + b"\ndata: " + raw + b"\n\n"
-            if done:
-                return
-    except (
-        httpx.HTTPError,
-        ValueError,
-        TypeError,
-        AttributeError,
-        KeyError,
-        RecursionError,
-        TimeoutError,
-    ):
-        pass
-    if obs:
-        mark_stream_error(meter)
-    yield ("event: error\ndata: " + json.dumps(adapter.interrupted()) + "\n\n").encode()
+        # Alias frames can inherit the entire tool catalog.
+        size = None if self.routed and self.native.body.get("tools") else len(raw)
+        return await sized_compute(size, render, event)
+
+    async def events(self, response: httpx.Response) -> AsyncGenerator[bytes, None]:
+        public_id = self.stored_id or (
+            response_store.identifier() if self.routed else None
+        )
+        try:
+            async for raw in event_data(response):
+                event = await decode(raw, object_pairs_hook=unique_object)
+                kind = self._kind(event)
+                done = self.adapter.event(event, self.meter)
+                raw = await self._publish(event, public_id, done, raw)
+                yield b"event: " + kind.encode() + b"\ndata: " + raw + b"\n\n"
+                if done:
+                    return
+        except (
+            httpx.HTTPError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            RecursionError,
+            TimeoutError,
+        ):
+            pass
+        if self.meter:
+            mark_stream_error(self.meter)
+        yield (
+            "event: error\ndata: " + json.dumps(self.adapter.interrupted()) + "\n\n"
+        ).encode()

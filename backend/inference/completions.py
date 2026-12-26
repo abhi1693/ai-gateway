@@ -1176,7 +1176,9 @@ def install(
                     request, project, policy, admission, data, run, stack
                 )
                 if run.native and response.status_code == 200:
-                    response = await finish_alias(response, run, stack)
+                    response = await finish_alias(
+                        response, run.native, run.report["requested"], run.meter, stack
+                    )
         except HTTPException as exc:
             if preview and exc.status_code in (400, 403, 429, 503):
                 return discovery.alias_validation(
