@@ -1,5 +1,6 @@
 import type {
   AccountInfo,
+  ActivityReport,
   BrowserAccounts,
   Registration,
   ModelRegistry,
@@ -303,3 +304,38 @@ export const decisionProvider: ProviderInfo = {
   concurrency: 8,
   video_generation: null,
 };
+
+export function unmeteredActivity(): ActivityReport {
+  const current = {
+    requests: 1,
+    calls: 1,
+    completed: 1,
+    cache_input: 0,
+    cached_tokens: 0,
+    decision_hits: 0,
+    estimated_usd: null,
+    input_tokens: 0,
+    lookups: 0,
+    output_tokens: 0,
+    priced: 0,
+    reported: 0,
+    retries: 0,
+    subscriptions: 1,
+    tokens: 0,
+  };
+  return {
+    current,
+    previous: null,
+    as_of: now,
+    start: now - 86400,
+    trend: [],
+    model_totals: [],
+    models: [
+      { ...current, id: "chat", name: "Chat", workspace_id: owner, trend: [] },
+    ],
+    tokens: [{ ...current, id: "beta", name: "Nightly", workspace_id: owner }],
+    workspaces: [
+      { ...current, id: owner, name: "Studio", workspace_id: owner },
+    ],
+  };
+}
