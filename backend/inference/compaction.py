@@ -45,45 +45,58 @@ def decode_input(raw: bytes | bytearray, meter: "Meter|None") -> dict[str, Any]:
     return body
 
 
+def _summary(value: dict[str, Any], meter: "Meter") -> dict[str, str]:
+    key = value.get("id")
+    token = value.get("encrypted_content")
+    if not isinstance(key, str) or not key or not isinstance(token, str) or not token:
+        raise ValueError
+    tag = binding(meter, key)
+    try:
+        plain = db.cipher().decrypt(token.encode())
+    except InvalidToken:
+        raise ValueError from None
+    if not plain.startswith(tag):
+        raise ValueError
+    return {"role": "assistant", "content": plain[len(tag) :].decode()}
+
+
+def _normalize_user_messages(values: list[Any]) -> None:
+    for index, message in enumerate(values):
+        if (
+            isinstance(message, dict)
+            and message.get("type") == "message"
+            and message.get("role") == "user"
+        ):
+            parts = message.get("content")
+            if isinstance(parts, list) and all(
+                isinstance(p, dict)
+                and p.get("type") == "input_text"
+                and isinstance(p.get("text"), str)
+                for p in parts
+            ):
+                values[index] = {
+                    "role": "user",
+                    "content": "\n".join(p["text"] for p in parts),
+                }
+
+
 def restore(values: object, meter: "Meter|None") -> None:
     """Replace a gateway item before validation, pricing and dispatch."""
     if not isinstance(values, list):
         return
-    seen = False
-    for i, value in enumerate(values):
-        if not isinstance(value, dict) or value.get("type") != "compaction":
-            continue
-        key = value.get("id")
-        token = value.get("encrypted_content")
-        if seen or not meter or not isinstance(key, str) or not isinstance(token, str):
-            raise ValueError
-        seen = True
-        tag = binding(meter, key)
-        try:
-            plain = db.cipher().decrypt(token.encode())
-        except InvalidToken:
-            raise ValueError from None
-        if not plain.startswith(tag):
-            raise ValueError
-        values[i] = {"role": "assistant", "content": plain[len(tag) :].decode()}
-    if seen:
-        for index, message in enumerate(values):
-            if (
-                isinstance(message, dict)
-                and message.get("type") == "message"
-                and message.get("role") == "user"
-            ):
-                parts = message.get("content")
-                if isinstance(parts, list) and all(
-                    isinstance(p, dict)
-                    and p.get("type") == "input_text"
-                    and isinstance(p.get("text"), str)
-                    for p in parts
-                ):
-                    values[index] = {
-                        "role": "user",
-                        "content": "\n".join(p["text"] for p in parts),
-                    }
+    # Reject ambiguous input before replacing any protected item in the request.
+    positions = (
+        i
+        for i, item in enumerate(values)
+        if isinstance(item, dict) and item.get("type") == "compaction"
+    )
+    index = next(positions, None)
+    if index is None:
+        return
+    if not meter or next(positions, None) is not None:
+        raise ValueError
+    values[index] = _summary(values[index], meter)
+    _normalize_user_messages(values)
 
 
 def prepare(body: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
