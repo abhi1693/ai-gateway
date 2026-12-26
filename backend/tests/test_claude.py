@@ -178,6 +178,41 @@ def test_image():
     ]
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"tools": TOOLS * 2},
+        {"tools": [{"type": "function", "function": {"name": "lookup", "strict": 1}}]},
+        {"tool_choice": {"type": "function", "function": {"name": "unknown"}}},
+        {"parallel_tool_calls": 1},
+    ],
+)
+def test_claude_rejects_invalid_tool_settings(extra):
+    data = {**REQUEST, "max_tokens": 32, "tools": TOOLS, **extra}
+    with pytest.raises(ValueError):
+        translate(data, "max_tokens")
+
+
+@pytest.mark.parametrize("ids", [("one",), ("one", "one")])
+def test_claude_rejects_unanswered_or_duplicate_tool_calls(ids):
+    calls = [
+        {
+            "type": "function",
+            "id": key,
+            "function": {"name": "lookup", "arguments": "{}"},
+        }
+        for key in ids
+    ]
+    assistant = {"role": "assistant", "content": "", "tool_calls": calls}
+    result = {"role": "tool", "tool_call_id": "one", "content": "sunny"}
+    history = [*REQUEST["messages"], assistant]
+    if len(ids) > 1:
+        history.append(result)
+    data = {**REQUEST, "messages": history, "tools": TOOLS, "max_tokens": 32}
+    with pytest.raises(ValueError):
+        translate(data, "max_tokens")
+
+
 def test_function_call_round_trip():
     calls = []
     reply = {**MESSAGE, "content": [TOOL], "stop_reason": "tool_use"}
