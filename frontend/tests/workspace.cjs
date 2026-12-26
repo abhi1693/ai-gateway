@@ -315,7 +315,13 @@ function staticPath(s) {
     )
   )
     return s.slice(1) + ".html";
-  if (["/overview", "/logs", "/budgets", "/jobs"].includes(s))
+  if (s === "/providers/connections") return "providers/connections.html";
+  const profile =
+    /^\/(account\/(?:providers|models)|providers|models\/catalog)\/[\w-]+$/.exec(
+      s,
+    );
+  if (profile) return profile[1] + "/record.html";
+  if (["/overview", "/logs", "/budgets", "/jobs", "/providers"].includes(s))
     return s.slice(1) + ".html";
   if (/^\/logs\/[a-f0-9]{32}$/.test(s)) return "logs/record.html";
   const match =
