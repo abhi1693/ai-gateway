@@ -100,7 +100,8 @@ def test_nested_route_cannot_restore_downgraded_cache_policy(override, expected)
         response_cache_policy=override, prompt_cache_policy=override
     )
     enabled = resolve(operator, Defaults(), Defaults(), entry)
-    assert (enabled.response, enabled.writes) == expected
+    assert enabled.response == expected[0]
+    assert enabled.writes == expected[1]
     restricted = resolve(operator, entry=entry, children=[child, entry], ttl=60)
     assert restricted.response == expected[0]
     assert restricted.mode == "deduplicate"
