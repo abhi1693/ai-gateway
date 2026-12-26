@@ -69,6 +69,24 @@ module.exports = async function collectCoverage(page, name) {
       scripts.get(file).push(entry);
     }
   }
+  // Location changes can replace the document before another Playwright
+  // checkpoint. Take a snapshot at the navigate event, before that happens.
+  // The listener also covers pages that have no navigation handler of their own.
+  await session.send("Debugger.enable");
+  await session.send("DOMDebugger.setEventListenerBreakpoint", {
+    eventName: "navigate",
+    targetName: "Navigation",
+  });
+  await page.addInitScript(() => {
+    window.navigation.addEventListener("navigate", () => undefined);
+  });
+  session.on("Debugger.paused", async () => {
+    try {
+      await snapshot();
+    } finally {
+      await session.send("Debugger.resume");
+    }
+  });
   async function finish() {
     await snapshot();
     await session.detach();
