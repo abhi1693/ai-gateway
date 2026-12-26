@@ -417,3 +417,19 @@ test("a temporary refresh error leaves trace details visible and backs off befor
   await expect(text(page, "Completed")).toBeVisible();
   expect(reads).toBe(3);
 });
+
+test("a removed alias that shares an object property name stays plain text on its trace", async ({
+  app,
+  page,
+}) => {
+  const job = detail({
+    requested: "constructor",
+    outcome: "completed",
+    connection: null,
+  });
+  await show({ app, page }, job);
+  await expect(
+    page.getByRole("heading", { name: "constructor", exact: true }),
+  ).toBeVisible();
+  await expect(link(page, "constructor")).toHaveCount(0);
+});

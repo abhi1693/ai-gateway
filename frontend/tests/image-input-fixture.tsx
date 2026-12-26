@@ -82,7 +82,7 @@ function Fixture() {
   return (
     <>
       <label>
-        Target
+        <span>Target</span>
         <select value={mode} onChange={(event) => setMode(event.target.value)}>
           {Object.keys(choices).map((value) => (
             <option key={value}>{value}</option>

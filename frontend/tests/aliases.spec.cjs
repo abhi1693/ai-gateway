@@ -548,3 +548,31 @@ test("alias caching shows account restrictions and releases saved connections wh
   await expect(connection).toHaveCount(0);
   await expect(page.getByText(/Disabled by account/)).toBeVisible();
 });
+
+test("a custom score explains the active priorities and zero-weight metrics", async ({
+  app,
+  page,
+}) => {
+  const facts = await policy(
+    { app, page },
+    {
+      strategy: "custom",
+      weights: {
+        quality: 50,
+        latency: 0,
+        cost: 30,
+        reliability: 20,
+        throughput: 0,
+      },
+    },
+  );
+  const weights = facts.filter({ hasText: "quality 50%" });
+  for (const metric of [
+    "latency 0%",
+    "cost 30%",
+    "reliability 20%",
+    "throughput 0%",
+  ]) {
+    await expect(weights).toContainText(metric);
+  }
+});

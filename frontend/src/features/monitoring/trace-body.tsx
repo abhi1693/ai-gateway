@@ -244,11 +244,12 @@ function TraceDetails({
   const conn = (workspace ? getConnections(workspace) : []).find(
     (c) => c.name === j.connection,
   );
-  let settings;
-  if (workspace && Object.hasOwn(workspace.aliases, name))
-    settings = "/aliases/" + name;
-  else if (name.includes("/") && conn) settings = href(conn);
-  else settings = null;
+  function targetSettings() {
+    if (!workspace) return null;
+    if (Object.hasOwn(workspace.aliases, name)) return "/aliases/" + name;
+    return name.includes("/") && conn && href(conn);
+  }
+  const settings = targetSettings();
 
   return (
     <>
