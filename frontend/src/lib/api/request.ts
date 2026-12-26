@@ -7,12 +7,11 @@ let binding: string | undefined;
 
 export class ApiError extends Error implements ErrorDetail {
   readonly detail: string;
+  readonly status: number;
 
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
     this.detail = message;
   }
 }

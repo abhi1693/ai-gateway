@@ -1162,14 +1162,14 @@ async function capture(browser, width, height) {
   );
   await p.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", { value: undefined });
-    document.execCommand = (name) => {
-      if (name !== "copy") return false;
-      window.copied = window.getSelection().toString();
-      return true;
-    };
   });
   await button("Copy direct model ID").click();
-  assert.equal(await p.evaluate(() => window.copied), "lab/" + longModel);
+  await p.getByText(/Copy was blocked/).waitFor();
+  assert.equal(
+    await p.evaluate(() => window.getSelection().toString()),
+    "lab/" + longModel,
+  );
+  await coverage?.snapshot();
   await go(modelUrl("research", id));
   await text("Disabled").first().waitFor();
   assert.equal(await link("Open Playground").count(), 0);

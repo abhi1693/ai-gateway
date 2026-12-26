@@ -563,6 +563,15 @@ textarea {
   position: relative;
 }
 
+.copy-action textarea[popover] {
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: 70dvh;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 1rem;
+  margin: auto;
+}
+
 .ui-progress {
   --fill: var(--action);
   appearance: none;

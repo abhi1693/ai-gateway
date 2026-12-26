@@ -1,8 +1,7 @@
-import { captionSource } from "./captions";
 import { notifyError } from "@/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, AudioLines, Download } from "lucide-react";
-import { Button, Icon, Input, Textarea } from "@/ui/atoms";
+import { AudioPlayer, Button, Icon, Input, Textarea } from "@/ui/atoms";
 import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import { sendPlaygroundSpeech, type SpeechInput } from "@/lib/api/generated";
@@ -334,23 +333,13 @@ function SpeechForm({
               {audio.speed ? " · " + audio.speed + "×" : ""}
             </small>
           </output>
-          <audio
+          <AudioPlayer
             ref={player}
             onPlay={() => setManualPlay(false)}
             aria-label="Generated speech"
-            controls
             src={audio.url}
-            onLoadedMetadata={({ currentTarget }) => {
-              const track = currentTarget.querySelector("track");
-              const duration = currentTarget.duration;
-              if (!track || !Number.isFinite(duration) || duration <= 0) return;
-              // Providers return the recording without word timings.
-              track.src = captionSource(audio.script, duration);
-              track.track.mode = "hidden";
-            }}
-          >
-            <track key={audio.url} kind="captions" label="Recording script" />
-          </audio>
+            transcript={audio.script}
+          />
           <a href={audio.url} download={"speech." + audio.format}>
             <Icon icon={Download} />
             Download {audio.format.toUpperCase()}

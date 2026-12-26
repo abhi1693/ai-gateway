@@ -10,6 +10,8 @@ const downloads: Record<string, string> = {
 };
 
 export type Artifact = {
+  id: string;
+  transcript?: string;
   kind: "image" | "document" | "audio" | "video";
   ext: string;
   url: string;
@@ -20,7 +22,7 @@ type ResultMessage = {
   images?: unknown;
   videos?: unknown;
   files?: unknown;
-  audio?: { format?: string; data?: string };
+  audio?: { format?: string; data?: string; transcript?: unknown };
 };
 
 function imageExtension(url: string) {
@@ -42,7 +44,14 @@ export function artifacts(id: string, message: ResultMessage | null) {
       const url: unknown = item?.image_url?.url;
       if (item?.type !== "image_url" || typeof url !== "string") return;
       const ext = imageExtension(url);
-      if (ext) files.push({ kind: "image", ext, url, filename: name(i, ext) });
+      if (ext)
+        files.push({
+          id: id + "/image/" + i,
+          kind: "image",
+          ext,
+          url,
+          filename: name(i, ext),
+        });
     });
   if (Array.isArray(message?.videos))
     message.videos.forEach((item, i) => {
@@ -53,6 +62,7 @@ export function artifacts(id: string, message: ResultMessage | null) {
         url.startsWith("data:video/mp4;base64,")
       )
         files.push({
+          id: id + "/video/" + i,
           kind: "video",
           ext: "mp4",
           url,
@@ -67,10 +77,20 @@ export function artifacts(id: string, message: ResultMessage | null) {
       (ext === "mp3" ? "mpeg" : "wav") +
       ";base64," +
       audio.data;
-    files.push({ kind: "audio", ext, url, filename: name(0, ext) });
+    files.push({
+      id: id + "/audio",
+      kind: "audio",
+      ext,
+      url,
+      filename: name(0, ext),
+      transcript:
+        typeof audio.transcript === "string"
+          ? audio.transcript.trim()
+          : undefined,
+    });
   }
   if (Array.isArray(message?.files))
-    message.files.forEach((item) => {
+    message.files.forEach((item, i) => {
       const filename: unknown = item?.file?.filename;
       const url: unknown = item?.file?.file_data;
       if (typeof filename !== "string" || typeof url !== "string") return;
@@ -79,7 +99,13 @@ export function artifacts(id: string, message: ResultMessage | null) {
         Object.hasOwn(downloads, ext) &&
         url.startsWith("data:" + downloads[ext] + ";base64,")
       ) {
-        files.push({ kind: "document", ext, url, filename });
+        files.push({
+          id: id + "/file/" + i,
+          kind: "document",
+          ext,
+          url,
+          filename,
+        });
       }
     });
   return files;
