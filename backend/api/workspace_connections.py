@@ -123,6 +123,34 @@ class WorkspaceConnections:
             ) from None
         return provider, key
 
+    async def _draft(
+        self, row: db.Workspace, name: str | None, settings: ProviderCredentials
+    ) -> tuple[Provider, str | None]:
+        existing = row.config["providers"].get(name)
+        if name and (
+            not existing
+            or existing.get("oauth")
+            or existing["provider_id"] != settings.provider_id
+        ):
+            raise HTTPException(409, "Provider account changed. Reload before testing.")
+        provider, key = await self.prepare(settings, creating=name is None)
+        if key is None:
+            # A masked key never travels through the form or to a replacement host.
+            if (
+                name is None
+                or not existing
+                or existing["base_url"] != provider.base_url
+                or name not in row.credentials
+            ):
+                raise HTTPException(422, "Enter a new API key for this URL.")
+            saved_key = await compute(db.read_key, row, name)
+            if isinstance(saved_key, dict):
+                raise HTTPException(
+                    409, "Provider account changed. Reload before testing."
+                )
+            key = saved_key
+        return provider, key
+
     async def resolve(
         self, row: db.Workspace, name: str | None, settings: ProviderCredentials | None
     ) -> tuple[Provider, Credential | None] | None:
@@ -132,39 +160,14 @@ class WorkspaceConnections:
         if name and not (existing or subscription):
             raise HTTPException(404, "Provider account not found.")
         if settings:
-            if name and (
-                not existing
-                or existing.get("oauth")
-                or existing["provider_id"] != settings.provider_id
-            ):
-                raise HTTPException(
-                    409, "Provider account changed. Reload before testing."
-                )
-            provider, draft_key = await self.prepare(settings, creating=name is None)
-            key: Credential | None = draft_key
-            if key is None:
-                # A masked key never travels through the form or to a replacement host.
-                if (
-                    name is None
-                    or not existing
-                    or existing["base_url"] != provider.base_url
-                    or name not in row.credentials
-                ):
-                    raise HTTPException(422, "Enter a new API key for this URL.")
-                saved_key = await compute(db.read_key, row, name)
-                if isinstance(saved_key, dict):
-                    raise HTTPException(
-                        409, "Provider account changed. Reload before testing."
-                    )
-                key = saved_key
-        elif name is not None and existing:
+            return await self._draft(row, name, settings)
+        if name is not None and existing:
             provider = Provider.model_validate(existing)
             key = await compute(provider_oauth.credential, self.engine, row, name)
-        elif subscription:
+            return provider, key
+        if subscription:
             return None
-        else:
-            raise HTTPException(422, "Provide connection settings or a saved account.")
-        return provider, key
+        raise HTTPException(422, "Provide connection settings or a saved account.")
 
     def account(self, owner: str, name: str) -> "Account":
         pool = self.pools.get(owner)

@@ -156,6 +156,45 @@ async def summary(s: AsyncSession, row: W) -> WorkspaceSummary:
     return WorkspaceSummary.model_validate(dict(result.mappings().one()))
 
 
+async def check_deletion(
+    s: AsyncSession, row: W, name: str, subscriptions: "Subscriptions | None"
+) -> None:
+    if row.is_default:
+        raise HTTPException(
+            409, "Make another workspace the default before deleting this one."
+        )
+    if row.name != name:
+        raise HTTPException(
+            409, "Enter the current workspace name to confirm deletion."
+        )
+    if row.config["accounts"] or (subscriptions and row.id in subscriptions.pending):
+        raise HTTPException(
+            409,
+            "Disconnect subscriptions and cancel pending device sign-ins first.",
+        )
+    pending = (
+        select(db.InferenceJob.id)
+        .where(
+            col(db.InferenceJob.owner) == row.id,
+            col(db.InferenceJob.finished).is_(None),
+        )
+        .limit(1)
+    )
+    active = (
+        select(db.AdmissionLease.trace_id)
+        .where(
+            col(db.AdmissionLease.owner) == row.id,
+            col(db.AdmissionLease.expires) > time.time(),
+        )
+        .limit(1)
+    )
+    if await s.scalar(pending) or await s.scalar(active):
+        raise HTTPException(
+            409,
+            "Wait for active requests to finish and cancel or finish pending jobs first.",
+        )
+
+
 def install(
     api: FastAPI,
     session: params.Depends,
@@ -333,41 +372,6 @@ def install(
         guard = subscriptions.lock(workspace_id) if subscriptions else nullcontext()
         async with guard, AsyncSession(engine) as s, s.begin():
             row = await existing(s, user["identity"], workspace_id, body.version)
-            if row.is_default:
-                raise HTTPException(
-                    409, "Make another workspace the default before deleting this one."
-                )
-            if row.name != body.name:
-                raise HTTPException(
-                    409, "Enter the current workspace name to confirm deletion."
-                )
-            if row.config["accounts"] or (
-                subscriptions and workspace_id in subscriptions.pending
-            ):
-                raise HTTPException(
-                    409,
-                    "Disconnect subscriptions and cancel pending device sign-ins first.",
-                )
-            pending = (
-                select(db.InferenceJob.id)
-                .where(
-                    col(db.InferenceJob.owner) == row.id,
-                    col(db.InferenceJob.finished).is_(None),
-                )
-                .limit(1)
-            )
-            active = (
-                select(db.AdmissionLease.trace_id)
-                .where(
-                    col(db.AdmissionLease.owner) == row.id,
-                    col(db.AdmissionLease.expires) > time.time(),
-                )
-                .limit(1)
-            )
-            if await s.scalar(pending) or await s.scalar(active):
-                raise HTTPException(
-                    409,
-                    "Wait for active requests to finish and cancel or finish pending jobs first.",
-                )
+            await check_deletion(s, row, body.name, subscriptions)
             await s.delete(row)
         await cache.purge(workspace_id)
