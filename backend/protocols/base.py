@@ -61,11 +61,7 @@ class RequestAdapter(ABC):
             )
         return {"role": msg["role"], "content": content}
 
-    def view(self, body: object, version: str | None, count_only: bool) -> Payload:
-        if not isinstance(body, dict) or body.keys() - (
-            self.count_fields if count_only else self.fields
-        ):
-            raise ValueError
+    def _input_messages(self, body: Payload) -> list[Payload]:
         messages: list[Payload] = []
         instructions = body.get(self.instruction_key)
         if instructions is not None:
@@ -83,6 +79,14 @@ class RequestAdapter(ABC):
             ):
                 raise ValueError
             messages.extend(self.messages(source))
+        return messages
+
+    def view(self, body: object, version: str | None, count_only: bool) -> Payload:
+        if not isinstance(body, dict) or body.keys() - (
+            self.count_fields if count_only else self.fields
+        ):
+            raise ValueError
+        messages = self._input_messages(body)
         view: Payload = {"model": body["model"], "messages": messages}
         if "stream" in body:
             view["stream"] = body["stream"]
