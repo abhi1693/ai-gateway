@@ -1,19 +1,8 @@
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import { resolveSourceImports } from "./source-imports.mjs";
 import test from "node:test";
 
-const source = new URL("../src/lib/", import.meta.url);
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    if (
-      context.parentURL?.startsWith(source.href) &&
-      specifier === "../navigation"
-    ) {
-      return next(specifier + ".ts", context);
-    }
-    return next(specifier, context);
-  },
-});
+const hooks = resolveSourceImports();
 const { ApiError, request, workspaceFetch } =
   await import("../src/lib/api/request.ts");
 hooks.deregister();

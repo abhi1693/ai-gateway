@@ -1,19 +1,8 @@
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import { resolveSourceImports } from "./source-imports.mjs";
 import test from "node:test";
 
-// Resolve the app's TypeScript imports directly so Node reports the source files.
-const source = new URL("../src/", import.meta.url);
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    if (context.parentURL?.startsWith(source.href)) {
-      if (specifier.startsWith("@/"))
-        return next(new URL(specifier.slice(2) + ".ts", source).href, context);
-      if (specifier.startsWith("./")) return next(specifier + ".ts", context);
-    }
-    return next(specifier, context);
-  },
-});
+const hooks = resolveSourceImports();
 const { prepareAlias } =
   await import("../src/features/aliases/editor-validation.ts");
 const { changeStrategy, settingCounts } =
