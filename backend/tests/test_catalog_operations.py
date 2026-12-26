@@ -202,3 +202,12 @@ def test_local_catalog_overrides_cannot_shadow_another_connection(urls, monkeypa
     monkeypatch.setenv("LOCAL_PROVIDER_URLS", json.dumps(urls))
     with pytest.raises(ValueError):
         catalog()
+
+
+def test_transcription_flags_do_not_imply_translation_or_voice_generation():
+    row = {"id": "asr", "capabilities": {"speech_to_text": True}}
+    caps = {}
+    ADAPTER.parse_page({"data": [row]}, CUSTOM, caps, None)
+    assert caps["asr"].protocol == "transcription"
+    assert not caps["asr"].translation
+    assert caps["asr"].speech is None
