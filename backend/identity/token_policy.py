@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 from api import console
 from concurrency.async_work import complete, compute
 from config.settings import Name, Project, Settings, Strict
+from fastapi import HTTPException
 from pydantic import Field, model_validator
 from sqlalchemy import Row, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -306,6 +307,12 @@ class Meter:
         self.probe: ProviderCircuit | None = None
         self.replay: Exchange | None = None
 
+    def require_run(self) -> "Execution":
+        """A token-only meter cannot own a request lease or a recovery probe."""
+        if self.run is None:
+            raise HTTPException(503, "configuration_unavailable")
+        return self.run
+
     async def authorized(
         self, session: AsyncSession, *, read: bool = False, admission: bool = False
     ) -> tuple[tuple["ApiToken", Policy, bool] | None, str | None]:
@@ -421,22 +428,20 @@ class Meter:
         """The classifier already consumed the request slot on a continuation.
         Revalidate grants and reserve the remaining budget for the answer.
         """
-        from costs import journal, ledger
+        from costs import ledger
 
         # Only request-local work may run ahead of the authorization lock.
-        prepared = job_scope = None
+        prepared = None
         if self.run:
-            job_scope = journal.scope(self)
             prepared = ledger.prepare_intent(self, time.time())
             self.run.refresh_totals()
         # Commit the rate slot only after every admission check succeeds.
         async with AsyncSession(self.engine) as s:
-            now, error = await self._reserve(s, prepared, job_scope, continuation)
-            if error:
-                return error
+            result = await self._reserve(s, prepared, continuation)
+            if isinstance(result, str):
+                return result
             await s.commit()
-        assert now is not None
-        self.started = now
+        self.started = result
         if self.run:
             self.run.registered = True
             console.annotate(trace=self.run.report["trace_id"])
@@ -448,10 +453,11 @@ class Meter:
         if self.run or self.started:
             raise RuntimeError("Expected a fresh meter")
         async with AsyncSession(self.engine) as session:
-            _, error = await self._reserve(session, None, None, False, count_only=True)
-            if not error:
-                await session.commit()
-            return error
+            result = await self._reserve(session, None, False, count_only=True)
+            if isinstance(result, str):
+                return result
+            await session.commit()
+            return None
 
     async def _reserve_slot(
         self,
@@ -490,31 +496,33 @@ class Meter:
         self,
         s: AsyncSession,
         prepared: "CostCall | None",
-        job_scope: str | None,
         continuation: bool,
         *,
         count_only: bool = False,
-    ) -> tuple[float | None, str | None]:
+    ) -> float | str:
+        """Return the reservation timestamp or a denial code."""
         from costs import journal, ledger
 
+        job_scope = journal.scope(self)
         direct = self.can_register_directly(continuation)
         atomic = direct and not self.enforced
         await self._checkout(s, atomic=atomic)
         if direct:
-            assert self.run is not None and job_scope is not None
+            run = self.require_run()
             locked = time.monotonic()
-            error, controlled, now = await journal.register(
+            registration = await journal.register(
                 s, self, prepared, job_scope, atomic=atomic
             )
-            self.run.timeline.mark("authorization_query", locked)
-            if not error:
-                assert now is not None and controlled is not None
+            run.timeline.mark("authorization_query", locked)
+            if not registration.error:
+                controlled, now = registration.grant()
                 intent = ledger.bind_intent(self, prepared, now)
                 error = await journal.finish_reservation(
                     s, self, intent, now, controlled
                 )
-            if error != "recheck":
-                return now, error
+                return error or now
+            if registration.error != "recheck":
+                return registration.error
             # Release shared locks before taking the exclusive workspace lock.
             await s.rollback()
 
@@ -526,11 +534,11 @@ class Meter:
         self,
         s: AsyncSession,
         prepared: "CostCall | None",
-        job_scope: str | None,
+        job_scope: str,
         continuation: bool,
         *,
         count_only: bool,
-    ) -> tuple[float | None, str | None]:
+    ) -> float | str:
         from costs import journal
 
         # A changed grant, stale window, day rollover or recovering circuit
@@ -540,29 +548,28 @@ class Meter:
         if self.run:
             self.run.timeline.mark("authorization_query", locked)
         if error or grant is None:
-            return None, error or "invalid_api_key"
+            return error or "invalid_api_key"
         token, policy, has_window = grant
         now = time.time()
         if error := await self._reserve_slot(s, policy, has_window, now, continuation):
-            return None, error
+            return error
         activity = dict(token.activity)
         if error := self.reserve_activity(
             activity, policy, now, continuation=continuation, count_only=count_only
         ):
-            return None, error
+            return error
         if self.replay and not await self.replay.valid_for_admission(s):
-            return None, "cache_fill_invalidated"
+            return "cache_fill_invalidated"
         if self.run:
-            assert job_scope is not None
             if error := await journal.reserve(
                 s, self, now, activity, prepared, job_scope
             ):
-                return None, error
+                return error
             if self.replay and not await self.replay.owns_record():
-                return None, "cache_fill_invalidated"
+                return "cache_fill_invalidated"
         else:
             token.activity = activity
-        return now, None
+        return now
 
     async def admit(self, continuation: bool = False) -> str | None:
         start = time.monotonic()
