@@ -1,11 +1,125 @@
 import json
 import runpy
+import sys
+from functools import partial
 from pathlib import Path
 
 import httpx
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-benchmark = runpy.run_path(str(ROOT / "scripts/benchmark.py"))
+SCRIPT = str(ROOT / "scripts/benchmark.py")
+EXAMPLE = ROOT / "examples/benchmark.json"
+benchmark = runpy.run_path(SCRIPT)
+
+
+def test_cli_defaults_to_dry_run(monkeypatch, capsys):
+    monkeypatch.delenv("API_TOKEN", raising=False)
+    monkeypatch.setattr(sys, "argv", [SCRIPT, str(EXAMPLE), "--repeats", "2"])
+    runpy.run_path(SCRIPT, run_name="__main__")
+    assert json.loads(capsys.readouterr().out) == {"planned_requests": 6, "sent": 0}
+
+
+@pytest.mark.parametrize(
+    "options,reason",
+    [
+        (["--repeats", "334"], "between 1 and 1000"),
+        (["--preflight", "--run"], "separate single pass"),
+        (["--run", "--base-url", "http://remote.example"], "HTTPS origin"),
+        (["--run"], "Set API_TOKEN"),
+    ],
+)
+def test_cli_rejects_invalid_run(monkeypatch, capsys, options, reason):
+    monkeypatch.delenv("API_TOKEN", raising=False)
+    monkeypatch.setattr(sys, "argv", [SCRIPT, str(EXAMPLE), *options])
+    with pytest.raises(SystemExit) as error:
+        runpy.run_path(SCRIPT, run_name="__main__")
+    assert error.value.code == 2
+    assert reason in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "invalid", ["duplicate", "direct_task", "missing_task", "model"]
+)
+def test_cli_rejects_invalid_suite_without_echoing_input(
+    tmp_path, monkeypatch, capsys, invalid
+):
+    suite = json.loads(EXAMPLE.read_text())
+    case = suite["cases"][0]
+    case["request"]["messages"][0]["content"] = "private prompt"
+    if invalid == "duplicate":
+        suite["cases"].append(case)
+    elif invalid == "direct_task":
+        suite["arms"]["baseline"]["send_task"] = True
+    elif invalid == "missing_task":
+        case.pop("task")
+    else:
+        case["request"]["model"] = "override"
+    path = tmp_path / "suite.json"
+    path.write_text(json.dumps(suite))
+    monkeypatch.setattr(sys, "argv", [SCRIPT, str(path)])
+    with pytest.raises(SystemExit) as error:
+        runpy.run_path(SCRIPT, run_name="__main__")
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert "Invalid suite" in message
+    assert "private prompt" not in message
+
+
+@pytest.mark.parametrize("preflight", [True, False])
+def test_cli_separates_validation_from_inference(monkeypatch, capsys, preflight):
+    paths = []
+
+    def respond(request):
+        paths.append(request.url.path)
+        assert request.headers["Authorization"] == "Bearer synthetic"
+        if preflight:
+            return httpx.Response(200, content=b"invalid")
+        return httpx.Response(200, json={"model": "m", "choices": []})
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        partial(httpx.AsyncClient, transport=httpx.MockTransport(respond)),
+    )
+    monkeypatch.setenv("API_TOKEN", "synthetic")
+    mode = "--preflight" if preflight else "--run"
+    monkeypatch.setattr(sys, "argv", [SCRIPT, str(EXAMPLE), mode])
+    if preflight:
+        with pytest.raises(SystemExit) as error:
+            runpy.run_path(SCRIPT, run_name="__main__")
+        assert error.value.code == 1
+        assert paths == ["/v1/chat/completions/validate"] * 3
+        report = json.loads(capsys.readouterr().out)
+        assert report["inference_requests"] == 0
+        assert {row["error"] for row in report["checks"]} == {
+            "invalid_preflight_response"
+        }
+    else:
+        runpy.run_path(SCRIPT, run_name="__main__")
+        assert paths == ["/v1/chat/completions"] * 3
+        assert all(
+            not row["accepted"] for row in json.loads(capsys.readouterr().out)["trials"]
+        )
+
+
+@pytest.mark.parametrize("fields", [{"model": 1}, {"routing": {"retries": -1}}])
+async def test_replay_rejects_invalid_routing_metadata(fields):
+    def respond(request):
+        assert request.headers["X-AI-Cache"] == "bypass"
+        choice = {"message": {"content": "answer"}, "finish_reason": "stop"}
+        return httpx.Response(200, json={"choices": [choice], **fields})
+
+    case = benchmark["Case"](
+        id="x", request={"messages": [{"role": "user", "content": "hi"}]}
+    )
+    arm = benchmark["Arm"](model="x/m", bypass_cache=True)
+    async with httpx.AsyncClient(
+        base_url="https://router.example", transport=httpx.MockTransport(respond)
+    ) as client:
+        row = await benchmark["trial"](client, arm, case)
+    assert not row["accepted"]
+    assert row["tokens"] is None
 
 
 async def test_rotated_replay_counts_attempts_and_excludes_failed_pairs():
