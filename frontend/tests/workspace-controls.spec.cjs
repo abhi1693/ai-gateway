@@ -100,3 +100,57 @@ test("workspace keyboard navigation wraps and returns to its trigger", async ({
   await trigger.click();
   await expect(search).toHaveValue("");
 });
+
+test("a saved confirmation follows the navigation once", async ({ page }) => {
+  const saved = page.getByText("Workspace saved.");
+  await button(page, "Save workspace").click();
+  await expect(page).toHaveURL(/#saved$/);
+  await expect(saved).toHaveCount(0);
+  await page.reload();
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(button(page, "Save workspace")).toBeVisible();
+  await expect(saved).toHaveCount(0);
+});
+
+test("corrupt, expired and wrong-page confirmations never reappear", async ({
+  page,
+}) => {
+  for (const raw of [
+    "not JSON",
+    JSON.stringify({ path: "/", expires: 0, message: "Stale" }),
+    JSON.stringify({
+      path: "/other",
+      expires: Date.now() + 60000,
+      message: "Stale",
+    }),
+    JSON.stringify({ path: "/", expires: Date.now() + 60000, message: 1 }),
+  ]) {
+    await page.evaluate(
+      (value) => sessionStorage.setItem("gateway:confirmation", value),
+      raw,
+    );
+    await page.reload();
+    await expect(button(page, "Save workspace")).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => sessionStorage.getItem("gateway:confirmation")),
+      )
+      .toBeNull();
+    await expect(page.getByText(/^(Stale|1)$/)).toHaveCount(0);
+  }
+});
+
+test("blocked storage still confirms the successful action on this page", async ({
+  page,
+}) => {
+  await page.evaluate(() =>
+    Object.defineProperty(window, "sessionStorage", {
+      get() {
+        throw new DOMException("Storage blocked", "SecurityError");
+      },
+    }),
+  );
+  await button(page, "Save workspace").click();
+  await expect(page.getByText("Workspace saved.")).toBeVisible();
+});
