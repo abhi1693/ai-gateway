@@ -89,8 +89,9 @@ async def test_invalid_stored_oauth_record_requires_reauthorization(storage, inv
 
 
 def test_provider_must_have_oauth_and_valid_client_configuration(monkeypatch):
+    clients = oauth.Clients(gemini_oauth_client_id="")
     with pytest.raises(ValueError):
-        oauth.Clients(gemini_oauth_client_id="").fields("gemini")
+        clients.fields("gemini")
     with pytest.raises(ValueError):
         oauth.destination("not-oauth")
     monkeypatch.setattr(oauth, "builtin", lambda _: None)
@@ -253,17 +254,19 @@ async def test_permanent_key_cannot_be_sent_to_a_refresh_endpoint(storage):
     def unexpected(request):
         pytest.fail("Permanent keys have no refresh grant")
 
+    destination = oauth.destination("openrouter")[1]
+    transport = httpx.MockTransport(unexpected)
     with pytest.raises(ValueError, match="cannot be refreshed"):
         await oauth.rotate(
             storage,
             "local",
             1,
             "work",
-            oauth.destination("openrouter")[1],
+            destination,
             key,
             "ticket",
             "original",
-            httpx.MockTransport(unexpected),
+            transport,
         )
 
 

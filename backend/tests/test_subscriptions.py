@@ -148,7 +148,8 @@ async def test_session_ownership_replacement_and_expiry(manager, user):
         with rejected(409, "pending"):
             await manager.update_connection(user, original, replacement, 1, True)
     current = await manager.begin(user, "work")
-    assert first.login.cancelled() and first.expiry.cancelled()
+    assert first.login.cancelled()
+    assert first.expiry.cancelled()
     assert not first.account.home.exists()
     await manager.expire(owner, old.attempt)
     assert (await manager.poll(user, current.attempt)).status == "waiting"
@@ -156,7 +157,8 @@ async def test_session_ownership_replacement_and_expiry(manager, user):
     manager.schedule_expiry(owner, current.attempt)
     await asyncio.gather(*manager.expirations)
     assert not pending.account.home.exists()
-    assert pending.login.cancelled() and pending.expiry.cancelled()
+    assert pending.login.cancelled()
+    assert pending.expiry.cancelled()
     assert not manager.pending
     with rejected(409, "unavailable"):
         await manager.update_connection(user, "work", "new", 1, True)
@@ -231,7 +233,8 @@ async def test_failed_start_removes_private_home_and_releases_capacity(
     else:
         with rejected(502, "Could not start"):
             await task
-    assert not manager.starting and not manager.pending
+    assert not manager.starting
+    assert not manager.pending
     manager.workers.stop.assert_awaited_once()
     assert not manager.workers.stop.await_args.args[0].home.exists()
 

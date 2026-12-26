@@ -32,12 +32,14 @@ def test_alias_requires_access_to_a_published_target_and_auxiliary_models():
         {"models": ["judge"]},
         {"models": ["chat"]},
     ):
+        restricted = Policy(aliases=["test"], **restriction)
         with pytest.raises(ValueError, match="connections and models"):
-            Policy(aliases=["test"], **restriction).validate_access(cfg, "app")
+            restricted.validate_access(cfg, "app")
     Policy(aliases=["test"], models=["chat", "judge"]).validate_access(cfg, "app")
     cfg.aliases["test"].published = False
+    restricted = Policy(aliases=["test"])
     with pytest.raises(ValueError, match="connections and models"):
-        Policy(aliases=["test"]).validate_access(cfg, "app")
+        restricted.validate_access(cfg, "app")
 
 
 def test_subscription_grants_cannot_expand_project_pin():
@@ -48,8 +50,9 @@ def test_subscription_grants_cannot_expand_project_pin():
     policy = Policy(connections=["codex/personal"])
     policy.validate_access(cfg, "app")
     assert policy.narrow(cfg.projects["app"], cfg.accounts).pin == {"personal"}
+    restricted = Policy(connections=["codex/shared"])
     with pytest.raises(ValueError, match="available to this project"):
-        Policy(connections=["codex/shared"]).validate_access(cfg, "app")
+        restricted.validate_access(cfg, "app")
 
 
 async def test_paused_grant_blocks_previously_authenticated_work(storage):

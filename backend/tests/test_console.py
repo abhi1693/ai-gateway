@@ -50,7 +50,8 @@ def test_configured_sink_drains_records_with_third_party_details_removed(
             stop()
     output = sink.getvalue()
     assert "private detail" not in output
-    assert "Request completed" in output and "Runtime event (warning)" in output
+    assert "Request completed" in output
+    assert "Runtime event (warning)" in output
     if format_name == "json":
         assert [json.loads(line)["logger"] for line in output.splitlines()] == [
             "router",
@@ -105,7 +106,8 @@ async def test_broken_sample_export_never_retries_a_delivered_response(caplog):
     observer.signals.dropped.labels.return_value.inc.assert_called_once()
     assert "Monitoring sample dropped (RuntimeError)" in caplog.text
     assert "trace=-" in caplog.text
-    assert "private" not in caplog.text and "limited" not in caplog.text
+    assert "private" not in caplog.text
+    assert "limited" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -118,8 +120,10 @@ async def test_disconnects_propagate_and_always_close_the_request_sample(failure
     async def abort(scope, receive, send):
         raise failure
 
+    log = console.RequestLog(abort, observer)
+    receive, send = AsyncMock(), AsyncMock()
     with pytest.raises(failure):
-        await console.RequestLog(abort, observer)(scope, AsyncMock(), AsyncMock())
+        await log(scope, receive, send)
     observer.signals.disconnects.labels.assert_called_once_with("early")
     observer.signals.active.labels.return_value.dec.assert_called_once()
     assert observer.finish.call_args.args[2] is False

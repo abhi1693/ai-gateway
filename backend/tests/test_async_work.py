@@ -17,7 +17,8 @@ async def test_isolated_json_round_trip_preserves_headers_utf8_and_unparsed_inpu
     response = await work.json_response(
         data, size=len(encoded), status_code=201, headers={"X-Value": "fixture"}
     )
-    assert response.status_code == 201 and response.headers["x-value"] == "fixture"
+    assert response.status_code == 201
+    assert response.headers["x-value"] == "fixture"
     assert message.encode() in response.body
     assert json.loads(response.body) == data
     assert await work.unpack(response) == data

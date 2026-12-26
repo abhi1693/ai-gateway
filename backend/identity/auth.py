@@ -28,6 +28,7 @@ from sqlmodel import col
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
 
+CALLBACK_PATH = "/auth/callback"
 SIGN_IN_UNAVAILABLE = "Sign-in not configured"
 
 ALGS = ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "EdDSA"]
@@ -395,7 +396,7 @@ class BrowserAuth:
                 "prompt": prompt,
                 "max_age": 0,
                 "client_id": cfg.client_id,
-                "redirect_uri": origin + "/auth/callback",
+                "redirect_uri": origin + CALLBACK_PATH,
                 "response_type": "code",
                 "scope": " ".join(dict.fromkeys(["openid", *cfg.extra_scopes])),
                 "state": state,
@@ -467,7 +468,7 @@ class BrowserAuth:
             "grant_type": "authorization_code",
             "code": code,
             "code_verifier": flow["verifier"],
-            "redirect_uri": origin + "/auth/callback",
+            "redirect_uri": origin + CALLBACK_PATH,
         }
         auth = None
         secret = cfg.secret.get_secret_value() if cfg.method != "none" else ""
@@ -690,7 +691,7 @@ def auth_routes(
         responses=origin_errors,
         response_model=Registration,
     )(auth.add_account)
-    api.get("/auth/callback", include_in_schema=False, responses=origin_errors)(
+    api.get(CALLBACK_PATH, include_in_schema=False, responses=origin_errors)(
         auth.callback
     )
     api.put(

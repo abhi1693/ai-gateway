@@ -94,7 +94,8 @@ def test_alias_input_errors_distinguish_invalid_schema_missing_search_and_confli
     invalid = create(output_schema={"type": "private-value"})
     assert invalid.status_code == 422
     message = invalid.json()["detail"]
-    assert message.startswith("Output schema at ") and "private-value" not in message
+    assert message.startswith("Output schema at ")
+    assert "private-value" not in message
     assert create(search_provider="searxng").json() == {
         "detail": "SearXNG is not configured."
     }
@@ -196,7 +197,8 @@ async def test_invalid_mutations_leave_no_partial_credentials_or_revision(verifi
     async with AsyncSession(verified) as session:
         row = await db.require_workspace(session, "local")
         assert row.revision == 1
-        assert not row.credentials and not row.config["providers"]
+        assert not row.credentials
+        assert not row.config["providers"]
 
 
 async def test_account_and_provider_credentials_must_match_their_origin(verified):

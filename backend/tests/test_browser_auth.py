@@ -42,14 +42,17 @@ def test_login_configuration_requires_confidential_client_secret(monkeypatch):
     ],
 )
 def test_ambiguous_origins_and_invalid_issuers_fail_at_startup(options):
+    app = FastAPI()
+    config = login_config(**options)
     with pytest.raises(ValueError):
-        auth.auth_routes(FastAPI(), None, login_config(**options))
+        auth.auth_routes(app, None, config)
 
 
 def test_only_allowed_identity_algorithms_are_accepted():
     token = jwt.encode({}, "fixture" * 8, algorithm="HS256")
+    config = login_config()
     with pytest.raises(ValueError):
-        auth.user_claims(token, {"keys": []}, login_config(), "nonce")
+        auth.user_claims(token, {"keys": []}, config, "nonce")
 
 
 @pytest.mark.parametrize(
