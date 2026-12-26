@@ -86,24 +86,49 @@ def prepare(cfg: Settings, d: DecisionModel, prompt: str) -> tuple[str, dict[str
     }
 
 
+def _probabilities(path: str, result: dict[str, Any]) -> dict[str, float]:
+    if path == "/v1/systemone":
+        values = {k: a["noul"] for k, a in result["answers"].items()}
+    else:
+        (choice,) = result["choices"]
+        if choice.get("finish_reason") != "stop" or choice["message"].get("refusal"):
+            raise ValueError
+        parsed = document(choice["message"]["content"])
+        if not isinstance(parsed, dict):
+            raise ValueError
+        values = parsed
+    if values.keys() != QUESTIONS.keys() or any(
+        type(v) not in (int, float) or not 0 <= v <= 1 for v in values.values()
+    ):
+        raise ValueError
+    return values
+
+
+def _decision_usage(usage: object) -> dict[str, int] | None:
+    if not isinstance(usage, dict):
+        return None
+    counts = {
+        k: v
+        for k, v in usage.items()
+        if k
+        in {
+            "input_tokens",
+            "output_tokens",
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+        }
+        and type(v) is int
+        and 0 <= v <= 10**12
+    }
+    if {"input_tokens", "output_tokens"} <= counts.keys():
+        counts["total_tokens"] = counts["input_tokens"] + counts["output_tokens"]
+    return counts
+
+
 def parse(path: str, result: dict[str, Any]) -> Assessment:
     try:
-        if path == "/v1/systemone":
-            values = {k: a["noul"] for k, a in result["answers"].items()}
-        else:
-            (choice,) = result["choices"]
-            if choice.get("finish_reason") != "stop" or choice["message"].get(
-                "refusal"
-            ):
-                raise ValueError
-            parsed = document(choice["message"]["content"])
-            if not isinstance(parsed, dict):
-                raise ValueError
-            values = parsed
-        if values.keys() != QUESTIONS.keys() or any(
-            type(v) not in (int, float) or not 0 <= v <= 1 for v in values.values()
-        ):
-            raise ValueError
+        values = _probabilities(path, result)
         top = max(QUESTIONS, key=values.__getitem__)
         confidence = values[top]
         second = sorted(values.values(), reverse=True)[1]
@@ -122,29 +147,8 @@ def parse(path: str, result: dict[str, Any]) -> Assessment:
                 if not lead
                 else f"{top.capitalize()} led by only {lead * 100:.1f} percentage points and scored below 70%."
             )
-        usage = result.get("usage")
-        counts = None
-        if isinstance(usage, dict):
-            counts = {
-                k: v
-                for k, v in usage.items()
-                if k
-                in {
-                    "input_tokens",
-                    "output_tokens",
-                    "prompt_tokens",
-                    "completion_tokens",
-                    "total_tokens",
-                }
-                and type(v) is int
-                and 0 <= v <= 10**12
-            }
-            if {"input_tokens", "output_tokens"} <= counts.keys():
-                counts["total_tokens"] = (
-                    counts["input_tokens"] + counts["output_tokens"]
-                )
         return Assessment(
-            usage=counts,
+            usage=_decision_usage(result.get("usage")),
             model=result["model"],
             task=task,
             confidence=confidence,
