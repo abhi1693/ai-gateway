@@ -1,6 +1,7 @@
 """Account and workspace pages and APIs for signed-in users."""
 
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from itertools import batched
 from typing import TYPE_CHECKING, Annotated, Any, TypedDict, Unpack
 
@@ -33,7 +34,7 @@ from config.settings import (
     Strict,
 )
 from costs import api as costs_api
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, params
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from identity import provider_oauth
@@ -214,17 +215,6 @@ class ConnectionChanges(TypedDict, total=False):
     method: str
 
 
-class WorkspaceChanges(ConnectionChanges, total=False):
-    label: str
-    model: str
-    projects: list[str] | None
-    quota_caps: QuotaCaps
-    quota_tracking: QuotaCaps
-    feature_change: FeatureChange
-    alias: Alias
-    revision: int | None
-
-
 class ConnectionUpdate(Strict):
     circuit_breaker: CircuitBreaker | None = None
     name: Name
@@ -244,52 +234,65 @@ class SubscriptionBudget(Revision):
     quota_tracking: QuotaCaps = Field(default_factory=dict)
 
 
-def workspace_app(
-    engine: AsyncEngine,
-    login: Login | None = None,
-    transport: httpx.AsyncBaseTransport | None = None,
-    *,
-    pools: dict[str, Pool] | None = None,
-    subscriptions: Subscriptions | None = None,
-    router: "Router | None" = None,
-) -> FastAPI:
-    from contextlib import asynccontextmanager
+MUTATION_ERRORS: dict[int | str, dict[str, Any]] = {
+    400: error_response("The workspace change is invalid."),
+    404: error_response("The workspace or connection no longer exists."),
+    409: error_response("The workspace or connection changed."),
+    503: error_response("The workspace is temporarily unavailable."),
+}
 
-    from api.console import RequestLog, annotate, log
+
+def _validation_message(action: str, exc: ValidationError) -> str:
+    # Other configuration errors can contain credentials. Only expose
+    # messages explicitly authored for the alias editor.
+    from inference.alias_graph import GraphError
+
+    if action in ("create_alias", "update_alias"):
+        for error in exc.errors(include_input=False, include_url=False):
+            problem = error.get("ctx", {}).get("error")
+            if isinstance(problem, GraphError):
+                return str(problem)
+    return "Invalid operation"
+
+
+@dataclass
+class WorkspaceMutations:
+    engine: AsyncEngine
+    cache: Cache
+
+    async def __call__(
+        self,
+        user: dict[str, Any],
+        action: str,
+        *,
+        name: str,
+        **changes: Unpack[db.WorkspaceChanges],
+    ) -> JSONResponse:
+        headers = {"Cache-Control": "no-store"}
+        try:
+            result = await db.mutate(
+                self.engine, user["owner"], action, name=name, **changes
+            )
+        except db.WorkspaceMissing:
+            raise
+        except db.ConnectionConflict as exc:
+            raise HTTPException(409, str(exc), headers=headers) from None
+        except ValidationError as exc:
+            raise HTTPException(
+                400, _validation_message(action, exc), headers=headers
+            ) from None
+        except (ValueError, OSError):
+            raise HTTPException(400, "Invalid operation", headers=headers) from None
+        if action == "revoke":
+            await self.cache.purge(user["owner"], "token", name)
+        if action in ("delete_alias", "update_alias"):
+            await self.cache.purge(user["owner"], "alias", name)
+        return JSONResponse(result, headers=headers)
+
+
+def _install_errors(api: FastAPI) -> None:
+    from api.console import annotate, log
     from sqlalchemy.exc import SQLAlchemyError
-
-    observer = Observer(
-        engine, background_engine=router.jobs.engine if router is not None else None
-    )
-
-    cache = router.cache if router is not None else Cache()
-
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with observer.lifespan(app), cache.lifespan():
-            if router is not None:
-                async with router.jobs.lifespan(observer):
-                    yield
-            else:
-                yield
-
-    api = FastAPI(
-        title="AI Gateway",
-        openapi_url=None,
-        docs_url=None,
-        redoc_url=None,
-        lifespan=lifespan,
-    )
-    api.router.route_class = BrowserRoute
-    api.state.observer = observer
-    api.add_middleware(RequestLog, observer=observer)
-    login = login or Login.load()
-    clients = provider_oauth.Clients()
-    entries, choices = catalog(google=clients.google_enabled)
-    connections = WorkspaceConnections(engine, entries, choices, pools)
-    account, require = auth_routes(api, engine, login, transport)
-    account_session = Depends(account)
-    session = Depends(require)
 
     @api.exception_handler(Exception)
     async def unexpected(request: Request, exc: Exception) -> JSONResponse:
@@ -338,62 +341,48 @@ def workspace_app(
                 )
         return JSONResponse({"detail": "Invalid input"}, 422)
 
-    async def run(
-        user: dict[str, Any],
-        action: str,
-        *,
-        name: str,
-        **changes: Unpack[WorkspaceChanges],
-    ) -> JSONResponse:
-        try:
-            result = await db.mutate(
-                engine, user["owner"], action, name=name, **changes
-            )
-        except db.WorkspaceMissing:
-            raise
-        except db.ConnectionConflict as exc:
-            raise HTTPException(409, str(exc)) from None
-        except ValidationError as exc:
-            # A configuration error can contain credentials. Only expose
-            # messages explicitly authored for the alias editor.
-            from inference.alias_graph import GraphError
 
-            if action in ("create_alias", "update_alias"):
-                for error in exc.errors(include_input=False, include_url=False):
-                    problem = error.get("ctx", {}).get("error")
-                    if isinstance(problem, GraphError):
-                        raise HTTPException(400, str(problem)) from None
-            raise HTTPException(400, "Invalid operation") from None
-        except (ValueError, OSError):
-            raise HTTPException(400, "Invalid operation") from None
-        if action == "revoke":
-            await cache.purge(user["owner"], "token", name)
-        if action in ("delete_alias", "update_alias"):
-            await cache.purge(user["owner"], "alias", name)
-        return JSONResponse(result, headers={"Cache-Control": "no-store"})
-
-    accounts.install(api, account_session, engine, subscriptions, cache)
-    cache_api.install(api, session, account_session, engine, cache, require)
-    registry_api.install(api, engine, account_session, session, choices)
-    mount_pages(api, account, require)
-    monitoring.install(api, session, account_session, engine, pools)
-    costs_api.install(api, session, account_session, engine)
-    workspace_jobs.install(api, session, engine, router, require)
-    playground.install(api, session, engine, router, require)
-    routes(api, session, subscriptions)
-    provider_oauth.routes(
-        api, session, account_session, engine, entries, clients, transport
-    )
-    mutation_errors: dict[int | str, dict[str, Any]] = {
-        400: error_response("The workspace change is invalid."),
-        409: error_response("The workspace or connection changed."),
+def workspace_response(
+    data: dict[str, Any], csrf: str, choices: list[ProviderChoice]
+) -> JSONResponse:
+    by_id = {
+        item.id: Profile.model_validate(item.profile)
+        for item in data.pop("provider_profiles")
     }
+    for provider in data["providers"].values():
+        url = provider["base_url"]
+        if provider["oauth"]:
+            item = provider_oauth.destination(provider["oauth"])[0]
+        else:
+            item = definition(url, provider["provider_id"])
+        provider.pop("token_field")
+        provider.update(provider_id=item.id, provider_name=item.name)
+    info = WorkspaceInfo(
+        **data,
+        feature_defaults=FEATURE_DEFAULTS,
+        searxng_configured=bool(searxng.endpoint()),
+        csrf_token=csrf,
+        provider_catalog=[
+            choice.model_copy(update={"profile": by_id.get(choice.id)})
+            for choice in choices
+        ],
+    )
+    return JSONResponse(info.model_dump(), headers={"Cache-Control": "no-store"})
+
+
+def _provider_usage_routes(
+    api: FastAPI,
+    session: params.Depends,
+    run: WorkspaceMutations,
+    pools: dict[str, Pool] | None,
+) -> None:
+    engine = run.engine
 
     @api.put(
         "/api/workspace/providers/{name}/video",
         operation_id="setVideoGeneration",
         response_model=Revision,
-        responses=mutation_errors,
+        responses=MUTATION_ERRORS,
     )
     async def set_video(
         name: Name, body: VideoSetting, user: Annotated[dict[str, Any], session]
@@ -410,7 +399,7 @@ def workspace_app(
         operation_id="setSubscriptionBudget",
         response_model=Revision,
         responses={
-            **mutation_errors,
+            **MUTATION_ERRORS,
             422: error_response("The input or subscription quota window is invalid."),
         },
     )
@@ -451,6 +440,14 @@ def workspace_app(
         report = await get_usage(engine, pools, user["owner"], name)
         return JSONResponse(report.model_dump(), headers={"Cache-Control": "no-store"})
 
+
+def _catalog_routes(
+    api: FastAPI,
+    session: params.Depends,
+    engine: AsyncEngine,
+    pools: dict[str, Pool] | None,
+    choices: list[ProviderChoice],
+) -> None:
     @api.get(
         "/api/workspace/models",
         operation_id="listModels",
@@ -466,8 +463,8 @@ def workspace_app(
             ),
         ] = None,
     ) -> Response:
-        async with AsyncSession(engine) as session:
-            row = await db.require_workspace(session, user["owner"])
+        async with AsyncSession(engine) as active:
+            row = await db.require_workspace(active, user["owner"])
         pool = (pools or {}).get(row.id)
         items = await model_insights.refresh(
             engine,
@@ -496,40 +493,24 @@ def workspace_app(
     )
     async def config(user: Annotated[dict[str, Any], session]) -> JSONResponse:
         data = await db.mutate(engine, user["owner"], "show", include_profiles=True)
-        return await compute(workspace_response, data, user["csrf"])
+        return await compute(workspace_response, data, user["csrf"], choices)
 
-    def workspace_response(data: dict[str, Any], csrf: str) -> JSONResponse:
-        by_id = {
-            item.id: Profile.model_validate(item.profile)
-            for item in data.pop("provider_profiles")
-        }
-        for provider in data["providers"].values():
-            url = provider["base_url"]
-            if provider["oauth"]:
-                item = provider_oauth.destination(provider["oauth"])[0]
-            else:
-                item = definition(url, provider["provider_id"])
-            provider.pop("token_field")
-            provider.update(provider_id=item.id, provider_name=item.name)
-        info = WorkspaceInfo(
-            **data,
-            feature_defaults=FEATURE_DEFAULTS,
-            searxng_configured=bool(searxng.endpoint()),
-            csrf_token=csrf,
-            provider_catalog=[
-                choice.model_copy(update={"profile": by_id.get(choice.id)})
-                for choice in choices
-            ],
-        )
-        return JSONResponse(info.model_dump(), headers={"Cache-Control": "no-store"})
+
+def _alias_routes(
+    api: FastAPI,
+    session: params.Depends,
+    run: WorkspaceMutations,
+    router: "Router | None",
+) -> None:
+    engine = run.engine
 
     @api.post(
         "/api/workspace/aliases/{name}",
         operation_id="createAlias",
         response_model=Revision,
         responses={
-            **mutation_errors,
-            400: error_response("The requested search provider is not configured."),
+            **MUTATION_ERRORS,
+            400: error_response("The alias or its search provider is invalid."),
         },
     )
     @api.put(
@@ -537,8 +518,8 @@ def workspace_app(
         operation_id="updateAlias",
         response_model=Revision,
         responses={
-            **mutation_errors,
-            400: error_response("The requested search provider is not configured."),
+            **MUTATION_ERRORS,
+            400: error_response("The alias or its search provider is invalid."),
         },
     )
     async def save_alias(
@@ -561,7 +542,7 @@ def workspace_app(
         "/api/workspace/aliases/{name}",
         operation_id="deleteAlias",
         response_model=Revision,
-        responses=mutation_errors,
+        responses=MUTATION_ERRORS,
     )
     async def delete_alias(
         name: Name, revision: int, user: Annotated[dict[str, Any], session]
@@ -596,11 +577,39 @@ def workspace_app(
         response.headers["Cache-Control"] = "no-store"
         return await evaluation.trial(engine, router, user, name, body, request)
 
+
+async def _connection_changes(
+    connections: WorkspaceConnections, body: ConnectionUpdate
+) -> ConnectionChanges:
+    changes: ConnectionChanges = {
+        "defaults": body.defaults,
+        "video_generation": body.video_generation,
+        "circuit_breaker": body.circuit_breaker,
+    }
+    if body.settings is not None:
+        if body.subscription:
+            raise HTTPException(422, "Subscriptions use device login.")
+        provider, key = await connections.prepare(body.settings, creating=False)
+        changes["provider"] = provider
+        changes["method"] = body.settings.method
+        changes["key"] = key
+    return changes
+
+
+def _connection_routes(
+    api: FastAPI,
+    session: params.Depends,
+    run: WorkspaceMutations,
+    connections: WorkspaceConnections,
+    subscriptions: Subscriptions | None,
+) -> None:
+    engine = run.engine
+
     @api.put(
         "/api/workspace/features/{name}",
         operation_id="saveFeatures",
         response_model=Revision,
-        responses=mutation_errors,
+        responses=MUTATION_ERRORS,
     )
     async def save_features(
         name: Name, body: FeatureChange, user: Annotated[dict[str, Any], session]
@@ -624,13 +633,13 @@ def workspace_app(
         "/api/workspace/providers/{name}",
         operation_id="createProvider",
         response_model=Revision,
-        responses=mutation_errors,
+        responses=MUTATION_ERRORS,
     )
     @api.put(
         "/api/workspace/providers/{name}",
         operation_id="updateProvider",
         response_model=Revision,
-        responses=mutation_errors,
+        responses=MUTATION_ERRORS,
     )
     async def save(
         request: Request,
@@ -672,18 +681,7 @@ def workspace_app(
     async def update_connection(
         name: Name, body: ConnectionUpdate, user: Annotated[dict[str, Any], session]
     ) -> Revision:
-        changes: ConnectionChanges = {
-            "defaults": body.defaults,
-            "video_generation": body.video_generation,
-            "circuit_breaker": body.circuit_breaker,
-        }
-        if body.settings is not None:
-            if body.subscription:
-                raise HTTPException(422, "Subscriptions use device login.")
-            provider, key = await connections.prepare(body.settings, creating=False)
-            changes["provider"] = provider
-            changes["method"] = body.settings.method
-            changes["key"] = key
+        changes = await _connection_changes(connections, body)
         args = user, name, body.name, body.revision, body.subscription
         try:
             if subscriptions:
@@ -704,7 +702,7 @@ def workspace_app(
         "/api/workspace/providers/{name}",
         operation_id="deleteProvider",
         response_model=Revision,
-        responses=mutation_errors,
+        responses=MUTATION_ERRORS,
     )
     async def remove(
         name: Name, user: Annotated[dict[str, Any], session]
@@ -715,7 +713,7 @@ def workspace_app(
         "/api/workspace/providers/{name}/models",
         operation_id="saveModelRule",
         response_model=Revision,
-        responses=mutation_errors,
+        responses=MUTATION_ERRORS,
     )
     async def switch(
         name: Name, body: Switch, user: Annotated[dict[str, Any], session]
@@ -728,12 +726,19 @@ def workspace_app(
         "/api/workspace/providers/{name}/models",
         operation_id="deleteModelRule",
         response_model=Revision,
-        responses=mutation_errors,
+        responses=MUTATION_ERRORS,
     )
     async def reset(
         name: Name, model: str, user: Annotated[dict[str, Any], session]
     ) -> JSONResponse:
         return await run(user, "reset", name=name, model=model)
+
+
+def _token_routes(
+    api: FastAPI, session: params.Depends, run: WorkspaceMutations
+) -> None:
+    engine = run.engine
+    cache = run.cache
 
     @api.post(
         "/api/workspace/tokens",
@@ -813,7 +818,7 @@ def workspace_app(
         "/api/workspace/tokens/{identifier}",
         operation_id="renameToken",
         response_model=dict[str, str],
-        responses=mutation_errors,
+        responses=MUTATION_ERRORS,
     )
     async def rename(
         identifier: str, body: TokenLabel, user: Annotated[dict[str, Any], session]
@@ -824,11 +829,77 @@ def workspace_app(
         "/api/workspace/tokens/{identifier}",
         operation_id="revokeToken",
         response_model=dict[str, bool],
-        responses=mutation_errors,
+        responses=MUTATION_ERRORS,
     )
     async def revoke(
         identifier: str, user: Annotated[dict[str, Any], session]
     ) -> JSONResponse:
         return await run(user, "revoke", name=identifier)
 
+
+def workspace_app(
+    engine: AsyncEngine,
+    login: Login | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    pools: dict[str, Pool] | None = None,
+    subscriptions: Subscriptions | None = None,
+    router: "Router | None" = None,
+) -> FastAPI:
+    from contextlib import asynccontextmanager
+
+    from api.console import RequestLog
+
+    observer = Observer(
+        engine, background_engine=router.jobs.engine if router is not None else None
+    )
+
+    cache = router.cache if router is not None else Cache()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with observer.lifespan(app), cache.lifespan():
+            if router is not None:
+                async with router.jobs.lifespan(observer):
+                    yield
+            else:
+                yield
+
+    api = FastAPI(
+        title="AI Gateway",
+        openapi_url=None,
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    api.router.route_class = BrowserRoute
+    api.state.observer = observer
+    api.add_middleware(RequestLog, observer=observer)
+    login = login or Login.load()
+    clients = provider_oauth.Clients()
+    entries, choices = catalog(google=clients.google_enabled)
+    connections = WorkspaceConnections(engine, entries, choices, pools)
+    account, require = auth_routes(api, engine, login, transport)
+    account_session = Depends(account)
+    session = Depends(require)
+
+    _install_errors(api)
+    accounts.install(api, account_session, engine, subscriptions, cache)
+    cache_api.install(api, session, account_session, engine, cache, require)
+    registry_api.install(api, engine, account_session, session, choices)
+    mount_pages(api, account, require)
+    monitoring.install(api, session, account_session, engine, pools)
+    costs_api.install(api, session, account_session, engine)
+    workspace_jobs.install(api, session, engine, router, require)
+    playground.install(api, session, engine, router, require)
+    routes(api, session, subscriptions)
+    provider_oauth.routes(
+        api, session, account_session, engine, entries, clients, transport
+    )
+    run = WorkspaceMutations(engine, cache)
+    _provider_usage_routes(api, session, run, pools)
+    _catalog_routes(api, session, engine, pools, choices)
+    _alias_routes(api, session, run, router)
+    _connection_routes(api, session, run, connections, subscriptions)
+    _token_routes(api, session, run)
     return api

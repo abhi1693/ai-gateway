@@ -63,6 +63,31 @@ def test_browser_transport_endpoints_are_in_generated_contract():
         ),
     )
     paths = app.openapi()["paths"]
+    mutations = {
+        "setVideoGeneration",
+        "setSubscriptionBudget",
+        "createAlias",
+        "updateAlias",
+        "deleteAlias",
+        "saveFeatures",
+        "createProvider",
+        "updateProvider",
+        "deleteProvider",
+        "saveModelRule",
+        "deleteModelRule",
+        "renameToken",
+        "revokeToken",
+    }
+    for methods in paths.values():
+        for operation in methods.values():
+            if operation.get("operationId") not in mutations:
+                continue
+            mutations.remove(operation["operationId"])
+            for status in ("400", "404", "409", "503"):
+                assert operation["responses"][status]["content"]["application/json"][
+                    "schema"
+                ] == {"$ref": "#/components/schemas/ErrorDetail"}
+    assert not mutations
     chat = paths["/api/workspace/playground/chat"]["post"]
     assert "text/event-stream" in chat["responses"]["200"]["content"]
     for path in ("/api/workspace/costs/export", "/api/account/costs/export"):
