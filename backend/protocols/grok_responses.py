@@ -53,6 +53,33 @@ def translate(data: dict[str, Any], token_field: str) -> dict[str, Any]:
     return body
 
 
+def _output_parts(output: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    texts, refusals = [], []
+    for item in output:
+        if item["type"] == "function_call":
+            raise ValueError
+        if item["type"] != "message":
+            continue
+        for part in item["content"]:
+            if part["type"] == "output_text":
+                texts.append(part["text"])
+            elif part["type"] == "refusal":
+                refusals.append(part["refusal"])
+    return texts, refusals
+
+
+def _message(response: dict[str, Any], meter: "Meter | None") -> dict[str, Any]:
+    texts, refusals = _output_parts(response["output"])
+    if not texts and not refusals and response["status"] == "completed":
+        if meter and not response["output"]:
+            meter.observation.failure = "empty_response"
+        raise ValueError
+    message = {"role": "assistant", "content": "".join(texts) if texts else None}
+    if refusals:
+        message["refusal"] = "".join(refusals)
+    return message
+
+
 def result(
     response: dict[str, Any],
     model: str,
@@ -66,23 +93,7 @@ def result(
             "incomplete",
         ):
             raise ValueError
-        texts, refusals = [], []
-        for item in response["output"]:
-            if item["type"] == "message":
-                for part in item["content"]:
-                    if part["type"] == "output_text":
-                        texts.append(part["text"])
-                    elif part["type"] == "refusal":
-                        refusals.append(part["refusal"])
-            elif item["type"] == "function_call":
-                raise ValueError
-        if not texts and not refusals and response["status"] == "completed":
-            if meter and not response["output"]:
-                meter.observation.failure = "empty_response"
-            raise ValueError
-        message = {"role": "assistant", "content": "".join(texts) if texts else None}
-        if refusals:
-            message["refusal"] = "".join(refusals)
+        message = _message(response, meter)
         reason = "length" if response["status"] == "incomplete" else "stop"
         out = {
             **metadata(model_id(response.get("model", model))),
@@ -98,6 +109,51 @@ def result(
         raise ValueError from exc
 
 
+def _terminal(
+    response: dict[str, Any], model: str, meter: "Meter | None", openai: bool
+) -> dict[str, Any]:
+    capture_usage(response, meter)
+    final = result(response, model, openai=openai, meter=meter)
+    if meter:
+        meter.observation.failure = None
+        meter.observation.reported_model = final["model"]
+        meter.observation.completed(final["choices"][0]["message"].get("content"))
+    return final
+
+
+def _provider_error(event: dict[str, Any], meter: "Meter | None") -> None:
+    if not meter or meter.observation.failure != "rejected":
+        failover.in_band(meter, event.get("response") or event)
+    capture_usage(event.get("response"), meter)
+
+
+def _event_value(
+    event: dict[str, Any], model: str, meter: "Meter | None", openai: bool
+) -> str | dict[str, Any] | None:
+    kind = event["type"]
+    if kind in ("response.refusal.delta", "response.refusal.done"):
+        # The completed response carries the full refusal. If the stream
+        # breaks before that, the refusal still rules out a replay.
+        if meter:
+            meter.observation.failure = "rejected"
+    elif kind == "response.output_text.delta":
+        delta = event.get("delta")
+        if not isinstance(delta, str):
+            raise ValueError
+        if meter and delta:
+            meter.observation.token()
+        return delta
+    elif kind in ("response.completed", "response.incomplete"):
+        response = event.get("response")
+        if not isinstance(response, dict):
+            raise ValueError
+        return _terminal(response, model, meter, openai)
+    elif kind in ("error", "response.failed"):
+        _provider_error(event, meter)
+        raise ValueError
+    return None
+
+
 async def events(
     upstream: httpx.Response, model: str, meter: "Meter|None", *, openai: bool = False
 ) -> "AsyncGenerator[str|dict[str,Any],None]":
@@ -105,37 +161,11 @@ async def events(
         event = await decode(raw, object_pairs_hook=unique_object)
         if not isinstance(event, dict) or not event.get("type"):
             raise ValueError
-        kind = event["type"]
-        if kind in ("response.refusal.delta", "response.refusal.done"):
-            # The completed response carries the full refusal. If the stream
-            # breaks before that, the refusal still rules out a replay.
-            if meter:
-                meter.observation.failure = "rejected"
-        elif kind == "response.output_text.delta":
-            if not isinstance(event.get("delta"), str):
-                raise ValueError
-            if meter and event["delta"]:
-                meter.observation.token()
-            yield event["delta"]
-        elif kind in ("response.completed", "response.incomplete"):
-            response = event.get("response")
-            if not isinstance(response, dict):
-                raise ValueError
-            capture_usage(response, meter)
-            final = result(response, model, openai=openai, meter=meter)
-            if meter:
-                meter.observation.failure = None
-                meter.observation.reported_model = final["model"]
-                meter.observation.completed(
-                    final["choices"][0]["message"].get("content")
-                )
-            yield final
+        value = _event_value(event, model, meter, openai)
+        if value is not None:
+            yield value
+        if isinstance(value, dict):
             return
-        elif kind in ("error", "response.failed"):
-            if not meter or meter.observation.failure != "rejected":
-                failover.in_band(meter, event.get("response") or event)
-            capture_usage(event.get("response"), meter)
-            raise ValueError
     if meter and not meter.observation.failure:
         meter.observation.failure = (
             "interrupted" if meter.observation.first else "empty_response"
@@ -152,6 +182,50 @@ async def collect(
     raise ValueError
 
 
+def _remaining_text(content: str | None, sent: list[str]) -> str:
+    final = content or ""
+    previous = "".join(sent)
+    if not final.startswith(previous):
+        raise ValueError
+    return final[len(previous) :]
+
+
+def _search_evidence(item: dict[str, Any], openai: bool) -> dict[str, Any] | None:
+    if not openai:
+        return None
+    return {k: v for k, v in item.items() if k.startswith("web_search_")}
+
+
+def _record_failure(meter: "Meter | None", exc: Exception) -> None:
+    if meter and not meter.observation.failure:
+        meter.observation.failure = (
+            "interrupted" if isinstance(exc, httpx.HTTPError) else "invalid_response"
+        )
+
+
+async def _chunk(
+    meta: dict[str, Any],
+    meter: "Meter | None",
+    delta: dict[str, Any],
+    finish: str | None = None,
+    evidence: dict[str, Any] | None = None,
+) -> str:
+    return (
+        "data: "
+        + await encode(
+            {
+                **meta,
+                **(evidence or {}),
+                **(searxng.evidence(meter) if finish else {}),
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            },
+            len(delta.get("content") or ""),
+            allow_nan=False,
+        )
+        + "\n\n"
+    )
+
+
 async def stream(
     upstream: httpx.Response,
     model: str,
@@ -163,51 +237,24 @@ async def stream(
 ) -> "AsyncGenerator[str,None]":
     meta = {**metadata(public_model or model), "object": "chat.completion.chunk"}
 
-    async def chunk(
-        delta: dict[str, Any],
-        finish: str | None = None,
-        evidence: dict[str, Any] | None = None,
-    ) -> str:
-        return (
-            "data: "
-            + await encode(
-                {
-                    **meta,
-                    **(evidence or {}),
-                    **(searxng.evidence(meter) if finish else {}),
-                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
-                },
-                len(delta.get("content") or ""),
-                allow_nan=False,
-            )
-            + "\n\n"
-        )
-
-    yield await chunk({"role": "assistant"})
+    yield await _chunk(meta, meter, {"role": "assistant"})
     sent = []
     try:
         async for item in events(upstream, model, meter, openai=openai):
             if isinstance(item, str):
                 sent.append(item)
-                yield await chunk({"content": item})
+                yield await _chunk(meta, meter, {"content": item})
                 continue
             choice = item["choices"][0]
             message = choice["message"]
-            final = message["content"] or ""
-            previous = "".join(sent)
-            if not final.startswith(previous):
-                raise ValueError
-            if len(final) > len(previous):
-                yield await chunk({"content": final[len(previous) :]})
-            evidence = (
-                {k: v for k, v in item.items() if k.startswith("web_search_")}
-                if openai
-                else None
-            )
+            remaining = _remaining_text(message["content"], sent)
+            if remaining:
+                yield await _chunk(meta, meter, {"content": remaining})
+            evidence = _search_evidence(item, openai)
             delta = {
                 k: message[k] for k in ("annotations", "refusal") if message.get(k)
             }
-            yield await chunk(delta, choice["finish_reason"], evidence)
+            yield await _chunk(meta, meter, delta, choice["finish_reason"], evidence)
             if include_usage and "usage" in item:
                 yield (
                     "data: "
@@ -221,10 +268,5 @@ async def stream(
     except (TimeoutError, httpx.TimeoutException):
         yield stream_error(meter, code="provider_timeout", status=504)
     except (ValueError, RecursionError, httpx.HTTPError) as exc:
-        if meter and not meter.observation.failure:
-            meter.observation.failure = (
-                "interrupted"
-                if isinstance(exc, httpx.HTTPError)
-                else "invalid_response"
-            )
+        _record_failure(meter, exc)
         yield stream_error(meter)
