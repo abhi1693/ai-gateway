@@ -5,6 +5,7 @@ import type { Catalog, WorkspaceInfo } from "@/lib/api/generated";
 import { Button, Icon, Label } from "@/ui/atoms";
 import { Select } from "@/ui/molecules";
 import type { EditorProps } from "./controls";
+import { draftRows } from "./draft-rows";
 import { canNest, share } from "./graph";
 import { TargetRow } from "./target-row";
 
@@ -21,6 +22,7 @@ export function TargetEditor({
   change,
   ...sources
 }: EditorProps & Destinations & { name: string }) {
+  const [rows] = useState(draftRows);
   const [dragging, setDragging] = useState<number>();
   const {
     targets,
@@ -78,7 +80,7 @@ export function TargetEditor({
         return (
           <TargetRow
             {...sources}
-            key={index}
+            key={rows.key(target)}
             index={index}
             aliases={children}
             strategy={strategy}
@@ -95,7 +97,7 @@ export function TargetEditor({
             update={(patch) =>
               change({
                 targets: targets.map((t, i) =>
-                  i === index ? { ...t, ...patch } : t,
+                  i === index ? rows.replace(t, { ...t, ...patch }) : t,
                 ),
               })
             }
