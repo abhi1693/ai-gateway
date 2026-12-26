@@ -141,6 +141,14 @@ def apply_search(
         or alias.max_searches == 0
     ):
         raise HTTPException(403, "web_search_disabled")
+    _select_search(data, alias, provider)
+
+
+def _select_search(
+    data: dict[str, Any],
+    alias: Alias | None,
+    provider: str | None,
+) -> None:
     pin = alias.search_provider if alias else None
     if provider is not None and provider not in ("provider", "searxng"):
         raise HTTPException(503, "invalid_search_configuration")
@@ -152,14 +160,18 @@ def apply_search(
     if engine == "searxng" and not searxng.requested(data):
         data["web_search_options"] = searxng.OPTION.copy()
     if searxng.requested(data):
-        if not searxng.endpoint():
-            raise HTTPException(400, "searxng_unconfigured")
-        if (
-            alias
-            and alias.require_search_query
-            and "query" not in data["web_search_options"]
-        ):
-            raise HTTPException(400, "search_query_required")
+        _check_searxng(data, alias)
+
+
+def _check_searxng(data: dict[str, Any], alias: Alias | None) -> None:
+    if not searxng.endpoint():
+        raise HTTPException(400, "searxng_unconfigured")
+    if (
+        alias
+        and alias.require_search_query
+        and "query" not in data["web_search_options"]
+    ):
+        raise HTTPException(400, "search_query_required")
 
 
 def apply(
@@ -174,6 +186,20 @@ def apply(
     if (purpose := specialist(data)) != "chat":
         check_specialist(alias, purpose)
         return
+    _apply_features(alias, data, task)
+    _apply_output_limit(alias, data, project, supply_limit)
+    if not alias.streaming and data.get("stream"):
+        raise HTTPException(403, "streaming_disabled")
+    apply_search(data, alias, provider=search_provider)
+    _check_strict_limits(alias, data)
+    _apply_schema(alias, data)
+
+
+def _apply_features(
+    alias: Alias,
+    data: dict[str, Any],
+    task: str | bool | None,
+) -> None:
     for feature, used in image_inputs.requested(data).items():
         if used and not getattr(alias, feature):
             raise HTTPException(403, feature + "_disabled")
@@ -187,6 +213,14 @@ def apply(
         != alias.reasoning_effort
     ):
         raise HTTPException(400, "alias_effort_conflict")
+
+
+def _apply_output_limit(
+    alias: Alias,
+    data: dict[str, Any],
+    project: "Project",
+    supply_limit: bool,
+) -> None:
     if alias.max_output_tokens:
         field = (
             "max_completion_tokens" if "max_completion_tokens" in data else "max_tokens"
@@ -198,9 +232,9 @@ def apply(
         # the selected child, so only materialize it on a complete path.
         if supply_limit:
             data.setdefault(field, limit)
-    if not alias.streaming and data.get("stream"):
-        raise HTTPException(403, "streaming_disabled")
-    apply_search(data, alias, provider=search_provider)
+
+
+def _check_strict_limits(alias: Alias, data: dict[str, Any]) -> None:
     # Upstream billing and hosted search cannot be preempted reliably.
     if alias.strict_limits and (
         alias.max_total_tokens is not None
@@ -213,6 +247,9 @@ def apply(
         )
     ):
         raise HTTPException(400, "hard_limit_unavailable")
+
+
+def _apply_schema(alias: Alias, data: dict[str, Any]) -> None:
     if alias.send_schema:
         fmt = data.setdefault(
             "response_format",
@@ -404,8 +441,8 @@ def matches(check: Check, output: object, evidence: object) -> bool:
         return isinstance(v, list) and any(
             canonical(item) == canonical(check.value) for item in v
         )
-    if check.source is None:
-        return False
+    # Check validates that every remaining operator has a source pointer.
+    assert check.source is not None
     if op == "equals_field":
         return canonical(v) == canonical(resolve(output, check.source))
     source = resolve(evidence, check.source)
