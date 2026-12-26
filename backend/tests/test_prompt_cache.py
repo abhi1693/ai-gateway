@@ -416,3 +416,19 @@ async def test_claude_breakpoint_and_usage(storage, price, bypass, write):
             async with AsyncSession(storage) as s:
                 item = (await s.exec(select(CostCall))).one()
                 assert item.usd == Decimal("0.000264")
+
+
+async def test_session_without_system_instructions_cannot_request_a_paid_write(storage):
+    await install(storage, price=True)
+    calls = []
+    with TestClient(make(storage, upstream(calls))) as client:
+        result = request(
+            client, prefix=[], headers={**TRACE, "X-AI-Session": "private"}
+        )
+    hint = result.json()["routing"]["prompt_cache"]
+    assert hint["hint"] == "session"
+    assert not hint["explicit_write"]
+    assert hint["reason"] == "no_system_instruction"
+    headers, body = calls[0]
+    assert headers["x-session-id"] != "private"
+    assert "cache_control" not in json.dumps(body)

@@ -130,6 +130,139 @@ def output_line(item: Payload, raw: bytes | memoryview) -> bytes:
     )
 
 
+async def _create_file(request: Request) -> JSONResponse:
+    if (
+        request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        != "multipart/form-data"
+    ):
+        return failure(415, "invalid_batch_file")
+    try:
+        async with asyncio.timeout(15):
+            raw = await uploads.multipart(
+                request.headers,
+                bounded_body(request, content_files.WIRE_LIMIT),
+                upload,
+                max_files=1,
+            )
+    except OverflowError:
+        return failure(413, "request_too_large")
+    except (ValueError, TypeError, TimeoutError, RecursionError):
+        return failure(400, "invalid_batch_file")
+    row = await store.save_file(request.scope["token_meter"], raw)
+    return JSONResponse(store.describe_file(row, len(raw)), headers=PRIVATE)
+
+
+async def _submit_batch(request: Request, submission: JobSubmission) -> JSONResponse:
+    queue = request.scope["job_queue"]
+    meter = request.scope["token_meter"]
+    if queue.stopping:
+        return failure(503, "job_queue_stopping")
+    if not is_json_request(request):
+        return failure(415, "expected_json")
+    try:
+        async with asyncio.timeout(15):
+            raw = await read_bounded_body(request, content_files.WIRE_LIMIT)
+        messages = request.url.path.endswith(message_batches.PATH)
+        data = await compute(envelope, raw, messages=messages)
+        file_id = data.get("input_file_id")
+        rows = (
+            await compute(lines, await store.input_file(meter, file_id))
+            if file_id
+            else data["requests"]
+        )
+        items = await compute(validate, rows, request, submission)
+        jobs = await compute(
+            store.prepare,
+            meter,
+            items,
+            dedupe_key(meter, request.headers),
+            queue.settings.jobs_queue_ttl_seconds,
+            file_id,
+            prefix=message_batches.PREFIX if messages else "batch",
+        )
+    except OverflowError:
+        return failure(413, "request_too_large")
+    except content_files.FileProblem as exc:
+        return failure(400, content_files.problem_code(exc))
+    except (
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        TimeoutError,
+        RecursionError,
+    ):
+        return failure(400, "invalid_batch_request")
+    saved, created = await job_store.enqueue_many(
+        meter, jobs, queue.settings.jobs_max_pending
+    )
+    queue.record("submitted" if created else "replayed")
+    if created:
+        queue.wake.set()
+    if messages:
+        view = await compute(message_batches.describe, saved)
+        return JSONResponse(
+            view,
+            headers={
+                **PRIVATE,
+                "Location": message_batches.PATH + "/" + view["id"],
+            },
+        )
+    view = await compute(store.describe, saved)
+    return JSONResponse(
+        view, headers={**PRIVATE, "Location": "/v1/batches/" + view["id"]}
+    )
+
+
+async def _stream_results(
+    request: Request, items: list[Payload], result: message_batches.Result
+) -> AsyncIterator[bytes]:
+    for item in items:
+        if item["status"] != "succeeded":
+            continue
+        # Reauthorize each result and avoid loading the whole batch into memory.
+        response = await result(request, job_id=item["job_id"])
+        if response.status_code != 200:
+            return
+        yield await compute(output_line, item, response.body)
+
+
+async def _download(
+    request: Request, file_id: str, result: message_batches.Result
+) -> Response:
+    meter = request.scope["token_meter"]
+    if not file_id.startswith(("file-out-batch_", "file-err-batch_")):
+        raw = await store.input_file(meter, file_id)
+        return Response(raw, media_type=JSONL_MEDIA_TYPE, headers=PRIVATE)
+    rows = await store.groups(meter, file_id.split("-", 2)[2])
+    view = await compute(store.describe, rows)
+    if file_id not in (view["output_file_id"], view["error_file_id"]):
+        return failure(404, "file_not_found")
+    success = file_id == view["output_file_id"]
+
+    if not success:
+        failures = b"".join(
+            render(
+                {
+                    "id": i["job_id"],
+                    "custom_id": i["custom_id"],
+                    "response": None,
+                    "error": i["error"],
+                }
+            )
+            + b"\n"
+            for i in view["items"]
+            if "error" in i
+        )
+        return Response(failures, media_type=JSONL_MEDIA_TYPE, headers=PRIVATE)
+
+    return StreamingResponse(
+        _stream_results(request, view["items"], result),
+        media_type=JSONL_MEDIA_TYPE,
+        headers=PRIVATE,
+    )
+
+
 def install(
     api: FastAPI,
     submission: JobSubmission,
@@ -141,25 +274,7 @@ def install(
     @api.post("/v1/files", max_body_size=content_files.WIRE_LIMIT)
     @endpoint
     async def create_file(request: Request) -> JSONResponse:
-        if (
-            request.headers.get("content-type", "").partition(";")[0].strip().lower()
-            != "multipart/form-data"
-        ):
-            return failure(415, "invalid_batch_file")
-        try:
-            async with asyncio.timeout(15):
-                raw = await uploads.multipart(
-                    request.headers,
-                    bounded_body(request, content_files.WIRE_LIMIT),
-                    upload,
-                    max_files=1,
-                )
-        except OverflowError:
-            return failure(413, "request_too_large")
-        except (ValueError, TypeError, TimeoutError, RecursionError):
-            return failure(400, "invalid_batch_file")
-        row = await store.save_file(request.scope["token_meter"], raw)
-        return JSONResponse(store.describe_file(row, len(raw)), headers=PRIVATE)
+        return await _create_file(request)
 
     @api.get("/v1/files")
     @endpoint
@@ -195,65 +310,7 @@ def install(
     @api.post("/v1/batches", max_body_size=content_files.WIRE_LIMIT)
     @endpoint
     async def submit(request: Request) -> JSONResponse:
-        queue = request.scope["job_queue"]
-        meter = request.scope["token_meter"]
-        if queue.stopping:
-            return failure(503, "job_queue_stopping")
-        if not is_json_request(request):
-            return failure(415, "expected_json")
-        try:
-            async with asyncio.timeout(15):
-                raw = await read_bounded_body(request, content_files.WIRE_LIMIT)
-            messages = request.url.path.endswith(message_batches.PATH)
-            data = await compute(envelope, raw, messages=messages)
-            file_id = data.get("input_file_id")
-            rows = (
-                await compute(lines, await store.input_file(meter, file_id))
-                if file_id
-                else data["requests"]
-            )
-            items = await compute(validate, rows, request, submission)
-            jobs = await compute(
-                store.prepare,
-                meter,
-                items,
-                dedupe_key(meter, request.headers),
-                queue.settings.jobs_queue_ttl_seconds,
-                file_id,
-                prefix=message_batches.PREFIX if messages else "batch",
-            )
-        except OverflowError:
-            return failure(413, "request_too_large")
-        except content_files.FileProblem as exc:
-            return failure(400, content_files.problem_code(exc))
-        except (
-            ValueError,
-            TypeError,
-            KeyError,
-            AttributeError,
-            TimeoutError,
-            RecursionError,
-        ):
-            return failure(400, "invalid_batch_request")
-        saved, created = await job_store.enqueue_many(
-            meter, jobs, queue.settings.jobs_max_pending
-        )
-        queue.record("submitted" if created else "replayed")
-        if created:
-            queue.wake.set()
-        if messages:
-            view = await compute(message_batches.describe, saved)
-            return JSONResponse(
-                view,
-                headers={
-                    **PRIVATE,
-                    "Location": message_batches.PATH + "/" + view["id"],
-                },
-            )
-        view = await compute(store.describe, saved)
-        return JSONResponse(
-            view, headers={**PRIVATE, "Location": "/v1/batches/" + view["id"]}
-        )
+        return await _submit_batch(request, submission)
 
     @api.get("/v1/batches")
     @endpoint
@@ -281,40 +338,4 @@ def install(
     @api.get("/v1/files/{file_id}/content")
     @endpoint
     async def content(request: Request, file_id: str) -> Response:
-        meter = request.scope["token_meter"]
-        if not file_id.startswith(("file-out-batch_", "file-err-batch_")):
-            raw = await store.input_file(meter, file_id)
-            return Response(raw, media_type=JSONL_MEDIA_TYPE, headers=PRIVATE)
-        rows = await store.groups(meter, file_id.split("-", 2)[2])
-        view = await compute(store.describe, rows)
-        if file_id not in (view["output_file_id"], view["error_file_id"]):
-            return failure(404, "file_not_found")
-        success = file_id == view["output_file_id"]
-
-        if not success:
-            failures = b"".join(
-                render(
-                    {
-                        "id": i["job_id"],
-                        "custom_id": i["custom_id"],
-                        "response": None,
-                        "error": i["error"],
-                    }
-                )
-                + b"\n"
-                for i in view["items"]
-                if "error" in i
-            )
-            return Response(failures, media_type=JSONL_MEDIA_TYPE, headers=PRIVATE)
-
-        async def stream() -> AsyncIterator[bytes]:
-            for item in view["items"]:
-                if item["status"] != "succeeded":
-                    continue
-                # Reauthorize each result and avoid loading the whole batch into memory.
-                response = await result(request, job_id=item["job_id"])
-                if response.status_code != 200:
-                    return
-                yield await compute(output_line, item, response.body)
-
-        return StreamingResponse(stream(), media_type=JSONL_MEDIA_TYPE, headers=PRIVATE)
+        return await _download(request, file_id, result)

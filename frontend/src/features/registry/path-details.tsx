@@ -121,7 +121,7 @@ export function PathDetails({
           <div className="catalog-source">
             <External href={offer.source}>Provider documentation</External>
             <small>Reviewed {reviewed(offer.reviewed)}</small>
-            {Date.now() - Date.parse(offer.reviewed) > 30 * 86400_000 && (
+            {Date.now() - Date.parse(offer.reviewed) > 30 * 86_400_000 && (
               <Badge muted>Details may be outdated</Badge>
             )}
           </div>

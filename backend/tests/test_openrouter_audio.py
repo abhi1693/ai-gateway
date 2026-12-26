@@ -64,7 +64,9 @@ async def test_invalid_stream_choice(event):
         await openrouter_audio.collect(response, "voice", None)
 
 
-@pytest.mark.parametrize("audio", ["bad", {"data": 42}, {"transcript": False}])
+@pytest.mark.parametrize(
+    "audio", ["bad", [], False, {"data": 42}, {"transcript": False}]
+)
 async def test_audio_requires_string_fields(audio):
     response = stream(chunk({"audio": audio}, "stop"))
     with pytest.raises(TypeError):
@@ -82,3 +84,47 @@ async def test_stop_and_done_are_both_required():
             await openrouter_audio.collect(response, "voice", None)
     body = await openrouter_audio.collect(stream(stopped), "voice", None)
     assert body["choices"][0]["message"] == {"role": "assistant", "content": "text"}
+
+
+@pytest.mark.parametrize("index", [False, 0.0])
+async def test_audio_index_must_be_an_integer(index):
+    event = chunk({"content": "text"}, "stop")
+    event["choices"][0]["index"] = index
+    response = stream(event)
+    with pytest.raises(ValueError):
+        await openrouter_audio.collect(response, "voice", None)
+
+
+async def test_prior_usage_does_not_authorize_a_missing_choice():
+    response = stream(
+        {
+            **chunk({"content": "text"}, "stop"),
+            "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+        },
+        {"choices": []},
+    )
+    with pytest.raises(ValueError):
+        await openrouter_audio.collect(response, "voice", None)
+
+
+async def test_individually_encoded_audio_frames_are_concatenated_before_wrapping():
+    frames = [base64.b64encode(part).decode() for part in (PCM[:2], PCM[2:])]
+    response = stream(
+        chunk({"audio": {"data": frames[0]}}),
+        chunk({"audio": {"data": frames[1]}}, "stop"),
+    )
+    body = await openrouter_audio.collect(response, "voice", None)
+    audio = body["choices"][0]["message"]["audio"]
+    assert base64.b64decode(audio["data"]) == wav()
+
+
+@pytest.mark.parametrize("raw", [b"x", b""])
+def test_invalid_pcm_and_truncated_riff_are_rejected(raw):
+    from media.audio_delivery import finalize_wav, pcm_wav
+
+    encoded = base64.b64encode(raw).decode()
+    with pytest.raises(ValueError):
+        pcm_wav([encoded])
+    partial = b"RIFF" + bytes([255]) * 4 + b"WAVE" + raw
+    with pytest.raises(ValueError):
+        finalize_wav(partial)

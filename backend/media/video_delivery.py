@@ -25,6 +25,63 @@ class VideoError(Exception):
         self.provider_status = provider_status
 
 
+def _download_length(
+    response: httpx.Response, mime: str, container_file: bool
+) -> int | None:
+    if mime not in (CONTAINER_TYPES if container_file else VIDEO_TYPES):
+        console.event(
+            logging.WARNING,
+            event="video_delivery",
+            stage="content_type",
+            error="invalid_provider_file",
+        )
+        raise VideoError("invalid_provider_file")
+    length = response.headers.get("content-length")
+    if length is not None:
+        if len(length) > 20 or not length.isdecimal():
+            raise VideoError("invalid_provider_file")
+        size = int(length)
+        if size > LIMIT:
+            raise VideoError("video_too_large")
+        return size
+    return None
+
+
+async def _read_body(response: httpx.Response, *, download: bool) -> bytearray:
+    body = bytearray()
+    async for part in response.aiter_bytes():
+        if len(body) + len(part) > (LIMIT if download else 256 * 1024):
+            raise VideoError(
+                "video_too_large" if download else "invalid_provider_response"
+            )
+        body.extend(part)
+    return body
+
+
+async def _download(
+    response: httpx.Response, mime: str, container_file: bool, expected_size: int | None
+) -> str:
+    length = _download_length(response, mime, container_file)
+    body = await _read_body(response, download=True)
+    if (
+        not body
+        or (length is not None and len(body) != length)
+        or (expected_size is not None and len(body) != expected_size)
+    ):
+        console.event(
+            logging.WARNING,
+            event="video_delivery",
+            stage="length",
+            size=len(body),
+            error="invalid_provider_file",
+        )
+        raise VideoError("invalid_provider_file")
+    console.event(
+        logging.INFO, event="video_delivery", stage="received", size=len(body)
+    )
+    return await compute(lambda: base64.b64encode(body).decode("ascii"))
+
+
 @overload
 async def fetch(
     client: httpx.AsyncClient,
@@ -93,47 +150,10 @@ async def fetch(
             response.headers.get("content-type", "").partition(";")[0].strip().lower()
         )
         if download:
-            if mime not in (CONTAINER_TYPES if container_file else VIDEO_TYPES):
-                console.event(
-                    logging.WARNING,
-                    event="video_delivery",
-                    stage="content_type",
-                    error="invalid_provider_file",
-                )
-                raise VideoError("invalid_provider_file")
-            length = response.headers.get("content-length")
-            if length is not None:
-                if len(length) > 20 or not length.isdecimal():
-                    raise VideoError("invalid_provider_file")
-                if int(length) > LIMIT:
-                    raise VideoError("video_too_large")
-        elif mime != "application/json":
+            return await _download(response, mime, container_file, expected_size)
+        if mime != "application/json":
             raise VideoError("invalid_provider_response")
-        body = bytearray()
-        async for part in response.aiter_bytes():
-            if len(body) + len(part) > (LIMIT if download else 256 * 1024):
-                raise VideoError(
-                    "video_too_large" if download else "invalid_provider_response"
-                )
-            body.extend(part)
-        if download:
-            if (
-                not body
-                or (length is not None and len(body) != int(length))
-                or (expected_size is not None and len(body) != expected_size)
-            ):
-                console.event(
-                    logging.WARNING,
-                    event="video_delivery",
-                    stage="length",
-                    size=len(body),
-                    error="invalid_provider_file",
-                )
-                raise VideoError("invalid_provider_file")
-            console.event(
-                logging.INFO, event="video_delivery", stage="received", size=len(body)
-            )
-            return await compute(lambda: base64.b64encode(body).decode("ascii"))
+        body = await _read_body(response, download=False)
         data = await decode(body, object_pairs_hook=unique_object)
         if not isinstance(data, dict):
             raise VideoError("invalid_provider_response")

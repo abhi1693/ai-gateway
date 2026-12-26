@@ -35,6 +35,22 @@ export function OpenRouterCodeForm({
   const cancel = useCancelOpenRouter({ request: options });
   const locked = busy || complete.isPending || cancel.isPending;
 
+  function handleFailure(error: unknown, cancelling: boolean) {
+    if (!(error instanceof ApiError)) {
+      onClose(
+        "Connection interrupted. Check your provider accounts before trying again.",
+      );
+      return;
+    }
+    if (error.status === 401) return location.replace("/");
+    if (error.status === 422) {
+      setError("Paste only the one-time authorization code from OpenRouter.");
+      return;
+    }
+    if (cancelling && error.status === 404) return onClose();
+    onClose(error.message);
+  }
+
   async function finish(code?: string) {
     const { attempt } = approval;
     setError("");
@@ -48,21 +64,7 @@ export function OpenRouterCodeForm({
         confirmed(reconnect ? "Provider reconnected." : "Provider connected.");
       }
     } catch (e) {
-      if (e instanceof ApiError) {
-        if (e.status === 401) return location.replace("/");
-        if (e.status === 422) {
-          setError(
-            "Paste only the one-time authorization code from OpenRouter.",
-          );
-          return;
-        }
-        if (code === undefined && e.status === 404) return onClose();
-        onClose(e.message);
-      } else {
-        onClose(
-          "Connection interrupted. Check your provider accounts before trying again.",
-        );
-      }
+      handleFailure(e, code === undefined);
     } finally {
       complete.reset();
     }

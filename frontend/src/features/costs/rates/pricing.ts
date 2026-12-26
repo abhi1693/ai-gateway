@@ -7,6 +7,22 @@ export type Unit = NonNullable<Price["unit"]>;
 
 export type Direction = Price["direction"];
 
+// The registry enforces uniqueness by unit, direction and price selectors.
+export function rateKey(p: Price) {
+  return JSON.stringify([
+    p.medium,
+    p.unit,
+    p.direction,
+    p.starts,
+    p.ends,
+    p.min_context,
+    p.max_context,
+    p.tier,
+    p.quality,
+    p.resolution,
+  ]);
+}
+
 export const terms = (p: Price) =>
   [
     p.starts && "From " + p.starts,

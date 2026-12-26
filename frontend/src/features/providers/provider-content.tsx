@@ -39,15 +39,7 @@ import { ProviderAccounts } from "./provider-accounts";
 import { providerGroups, groupHref } from "./directory";
 import { Connect } from "./connect";
 
-export function ProviderContent({
-  ctx,
-  view,
-}: Readonly<{ ctx: Context; view: View }>) {
-  const { data, options, busy, run } = ctx;
-
-  const remove = useDeleteProvider({ request: options });
-  const disconnect = useDisconnectSubscription({ request: options });
-
+function useAuthorizationNotice(view: View, data: Context["data"]) {
   useEffect(() => {
     const url = new URL(location.href);
     const error = url.searchParams.get("oauth");
@@ -80,6 +72,18 @@ export function ProviderContent({
       history.replaceState(null, "", scopedHref("/providers/connections"));
     }
   }, [view, data]);
+}
+
+export function ProviderContent({
+  ctx,
+  view,
+}: Readonly<{ ctx: Context; view: View }>) {
+  const { data, options, busy, run } = ctx;
+
+  const remove = useDeleteProvider({ request: options });
+  const disconnect = useDisconnectSubscription({ request: options });
+
+  useAuthorizationNotice(view, data);
   const connections = getConnections(data);
   const params = new URLSearchParams(location.search);
   const group = params.has("provider")
@@ -155,94 +159,8 @@ export function ProviderContent({
   );
   if (!c) return <Missing href="/providers/connections" />;
   const choice = data.provider_catalog.find((p) => p.id === c.id);
-  const details = source(c) === "provider" ? data.providers[c.name] : undefined;
-  if (view === "detail") {
-    const accountName = c.name;
-    const aliases = references(data.aliases, c.name);
-    const projects = Object.keys(data.projects).filter(
-      (n) =>
-        data.projects[n].includes(details ? accountName : "codex") &&
-        (!data.pins[n] || details || data.pins[n] === c.name),
-    );
-    const videoStatus = details?.video_generation ? "Enabled" : "Disabled";
-    function breakerStatus() {
-      if (data.features[accountName]?.circuit_breaker?.enabled === false)
-        return "Off";
-      return data.features[accountName]?.circuit_breaker?.scope === "connection"
-        ? "Per connection"
-        : "Per model";
-    }
-    return (
-      <>
-        <DetailHeader
-          title={c.name}
-          icon={<ProviderIcon id={c.id} />}
-          back={{ href: groupHref(c.id), label: c.brand + " accounts" }}
-          actions={actions(c)}
-        >
-          <span>{c.brand}</span>
-          <span>{c.auth}</span>
-        </DetailHeader>
-        {data.connection_ids?.[accountName] && (
-          <CostSummary
-            showTop
-            filters={{
-              connection: data.connection_ids[accountName],
-              group: "model",
-            }}
-          />
-        )}
-        <div className="detail-layout">
-          <div className="detail-stack">
-            <CircuitStatus rows={data.circuits?.[accountName]} />
-            <ConnectionUsage name={accountName} />
-            <ProviderModels accounts={[c]} data={data} individual />
-          </div>
-          <div className="detail-stack">
-            <DetailSection title="Connection settings" icon={Plug}>
-              <DetailList
-                omitEmpty
-                items={[
-                  ...(details
-                    ? [
-                        [
-                          "API base URL",
-                          <CopyField
-                            inline
-                            key="url"
-                            label="API base URL"
-                            value={details.base_url}
-                          />,
-                        ] as [string, React.ReactNode],
-                      ]
-                    : []),
-                  [
-                    "X-AI-Provider",
-                    <CopyField
-                      inline
-                      key="id"
-                      label="X-AI-Provider"
-                      value={accountName}
-                    />,
-                  ],
-                  ["Aliases", <AliasLinks key="aliases" names={aliases} />],
-                  ["Concurrent requests", details?.concurrency],
-                  ["Circuit breaker", breakerStatus()],
-                  ["Named projects", projects.join(", ") || "None"],
-                  ["Disabled models", data.disabled[accountName]?.length ?? 0],
-                  ...(details?.video_generation != null
-                    ? [["Video generation", videoStatus] as [string, string]]
-                    : []),
-                ]}
-              />
-              <SavedConnectionCheck ctx={ctx} account={c.name} />
-            </DetailSection>
-            <Features ctx={ctx} name={accountName} />
-          </div>
-        </div>
-      </>
-    );
-  }
+  if (view === "detail")
+    return <ProviderDetails ctx={ctx} connection={c} actions={actions(c)} />;
   if (c.kind === "managed")
     return (
       <>
@@ -262,5 +180,103 @@ export function ProviderContent({
     />
   ) : (
     <p>Account settings are unavailable for this provider.</p>
+  );
+}
+
+function ProviderDetails({
+  ctx,
+  connection: c,
+  actions,
+}: Readonly<{
+  ctx: Context;
+  connection: Connection;
+  actions: React.ReactNode;
+}>) {
+  const { data } = ctx;
+  const details = source(c) === "provider" ? data.providers[c.name] : undefined;
+  const accountName = c.name;
+  const aliases = references(data.aliases, c.name);
+  const projects = Object.keys(data.projects).filter(
+    (n) =>
+      data.projects[n].includes(details ? accountName : "codex") &&
+      (!data.pins[n] || details || data.pins[n] === c.name),
+  );
+  const videoStatus = details?.video_generation ? "Enabled" : "Disabled";
+  function breakerStatus() {
+    if (data.features[accountName]?.circuit_breaker?.enabled === false)
+      return "Off";
+    return data.features[accountName]?.circuit_breaker?.scope === "connection"
+      ? "Per connection"
+      : "Per model";
+  }
+  return (
+    <>
+      <DetailHeader
+        title={c.name}
+        icon={<ProviderIcon id={c.id} />}
+        back={{ href: groupHref(c.id), label: c.brand + " accounts" }}
+        actions={actions}
+      >
+        <span>{c.brand}</span>
+        <span>{c.auth}</span>
+      </DetailHeader>
+      {data.connection_ids?.[accountName] && (
+        <CostSummary
+          showTop
+          filters={{
+            connection: data.connection_ids[accountName],
+            group: "model",
+          }}
+        />
+      )}
+      <div className="detail-layout">
+        <div className="detail-stack">
+          <CircuitStatus rows={data.circuits?.[accountName]} />
+          <ConnectionUsage name={accountName} />
+          <ProviderModels accounts={[c]} data={data} individual />
+        </div>
+        <div className="detail-stack">
+          <DetailSection title="Connection settings" icon={Plug}>
+            <DetailList
+              omitEmpty
+              items={[
+                ...(details
+                  ? [
+                      [
+                        "API base URL",
+                        <CopyField
+                          inline
+                          key="url"
+                          label="API base URL"
+                          value={details.base_url}
+                        />,
+                      ] as [string, React.ReactNode],
+                    ]
+                  : []),
+                [
+                  "X-AI-Provider",
+                  <CopyField
+                    inline
+                    key="id"
+                    label="X-AI-Provider"
+                    value={accountName}
+                  />,
+                ],
+                ["Aliases", <AliasLinks key="aliases" names={aliases} />],
+                ["Concurrent requests", details?.concurrency],
+                ["Circuit breaker", breakerStatus()],
+                ["Named projects", projects.join(", ") || "None"],
+                ["Disabled models", data.disabled[accountName]?.length ?? 0],
+                ...(details?.video_generation != null
+                  ? [["Video generation", videoStatus] as [string, string]]
+                  : []),
+              ]}
+            />
+            <SavedConnectionCheck ctx={ctx} account={c.name} />
+          </DetailSection>
+          <Features ctx={ctx} name={accountName} />
+        </div>
+      </div>
+    </>
   );
 }

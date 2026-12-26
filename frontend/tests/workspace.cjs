@@ -1,3 +1,4 @@
+const { aliasReport } = require("./alias-data.ts");
 const { choose: pickOption } = require("./combobox.cjs");
 // Run against the static Next export. All browser requests are answered in memory.
 const monitoring = require("./monitoring.cjs");
@@ -279,6 +280,128 @@ function usage(sub) {
       : null,
   };
 }
+function assertAlias(alias) {
+  assert.equal(alias.targets[0].alias, "openai");
+  if (alias.strategy === "intent") {
+    assert.equal(alias.routine_tiebreak, "gpt-5.4");
+    assert.deepEqual(alias.decision, {
+      connection: "decisions",
+      model: "jev-latest",
+    });
+  } else if (alias.strategy === "canary") {
+    assert.equal(alias.trial_percent, 5);
+    assert.deepEqual(
+      alias.targets.map((t) => t.model),
+      ["gpt-5.4", id],
+    );
+  } else if (alias.strategy === "failover") {
+    assert.deepEqual(
+      alias.targets.map((t) => t.model),
+      ["gpt-5.4", id],
+    );
+    assert.equal(alias.max_attempts, 2);
+    assert.equal(alias.validate_output, true);
+  } else {
+    assert.equal(alias.strategy, "custom");
+    assert.equal(alias.weights.cost, 25);
+  }
+}
+
+function staticPath(s) {
+  if (s === "/") return "index.html";
+  if (s.startsWith("/_next/")) return s.slice(1);
+  if (
+    /^\/account\/(workspaces|profile|activity|budgets|caching|logs|providers|models)$/.test(
+      s,
+    )
+  )
+    return s.slice(1) + ".html";
+  if (s === "/caching/defaults") return "caching/defaults.html";
+  if (s === "/providers/connections") return "providers/connections.html";
+  const profile =
+    /^\/(account\/(?:providers|models)|providers|models\/catalog)\/[\w-]+$/.exec(
+      s,
+    );
+  if (profile) return profile[1] + "/record.html";
+  if (
+    [
+      "/overview",
+      "/logs",
+      "/budgets",
+      "/jobs",
+      "/providers",
+      "/playground",
+    ].includes(s)
+  )
+    return s.slice(1) + ".html";
+  if (/^\/logs\/[^/]+$/.test(s)) return "logs/record.html";
+  if (/^\/account\/logs\/[^/]+$/.test(s)) return "account/logs/record.html";
+  const match =
+    /^\/(providers\/connections|models|aliases|tokens|jobs|caching)(?:\/([\w-]+)(\/edit)?)?$/.exec(
+      s,
+    );
+  if (!match) return null;
+  const [, section, record, edit] = match;
+  if (record === "add") return section + "/add.html";
+  if (record) return section + "/record" + (edit ?? "") + ".html";
+  return section + ".html";
+}
+
+function serveAsset(r, s, reject) {
+  if (s === "/favicon.ico") return r.fulfill({ status: 204 });
+  const rel = staticPath(s);
+  if (!rel) return reject();
+  const file = path.resolve(root, rel);
+  if (!file.startsWith(root + path.sep) || !fs.existsSync(file))
+    return reject();
+  return r.fulfill({ path: file });
+}
+
+async function checkEditors(p, { width, go, snap, button }) {
+  for (const [url, ready] of [
+    ["aliases", "tbody a"],
+    ["aliases/openai", ".facts"],
+    ["aliases/openai/edit", "form"],
+    ["aliases/add", "form"],
+    ["tokens", "tbody a"],
+    ["tokens/notebook", ".facts"],
+    ["tokens/notebook/edit", "form"],
+    ["tokens/add", "form"],
+    ["models/add", "form"],
+    ["models/" + key + "/edit", "form"],
+  ]) {
+    await go("/" + url);
+    await snap(url.replaceAll("/", "-"), p.locator(ready));
+    if (url === "aliases/openai/edit")
+      await checkAliasEditor(p, { snap, width });
+    if (url === "aliases/add") {
+      assert.equal(await p.locator(".alias-policy .segment-count").count(), 0);
+      assert(
+        await button("Save alias").evaluate(
+          (el) => el.getBoundingClientRect().bottom <= innerHeight,
+        ),
+      );
+    }
+    if (url === "models/add") {
+      const model = p.locator('.ui-select[data-name="model"] > .combo-input');
+      await model.waitFor();
+      assert.equal(await model.evaluate((el) => el.checkValidity()), false);
+      await model.click();
+      await p.getByRole("option", { disabled: false }).first().waitFor();
+      await p.keyboard.press("ArrowDown");
+      await p.keyboard.press("Enter");
+      assert.equal(
+        await model.evaluate(
+          (el) =>
+            el.checkValidity() &&
+            new FormData(el.form).get("model") === el.dataset.value,
+        ),
+        true,
+      );
+    }
+  }
+}
+
 async function capture(browser, width, height) {
   const ctx = await browser.newContext({
     viewport: { width, height },
@@ -290,10 +413,7 @@ async function capture(browser, width, height) {
   const p = await ctx.newPage(),
     errors = [],
     shots = [];
-  const coverage =
-    width === 1915
-      ? await require("./coverage.cjs")(p, "workspace")
-      : undefined;
+  const coverage = await require("./coverage.cjs")(p, "workspace-" + width);
   const folder = path.join(dest, String(width));
   fs.mkdirSync(folder, { recursive: true });
   await p.clock.setFixedTime(new Date(now * 1000));
@@ -346,17 +466,7 @@ async function capture(browser, width, height) {
     catalogReads = [];
   const observe = monitoring.fixture(now);
   p.on("pageerror", (e) => errors.push(e.message));
-  await ctx.route("**/*", async (r) => {
-    const req = r.request(),
-      u = new URL(req.url()),
-      s = u.pathname.startsWith(prefix + "/")
-        ? u.pathname.slice(prefix.length)
-        : u.pathname;
-    const reject = () => {
-      errors.push(req.method() + " " + s);
-      return r.abort();
-    };
-    if (u.origin !== origin) return reject();
+  function sessionResponse(r, s) {
     if (s === "/api/account" || s === "/auth/accounts")
       return data
         ? r.fulfill({
@@ -387,10 +497,11 @@ async function capture(browser, width, height) {
             },
           })
         : r.fulfill({ status: 401, json: { detail: "Sign in" } });
+  }
+  function testConnectionResponse(r, req, s) {
     if (s === "/api/workspace/connections/test") {
       assert.equal(req.method(), "POST");
       assert.equal(req.headers()["x-csrf-token"], "synthetic");
-      assert.equal(req.headers()["x-workspace-id"], empty.owner);
       const body = req.postDataJSON();
       connectionTests.push(body);
       if (body.settings?.api_key === "rejected")
@@ -405,8 +516,8 @@ async function capture(browser, width, height) {
         json: { models: body.account === "east" ? 0 : 1, duration_ms: 36 },
       });
     }
-    if (s.startsWith("/api/workspace"))
-      assert.equal(req.headers()["x-workspace-id"], empty.owner);
+  }
+  function providerResponse(r, req, s, reject) {
     if (
       req.method() === "POST" &&
       s === "/api/workspace/providers/openai" &&
@@ -441,75 +552,23 @@ async function capture(browser, width, height) {
       return r.fulfill({ status: 409, json: { detail: "Still in use" } });
     }
     if (
+      req.method() === "PUT" &&
+      s === "/api/workspace/providers/personal/quota-budget"
+    ) {
+      const body = req.postDataJSON();
+      assert.equal(body.revision, data.revision);
+      data.quota_caps.personal = body.quota_caps;
+      data.quota_tracking.personal = body.quota_tracking;
+      return r.fulfill({ json: { revision: ++data.revision } });
+    }
+  }
+  function aliasResponse(r, req, s) {
+    if (
       s === "/api/workspace/aliases/studio/report" &&
       req.method() === "GET"
     ) {
-      const metrics = {
-        requests: 10,
-        completed: 9,
-        retries: 1,
-        recovered: 1,
-        timed_out: 1,
-        cancelled: 0,
-        checked: 9,
-        invalid: 1,
-        unchecked: 0,
-        rated: 7,
-        accepted: 6,
-        p50_ms: 144,
-        p95_ms: 630,
-        p99_ms: 709,
-        p95_router_ms: 20,
-        decision_hits: 2,
-        unknown_usage: 0,
-        tokens: 810,
-        cached_input_tokens: 180,
-        reasoning_tokens: 60,
-        classifier_tokens: 44,
-        evaluator_tokens: 0,
-        web_operations: 3,
-        searches: 2,
-        usage_estimate_usd: null,
-        tokens_per_accepted: null,
-        usd_per_accepted: null,
-      };
       return r.fulfill({
-        json: {
-          policy_id: "c19ca9a0",
-          days: 7,
-          truncated: false,
-          metrics,
-          models: { [id]: metrics },
-          versions: [
-            {
-              revision: 4,
-              policy_id: "c19ca9a0",
-              created: now,
-              alias: data.aliases.studio,
-            },
-            {
-              revision: 3,
-              policy_id: "e31bd430",
-              created: now - 60,
-              alias: { strategy: "balanced", targets: [{ alias: "openai" }] },
-            },
-          ],
-          recent: [
-            {
-              trace_id: "0123456789abcdef0123456789abcdef",
-              created: now,
-              policy_id: "c19ca9a0",
-              outcome: "completed",
-              model: id,
-              effort: "high",
-              latency_ms: 170,
-              tokens: 81,
-              attempts: 1,
-              accepted: true,
-            },
-          ],
-          recommendations: [],
-        },
+        json: aliasReport("studio", data.aliases.studio, id, now),
       });
     }
     if (
@@ -536,45 +595,13 @@ async function capture(browser, width, height) {
       if (req.method() === "DELETE") delete data.aliases.studio;
       else {
         const payload = req.postDataJSON();
-        assert.equal(payload.alias.targets[0].alias, "openai");
-        if (payload.alias.strategy === "intent") {
-          assert.equal(payload.alias.routine_tiebreak, "gpt-5.4");
-          assert.deepEqual(payload.alias.decision, {
-            connection: "decisions",
-            model: "jev-latest",
-          });
-        } else if (payload.alias.strategy === "canary") {
-          assert.equal(payload.alias.trial_percent, 5);
-          assert.deepEqual(
-            payload.alias.targets.map((t) => t.model),
-            ["gpt-5.4", id],
-          );
-        } else if (payload.alias.strategy === "failover") {
-          assert.deepEqual(
-            payload.alias.targets.map((t) => t.model),
-            ["gpt-5.4", id],
-          );
-          assert.equal(payload.alias.max_attempts, 2);
-          assert.equal(payload.alias.validate_output, true);
-        } else {
-          assert.equal(payload.alias.strategy, "custom");
-          assert.equal(payload.alias.weights.cost, 25);
-        }
+        assertAlias(payload.alias);
         data.aliases.studio = payload.alias;
       }
       return r.fulfill({ json: { revision: ++data.revision } });
     }
-    if (
-      req.method() === "PUT" &&
-      s === "/api/workspace/providers/personal/quota-budget"
-    ) {
-      const body = req.postDataJSON();
-      assert.equal(body.revision, data.revision);
-      data.quota_caps.personal = body.quota_caps;
-      data.quota_tracking.personal = body.quota_tracking;
-      return r.fulfill({ json: { revision: ++data.revision } });
-    }
-    if (req.method() !== "GET") return reject();
+  }
+  function activityResponse(r, u, s) {
     if (
       (s === "/api/workspace/activity" ||
         s.startsWith("/api/workspace/logs")) &&
@@ -605,6 +632,8 @@ async function capture(browser, width, height) {
           subjects: { workspace: { [data.owner]: "This workspace" } },
         },
       });
+  }
+  function jobResponse(r, u, s) {
     if (data && s === "/api/workspace/jobs") {
       if (jobsFailure)
         return r.fulfill({
@@ -645,6 +674,8 @@ async function capture(browser, width, height) {
         ? r.fulfill({ json: job })
         : r.fulfill({ status: 404, json: { detail: "Job not found" } });
     }
+  }
+  function catalogResponse(r, u, s) {
     if (s === "/api/workspace")
       return data
         ? r.fulfill({ json: data })
@@ -680,29 +711,33 @@ async function capture(browser, width, height) {
     }
     if (/^\/api\/workspace\/providers\/\w+\/usage$/.test(s) && data)
       return r.fulfill({ json: usage(s.includes("/personal/")) });
-    if (s === "/favicon.ico") return r.fulfill({ status: 204 });
-    let rel = s === "/" ? "index.html" : s.slice(1);
-    if (!s.startsWith("/_next/")) {
-      if (["/overview", "/logs", "/budgets", "/jobs"].includes(s))
-        rel = s.slice(1) + ".html";
-      else if (/^\/logs\/[a-f0-9]{32}$/.test(s)) rel = "logs/record.html";
-      else if (s !== "/") {
-        const match =
-          /^\/(providers\/connections|models|aliases|tokens|jobs)(?:\/([\w-]+)(\/edit)?)?$/.exec(
-            s,
-          );
-        if (!match) return reject();
-        const [, section, record, edit] = match;
-        rel = section;
-        if (record === "add") rel += "/add";
-        else if (record) rel += "/record" + (edit ?? "");
-        rel += ".html";
-      }
-    }
-    const file = path.resolve(root, rel);
-    if (!file.startsWith(root + path.sep) || !fs.existsSync(file))
-      return reject();
-    return r.fulfill({ path: file });
+  }
+  await ctx.route("**/*", (r) => {
+    const req = r.request(),
+      u = new URL(req.url()),
+      s = u.pathname.startsWith(prefix + "/")
+        ? u.pathname.slice(prefix.length)
+        : u.pathname;
+    const reject = () => {
+      errors.push(req.method() + " " + s);
+      return r.abort();
+    };
+    if (u.origin !== origin) return reject();
+    if (s.startsWith("/api/workspace"))
+      assert.equal(req.headers()["x-workspace-id"], empty.owner);
+    const handled =
+      sessionResponse(r, s) ??
+      testConnectionResponse(r, req, s) ??
+      providerResponse(r, req, s, reject) ??
+      aliasResponse(r, req, s);
+    if (handled) return handled;
+    if (req.method() !== "GET") return reject();
+    return (
+      activityResponse(r, u, s) ??
+      jobResponse(r, u, s) ??
+      catalogResponse(r, u, s) ??
+      serveAsset(r, s, reject)
+    );
   });
   const go = (route) => p.goto(origin + (route === "/" ? "" : prefix) + route);
   const snap = async (name, ready) => {
@@ -1087,59 +1122,18 @@ async function capture(browser, width, height) {
   );
   await p.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", { value: undefined });
-    document.execCommand = (name) => {
-      if (name !== "copy") return false;
-      window.copied = window.getSelection().toString();
-      return true;
-    };
   });
   await button("Copy direct model ID").click();
-  assert.equal(await p.evaluate(() => window.copied), "lab/" + longModel);
+  await p.getByText(/Copy was blocked/).waitFor();
+  assert.equal(
+    await p.evaluate(() => window.getSelection().toString()),
+    "lab/" + longModel,
+  );
+  await coverage?.snapshot();
   await go(modelUrl("research", id));
   await text("Disabled").first().waitFor();
   assert.equal(await link("Open Playground").count(), 0);
-  for (const [url, ready] of [
-    ["aliases", "tbody a"],
-    ["aliases/openai", ".facts"],
-    ["aliases/openai/edit", "form"],
-    ["aliases/add", "form"],
-    ["tokens", "tbody a"],
-    ["tokens/notebook", ".facts"],
-    ["tokens/notebook/edit", "form"],
-    ["tokens/add", "form"],
-    ["models/add", "form"],
-    ["models/" + key + "/edit", "form"],
-  ]) {
-    await go("/" + url);
-    await snap(url.replaceAll("/", "-"), p.locator(ready));
-    if (url === "aliases/openai/edit")
-      await checkAliasEditor(p, { snap, width });
-    if (url === "aliases/add") {
-      assert.equal(await p.locator(".alias-policy .segment-count").count(), 0);
-      assert(
-        await button("Save alias").evaluate(
-          (el) => el.getBoundingClientRect().bottom <= innerHeight,
-        ),
-      );
-    }
-    if (url === "models/add") {
-      const model = p.locator('.ui-select[data-name="model"] > .combo-input');
-      await model.waitFor();
-      assert.equal(await model.evaluate((el) => el.checkValidity()), false);
-      await model.click();
-      await p.getByRole("option", { disabled: false }).first().waitFor();
-      await p.keyboard.press("ArrowDown");
-      await p.keyboard.press("Enter");
-      assert.equal(
-        await model.evaluate(
-          (el) =>
-            el.checkValidity() &&
-            new FormData(el.form).get("model") === el.dataset.value,
-        ),
-        true,
-      );
-    }
-  }
+  await checkEditors(p, { width, go, snap, button });
   await go("/providers/connections?provider=ollama");
   await snap("provider-accounts-local", link("tinyllama:latest"));
   assert.deepEqual(catalogReads.at(-1), ["lab"]);
@@ -1444,6 +1438,7 @@ async function capture(browser, width, height) {
 }
 module.exports = {
   capture,
+  serveAsset,
   sizes: [
     [1915, 938],
     [1440, 1024],

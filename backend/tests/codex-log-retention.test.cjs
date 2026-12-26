@@ -102,3 +102,75 @@ test("worker maintenance visits numeric directories and prunes their logs", asyn
     db.close();
   }
 });
+
+test("maintenance waits for the log table to be initialized", async (t) => {
+  const { filename, db } = fixture(t);
+  db.exec("DROP TABLE logs");
+  assert.deepEqual(await retain(filename), { initializing: true });
+  assert.equal(db.prepare("SELECT version FROM _sqlx_migrations").get().version, 1);
+});
+
+test("a schema error rolls back earlier deletions", async (t) => {
+  const { filename, db, insert } = fixture(t);
+  insert.run(0, "DEBUG", "expired", 7);
+  db.exec("ALTER TABLE logs RENAME COLUMN estimated_bytes TO renamed");
+  await assert.rejects(retain(filename), /estimated_bytes/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM logs").get().n, 1);
+});
+
+test("unexpected WAL access errors are reported to the caller", async (t) => {
+  const { filename } = fixture(t);
+  const promises = require("node:fs/promises");
+  const stat = promises.stat;
+  t.mock.method(promises, "stat", async (file) => {
+    if (file === filename + "-wal") throw Object.assign(new Error("denied"), { code: "EACCES" });
+    return stat(file);
+  });
+  await assert.rejects(retain(filename), { code: "EACCES" });
+});
+
+test("one corrupt database does not stop scheduled maintenance or expose log data", async (t) => {
+  const { directory } = fixture(t);
+  fs.mkdirSync(path.join(directory, "1"));
+  fs.writeFileSync(path.join(directory, "1/logs_1.sqlite"), "sensitive fixture");
+  const errors = [];
+  t.mock.method(console, "error", (line) => errors.push(JSON.parse(line)));
+  const timer = await run(directory);
+  clearTimeout(timer);
+  assert.deepEqual(errors, [{ event: "codex_log_retention_failed", code: "ERR_SQLITE_ERROR" }]);
+});
+
+test("an unclassified maintenance error is redacted", async (t) => {
+  const { directory } = fixture(t);
+  fs.mkdirSync(path.join(directory, "1"));
+  const promises = require("node:fs/promises");
+  const readdir = promises.readdir;
+  t.mock.method(promises, "readdir", (file, ...args) => {
+    if (file === directory) return readdir(file, ...args);
+    throw new Error("private worker path");
+  });
+  const errors = [];
+  t.mock.method(console, "error", (line) => errors.push(JSON.parse(line)));
+  clearTimeout(await run(directory));
+  assert.deepEqual(errors, [{ event: "codex_log_retention_failed", code: "unknown" }]);
+});
+
+test("the CLI rejects a redirected root and reports a worker tree lost after validation", () => {
+  const script = require.resolve("../codex-log-retention.cjs");
+  const directory = "/run/codex/workers";
+  for (const canonical of [directory, "/redirected"]) {
+    const preload = require.resolve("./retention-worker-root.cjs");
+    const result = spawnSync(process.execPath, ["--require", preload, script, directory], {
+      env: { ...process.env, FIXTURE_CANONICAL_ROOT: canonical },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    if (canonical === directory) {
+      assert.deepEqual(JSON.parse(result.stderr), { event: "codex_log_retention_failed", code: "ENOENT" });
+    } else {
+      assert.match(result.stderr, /Expected the gateway worker directory/);
+    }
+  }
+});

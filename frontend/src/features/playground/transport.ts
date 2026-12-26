@@ -1,6 +1,56 @@
 import { getSendPlaygroundChatUrl, type SendChat } from "@/lib/api/generated";
 import { workspaceFetch } from "@/lib/api/request";
-import { messageProblem, type Payload } from "./model";
+import { messageProblem, record, type Payload } from "./model";
+
+const invalidStream =
+  "Could not read the response stream. Check the saved turn before retrying.";
+
+function readEvent(data: string): Payload {
+  let event: unknown;
+  try {
+    event = JSON.parse(data);
+  } catch {
+    throw new Error(invalidStream);
+  }
+  if (!event || typeof event !== "object" || Array.isArray(event))
+    throw new Error(invalidStream);
+  return record(event);
+}
+
+function deltaText(value: unknown) {
+  if (typeof value !== "string") throw new Error(invalidStream);
+  return value;
+}
+
+function eventText(data: string) {
+  const event = readEvent(data);
+  if (event.error)
+    throw new Error(messageProblem(event) || "The stream ended early.");
+  if (
+    event.type === "response.output_text.delta" ||
+    event.type === "response.refusal.delta"
+  ) {
+    return deltaText(event.delta);
+  }
+  if (!Array.isArray(event.choices)) return "";
+  const first = event.choices.find((choice) => choice?.index === 0);
+  const delta = record(first?.delta);
+  return deltaText(delta.content ?? "") || deltaText(delta.refusal ?? "");
+}
+
+function streamChunk(buffer: string) {
+  // Events can straddle network reads, even in the middle of the data prefix.
+  const end = buffer.lastIndexOf("\n") + 1;
+  let text = "",
+    done = false;
+  for (const line of buffer.slice(0, end).split("\n")) {
+    if (!line.startsWith("data:")) continue;
+    const data = line.slice(5).trim();
+    if (data === "[DONE]") done = true;
+    else text += eventText(data);
+  }
+  return { tail: buffer.slice(end), text, done };
+}
 
 async function consume(res: Response, update: (text: string) => void) {
   if (!res.body)
@@ -13,36 +63,13 @@ async function consume(res: Response, update: (text: string) => void) {
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      const lines = (tail + chunk.value).split("\n");
-      tail = lines.pop() ?? "";
-      let changed = false;
-      for (const line of lines) {
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (data === "[DONE]") {
-          done = true;
-          continue;
-        }
-        const event = JSON.parse(data);
-        if (event.error)
-          throw new Error(messageProblem(event) || "The stream ended early.");
-        if (
-          event.type === "response.output_text.delta" ||
-          event.type === "response.refusal.delta"
-        ) {
-          text += event.delta;
-          changed = true;
-          continue;
-        }
-        const delta = event.choices?.find(
-          (c: { index: number }) => c.index === 0,
-        )?.delta;
-        if (delta?.content || delta?.refusal) {
-          text += delta.content || delta.refusal;
-          changed = true;
-        }
+      const next = streamChunk(tail + chunk.value);
+      tail = next.tail;
+      done ||= next.done;
+      if (next.text) {
+        text += next.text;
+        update(text);
       }
-      if (changed) update(text);
     }
     if (!done)
       throw new Error(

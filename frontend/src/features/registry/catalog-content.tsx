@@ -7,6 +7,7 @@ import {
   useGetModelRegistry,
   useGetWorkspaceCatalog,
   type WorkspaceInfo,
+  type RegisteredProvider,
 } from "@/lib/api/generated";
 import { poll } from "@/lib/api/polling";
 import { Missing } from "@/features/resources/missing";
@@ -62,15 +63,14 @@ export function CatalogContent({
     ) : (
       <output className="status-block">Loading catalog…</output>
     );
+  const currentInventory = workspace && !mismatch ? inventory.data : undefined;
   const standaloneModels = includeLocal ? local.data : undefined;
   const ctx: CatalogContext = {
     registry: registry.data,
     workspace,
-    inventory: workspace && !mismatch ? inventory.data : undefined,
-    localModels: workspace ? inventory.data?.local_models : standaloneModels,
+    inventory: currentInventory,
+    localModels: workspace ? currentInventory?.local_models : standaloneModels,
   };
-  const model = ctx.registry.models.find((m) => m.id === id);
-  const list = view === "model" ? "models" : "providers";
   return (
     <div className="catalog-view">
       {includeLocal && local.isPending && (
@@ -91,23 +91,43 @@ export function CatalogContent({
       {registry.isError && (
         <ErrorToast message="Showing the last loaded catalog. The latest update failed." />
       )}
-      {view === "providers" && <ProviderList ctx={ctx} />}
-      {view === "models" && <ModelTable ctx={ctx} />}
-      {view === "provider" &&
-        (provider ? (
-          <ProviderProfile ctx={ctx} provider={provider} />
-        ) : (
-          <Missing href={page(ctx, list)} />
-        ))}
-      {view === "model" &&
-        (model ? (
-          <ModelProfile ctx={ctx} model={model} />
-        ) : (
-          <Missing href={page(ctx, list)} />
-        ))}
+      <CatalogView view={view} ctx={ctx} provider={provider} id={id} />
       <footer className="catalog-meta">
         Catalog updated {shortDate(ctx.registry.published)}
       </footer>
     </div>
   );
+}
+
+function CatalogView({
+  view,
+  ctx,
+  provider,
+  id,
+}: Readonly<{
+  view: View;
+  ctx: CatalogContext;
+  provider?: RegisteredProvider;
+  id?: string;
+}>) {
+  switch (view) {
+    case "providers":
+      return <ProviderList ctx={ctx} />;
+    case "models":
+      return <ModelTable ctx={ctx} />;
+    case "provider":
+      return provider ? (
+        <ProviderProfile ctx={ctx} provider={provider} />
+      ) : (
+        <Missing href={page(ctx, "providers")} />
+      );
+    case "model": {
+      const model = ctx.registry.models.find((m) => m.id === id);
+      return model ? (
+        <ModelProfile ctx={ctx} model={model} />
+      ) : (
+        <Missing href={page(ctx, "models")} />
+      );
+    }
+  }
 }

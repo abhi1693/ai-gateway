@@ -13,8 +13,10 @@ import httpx
 import pytest
 from api import subscriptions, workspace
 from catalog_sync import private_refresh
+from fastapi.testclient import TestClient
 from inference import service
 from pydantic import SecretStr
+from starlette.testclient import WebSocketDenialResponse
 
 OWNER = "a" * 32
 
@@ -143,9 +145,11 @@ async def test_device_exit_removes_only_pending_home(workers, monkeypatch):
     assert not workers.failed.is_set()
 
 
-@pytest.mark.parametrize("requested_stop", [True, False])
+@pytest.mark.parametrize(
+    "requested_stop,stalled", [(True, False), (False, False), (True, True)]
+)
 async def test_supervisor_disposes_resources_on_shutdown_or_listener_exit(
-    workers, monkeypatch, requested_stop
+    workers, monkeypatch, requested_stop, stalled
 ):
     main_engine, background_engine = AsyncMock(), AsyncMock()
     monkeypatch.setattr(
@@ -186,11 +190,26 @@ async def test_supervisor_disposes_resources_on_shutdown_or_listener_exit(
 
     monkeypatch.setattr(gateway, "terminate", terminate)
     listeners = []
+    stopped = asyncio.Event()
+    wait = asyncio.wait
+
+    async def short_grace(tasks, **options):
+        if options.get("timeout") == 13:
+            options["timeout"] = 0.01
+        return await wait(tasks, **options)
+
+    if stalled:
+        monkeypatch.setattr(asyncio, "wait", short_grace)
 
     async def serve(server):
         listeners.append(server)
         if requested_stop:
             handlers[signal.SIGTERM]()
+        if stalled and server.config.port == 4501:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
 
     monkeypatch.setattr(gateway.Server, "serve", serve)
     async with asyncio.timeout(3):
@@ -201,6 +220,7 @@ async def test_supervisor_disposes_resources_on_shutdown_or_listener_exit(
                 await gateway.main()
     assert {s.config.port for s in listeners} == {4501, 4502}
     assert all(s.should_exit for s in listeners)
+    assert stopped.is_set() is stalled
     assert refresh_stopped.is_set()
     assert workers.failed.is_set()
     router.jobs.stop.assert_called_once()
@@ -243,7 +263,7 @@ async def test_device_login_only_executes_for_operator_subscription(
 
 
 async def test_readiness_recovers_after_database_and_worker_failures(monkeypatch):
-    current = AsyncMock(side_effect=[RuntimeError(), None, None])
+    current = AsyncMock(side_effect=[RuntimeError(), OSError(), None, None])
     monkeypatch.setattr(gateway.database, "require_current", current)
     account = gateway.Account("worker", "ws://worker.test")
     app = gateway.health([account], Mock())
@@ -256,7 +276,7 @@ async def test_readiness_recovers_after_database_and_worker_failures(monkeypatch
         worker_client = AsyncMock()
         worker_client.__aenter__.return_value.get = probe
         monkeypatch.setattr(httpx, "AsyncClient", Mock(return_value=worker_client))
-        for expected in (503, 503, 200):
+        for expected in (503, 503, 503, 200):
             assert (await client.get("/readyz")).status_code == expected
         assert probe.await_count == 2
 
@@ -283,3 +303,38 @@ async def test_device_waits_for_ready_before_publication(workers, monkeypatch):
     assert json.loads(gateway.WORKERS.read_text()) == {OWNER: {"worker": account.url}}
     await workers.replace(OWNER, "worker", None, False)
     assert json.loads(gateway.WORKERS.read_text()) == {}
+
+
+@pytest.mark.parametrize("saturated", [True, False])
+def test_websocket_denials_release_capacity_before_accept(monkeypatch, saturated):
+    settings = gateway.Settings(
+        accounts={"one": {}}, projects={"test": {"codex": True}}
+    )
+    slots = asyncio.Semaphore(0 if saturated else 1)
+    pool = AsyncMock()
+    account = gateway.Account("one", "ws://worker.test")
+    account.active = 1
+    pool.acquire.return_value = account
+    connect = Mock(side_effect=OSError("worker unavailable"))
+    monkeypatch.setattr(gateway, "connect", connect)
+    api = gateway.gateway(settings, pool)
+
+    async def authorized(scope, receive, send):
+        scope.update(router_project="test", admission=SimpleNamespace(websockets=slots))
+        await api(scope, receive, send)
+
+    with (
+        TestClient(authorized) as client,
+        pytest.raises(WebSocketDenialResponse) as denied,
+        client.websocket_connect("/"),
+    ):
+        pytest.fail("Connection accepted without an available worker")
+    assert denied.value.status_code == 503
+    assert slots.locked() is saturated
+    if saturated:
+        pool.acquire.assert_not_awaited()
+        connect.assert_not_called()
+    else:
+        pool.acquire.assert_awaited_once_with("one")
+        connect.assert_called_once()
+        assert account.active == 0

@@ -72,6 +72,8 @@ class Builder:
         self.functions: FunctionCalls | None = None
         self.fragments: dict[int, list[str]] = {}
         self.message: int | None = None
+        self.reason: str | None = None
+        self.usage: object = None
 
     def event(self, kind: str, **fields: object) -> bytes:
         raw = frame("response." + kind, self.sequence, **fields)
@@ -146,6 +148,9 @@ class Builder:
         if type(key) is not int or key < 0:
             raise ValueError
         fn = delta["function"]
+        args = fn.get("arguments")
+        if args is not None and not isinstance(args, str):
+            raise TypeError
         if key not in self.calls:
             if key != len(self.calls):
                 raise ValueError
@@ -162,9 +167,7 @@ class Builder:
             or fn.get("name", item["name"]) != item["name"]
         ):
             raise ValueError
-        if args := fn.get("arguments"):
-            if not isinstance(args, str):
-                raise TypeError
+        if args:
             self.fragments[index].append(args)
             yield self.event(
                 "function_call_arguments.delta",
@@ -207,6 +210,41 @@ class Builder:
             incomplete_details={"reason": reason} if reason else None,
         )
 
+    def _text_parts(self, delta: Payload) -> Iterator[bytes]:
+        for field in ("content", "refusal"):
+            value = delta.get(field)
+            if value is not None and not isinstance(value, str):
+                raise TypeError
+            if value:
+                yield from self.text(value, field == "refusal")
+
+    def consume(self, chunk: Payload, request: Payload) -> Iterator[bytes]:
+        self.usage = chunk.get("usage") or self.usage
+        for choice in chunk["choices"]:
+            index = choice["index"]
+            if type(index) is not int or index != 0 or self.reason is not None:
+                raise ValueError
+            delta = choice["delta"]
+            yield from self._text_parts(delta)
+            for call in delta.get("tool_calls", []):
+                yield from self.tool(call, request)
+            self.reason = choice.get("finish_reason")
+
+    def verified_part(self, index: int, item: Payload) -> Iterator[bytes]:
+        for at, part in enumerate(item["content"]):
+            where = {
+                "output_index": index,
+                "item_id": item["id"],
+                "content_index": at,
+            }
+            kind = part["type"]
+            key = "refusal" if kind == "refusal" else "text"
+            extra: Payload = {} if key == "refusal" else {"logprobs": []}
+            yield self.event("content_part.added", part={**part, key: ""}, **where)
+            yield self.event(kind + ".delta", delta=part[key], **extra, **where)
+            yield self.event(kind + ".done", **{key: part[key]}, **extra, **where)
+            yield self.event("content_part.done", part=part, **where)
+
 
 async def _complete(state: Builder, native: Native, meter: Meter | None) -> bytes:
     body = state.body
@@ -224,17 +262,20 @@ async def _complete(state: Builder, native: Native, meter: Meter | None) -> byte
     return state.event(body["status"], response=body)
 
 
-async def _translate(
-    source: AsyncGenerator[str, None], native: Native, meter: Meter | None, model: str
-) -> AsyncGenerator[bytes, None]:
+def _initial_body(native: Native, model: str) -> Payload:
     body = envelope(native.body, model)
     body["store"] = native.body.get("store", False)
     if native.previous_id:
         body["previous_response_id"] = native.previous_id
     if native.conversation:
         body["conversation"] = {"id": native.conversation.row.id}
-    state = Builder(body)
-    finish = usage = None
+    return body
+
+
+async def _translate(
+    source: AsyncGenerator[str, None], native: Native, meter: Meter | None, model: str
+) -> AsyncGenerator[bytes, None]:
+    state = Builder(_initial_body(native, model))
     try:
         async with aclosing(source):
             for raw in state.start():
@@ -242,7 +283,7 @@ async def _translate(
             async for chunk in source:
                 if chunk.strip() == "data: [DONE]":
                     for raw in state.finish(
-                        finish, usage or getattr(meter, "stats", None)
+                        state.reason, state.usage or getattr(meter, "stats", None)
                     ):
                         yield raw
                     yield await _complete(state, native, meter)
@@ -252,19 +293,8 @@ async def _translate(
                     # The source adapter has already recorded the provider failure.
                     yield state.error()
                     return
-                usage = obj.get("usage") or usage
-                for choice in obj["choices"]:
-                    if choice["index"] != 0 or finish is not None:
-                        raise ValueError
-                    delta = choice["delta"]
-                    for field in ("content", "refusal"):
-                        if value := delta.get(field):
-                            for raw in state.text(value, field == "refusal"):
-                                yield raw
-                    for call in delta.get("tool_calls", []):
-                        for raw in state.tool(call, native.body):
-                            yield raw
-                    finish = choice.get("finish_reason")
+                for raw in state.consume(obj, native.body):
+                    yield raw
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         pass
     mark_stream_error(meter)
@@ -307,19 +337,8 @@ async def verified_events(
             ),
         )
         if item["type"] == "message":
-            for at, part in enumerate(item["content"]):
-                where = {
-                    "output_index": index,
-                    "item_id": item["id"],
-                    "content_index": at,
-                }
-                kind = part["type"]
-                key = "refusal" if kind == "refusal" else "text"
-                extra: Payload = {} if key == "refusal" else {"logprobs": []}
-                yield state.event("content_part.added", part={**part, key: ""}, **where)
-                yield state.event(kind + ".delta", delta=part[key], **extra, **where)
-                yield state.event(kind + ".done", **{key: part[key]}, **extra, **where)
-                yield state.event("content_part.done", part=part, **where)
+            for raw in state.verified_part(index, item):
+                yield raw
         yield state.event("output_item.done", output_index=index, item=item)
     state.body = body
     try:

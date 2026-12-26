@@ -52,7 +52,7 @@ frontend/next-env.d.ts
 /frontend/.lighthouseci/
 /frontend/workspace.tar.gz
 /frontend/frontend.info
-/frontend/workspace.info
+/frontend/workspace*.info
 
 # Local design review notes, screenshots, and performance reports
 /artifacts/

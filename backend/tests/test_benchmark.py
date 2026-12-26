@@ -122,6 +122,39 @@ async def test_replay_rejects_invalid_routing_metadata(fields):
     assert row["tokens"] is None
 
 
+@pytest.mark.parametrize(
+    "auxiliary,expected",
+    [
+        ([{"role": "classifier", "tokens": 3, "dispatched": True}], 8),
+        ([{"role": "evaluator", "tokens": 4, "dispatched": False}], 5),
+        ([{"role": "classifier", "dispatched": True}], None),
+        ([{"role": "evaluator", "dispatched": True}], None),
+    ],
+)
+async def test_replay_only_totals_complete_dispatched_usage(auxiliary, expected):
+    case = benchmark["Case"](
+        id="usage", request={"messages": [{"role": "user", "content": "hi"}]}
+    )
+    arm = benchmark["Arm"](model="intent")
+    body = {
+        "choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}],
+        "routing": {
+            "attempts": [{"tokens": 5}, {"tokens": 2, "dispatched": False}],
+            "decision_model": "judge",
+            "decision_usage": {"total_tokens": 10},
+            "auxiliary": auxiliary,
+        },
+    }
+    async with httpx.AsyncClient(
+        base_url="https://router.example",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body)),
+    ) as client:
+        row = await benchmark["trial"](client, arm, case)
+    assert row["accepted"]
+    assert row["tokens"] == expected
+    assert row["attempts"] == 1
+
+
 async def test_rotated_replay_counts_attempts_and_excludes_failed_pairs():
     suite = benchmark["Suite"].model_validate_json(
         (ROOT / "examples/benchmark.json").read_bytes()

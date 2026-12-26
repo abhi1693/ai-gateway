@@ -1,5 +1,12 @@
 import { ErrorToast } from "@/ui/organisms/notifications";
-import { useState, useCallback, useEffect, useMemo } from "react";
+import {
+  useState,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useLayoutEffect,
+} from "react";
 import { Braces, PanelRight, Settings2, SquarePen, X } from "lucide-react";
 import { Button, Icon, Link } from "@/ui/atoms";
 import { IconButton } from "@/ui/molecules";
@@ -26,7 +33,7 @@ import { Metrics } from "./inspector/metrics";
 import type { Tab } from "./inspector/options";
 import { useTargets } from "./targets";
 import { TargetBar } from "./target-bar";
-import { useInputs } from "./files/inputs";
+import { useInputs, type MediaProps } from "./files/inputs";
 import { FileSettings } from "./files/file-settings";
 import { SearchControls } from "./files/search-controls";
 import { OutputControls } from "./files/output-controls";
@@ -36,6 +43,101 @@ import { useConversation } from "./conversation";
 import { useDictation } from "./dictation";
 import { SpeechStudio } from "./speech-studio";
 import { Welcome } from "./welcome";
+
+function focusPrompt() {
+  document.querySelector<HTMLTextAreaElement>(".pg-input")?.focus();
+}
+
+function failedTurn(value: ChatDetail | null) {
+  return !!value && value.status !== "completed" && value.status !== "running";
+}
+
+function TurnDetails({
+  value,
+  modified,
+  retry,
+}: Readonly<{
+  value: ChatDetail;
+  modified: boolean;
+  retry?: () => void;
+}>) {
+  const sent = record(value.request.image);
+  return (
+    <>
+      {!!sent.mask && (
+        <small className="pg-mask">
+          Edit mask · mask.png
+          {!!sent.preserve_unmasked && <span>Unmasked pixels preserved</span>}
+        </small>
+      )}
+      {failedTurn(value) && (
+        <div className="pg-notice">
+          <span role="alert">
+            {value.status === "cancelled"
+              ? "Generation stopped."
+              : messageProblem(value.response) ||
+                "This turn was " +
+                  value.status +
+                  ". Check the trace before retrying."}
+          </span>
+          {retry && <Button onClick={retry}>Retry</Button>}
+        </div>
+      )}
+      <div className="pg-foot">
+        <Turns value={value} />
+        <Metrics value={value} />
+      </div>
+      {value.number < value.chat.turns && (
+        <small>
+          This is an earlier turn. Sending adds a new turn and keeps later
+          versions.
+        </small>
+      )}
+      {modified && (
+        <div className="pg-notice">
+          Editing context for your next request.
+          <Link href={chatURL(value.chat.id, value.number)}>Discard edits</Link>
+        </div>
+      )}
+    </>
+  );
+}
+
+function FileWarnings({
+  inputs,
+  output,
+  mediaForm,
+}: Readonly<{
+  inputs: MediaProps["inputs"];
+  output: Options["output"];
+  mediaForm: boolean;
+}>) {
+  return (
+    <>
+      {" "}
+      {inputs.error && (!mediaForm || output !== "image") && (
+        <div className="pg-notice">
+          <span role="alert">{inputs.error}</span>
+          <IconButton
+            label="Dismiss file error"
+            icon={X}
+            variant="quiet"
+            onClick={() => inputs.report("")}
+          />
+        </div>
+      )}
+      {inputs.conflict && (
+        <div className="pg-notice">
+          <span role="alert">{inputs.conflict}</span>
+          {output !== "image" &&
+            (inputs.photos.source || inputs.photos.references.length > 0) && (
+              <Button onClick={() => inputs.reset()}>Remove images</Button>
+            )}
+        </div>
+      )}
+    </>
+  );
+}
 
 export function Studio({
   ctx,
@@ -85,6 +187,7 @@ export function Studio({
   );
   const chat = useConversation(ctx, initial.chat ?? null, onSaved);
   const { value, clearValidation } = chat;
+  const focusAfterDictation = useRef(false);
   const mic = useDictation(
     ctx,
     targets,
@@ -95,12 +198,17 @@ export function Studio({
         (previous) =>
           previous + (previous && !/\s$/.test(previous) ? " " : "") + text,
       );
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLTextAreaElement>(".pg-input")?.focus(),
-      );
+      focusAfterDictation.current = true;
     },
   );
   const busy = chat.busy || mic.active;
+  // A frame can run before React commits the transcript and enables the prompt.
+  useLayoutEffect(() => {
+    if (!busy && focusAfterDictation.current) {
+      focusAfterDictation.current = false;
+      focusPrompt();
+    }
+  }, [busy, draft]);
   useEffect(() => {
     clearValidation(null);
   }, [clearValidation, inputs.files, inputs.photos]);
@@ -117,9 +225,6 @@ export function Studio({
     (inputs.requiresPrompt || Object.hasOwn(media, lastFormat)) &&
     !modified;
   const mediaForm = !advanced && !sending && native && (showSettings || !value);
-  const sent = record(value?.request.image);
-  const context = independent ? [] : lines;
-  const latest = lines.at(-1);
   const isDirty =
     modified ||
     !!draft ||
@@ -154,7 +259,7 @@ export function Studio({
     if (m.role === "user" && !m.parts?.length && !draft && !native) {
       change(lines.slice(0, lines.indexOf(m)));
       compose(m.text);
-      document.querySelector<HTMLTextAreaElement>(".pg-input")?.focus();
+      focusPrompt();
     } else if (native && value) {
       updateRaw(JSON.stringify(value.request, null, 2));
       open("Request");
@@ -178,69 +283,91 @@ export function Studio({
       inputs.setReading(false);
     }
   }
-  const { request: followUp, issue } = outgoing(
-    targets,
-    context,
-    draft,
-    opts,
-    inputs,
-    raw,
-  );
-  const canRepeat =
-    value?.status === "completed" &&
-    value.token_id === token &&
-    value.request.model === targets.target &&
-    (value.cache?.status === "MISS" ||
-      value.cache?.status === "HIT" ||
-      value.cache?.status === "REFRESH" ||
-      value.cache?.reason === "request") &&
-    !advanced &&
-    !modified &&
-    !settingsChanged &&
-    !independent &&
-    !inputs.files.length &&
-    !inputs.reading;
-  const repeating =
-    canRepeat && !!draft && !!followUp && repeatsTurn(value, followUp);
-  const request = repeating ? value.request : followUp;
-  const ready =
-    !!request && targets.ready && !busy && !issue && (advanced || inputs.ready);
-  const hasMessage =
-    advanced ||
-    !!draft.trim() ||
-    (modified &&
-      latest?.role === "user" &&
-      !!latest.text.trim() &&
-      !inputs.parts.length);
-  const canSend =
-    ready &&
-    hasMessage &&
-    !(
-      !opts.responses &&
-      opts.output === "auto" &&
-      !advanced &&
-      suggestedOutput(draft) === "video"
+  function submission() {
+    const latest = lines.at(-1);
+    const { request: followUp, issue } = outgoing(
+      targets,
+      independent ? [] : lines,
+      draft,
+      opts,
+      inputs,
+      raw,
     );
+    const canRepeat =
+      value?.status === "completed" &&
+      value.token_id === token &&
+      value.request.model === targets.target &&
+      (["MISS", "HIT", "REFRESH"].includes(value.cache?.status ?? "") ||
+        value.cache?.reason === "request") &&
+      !advanced &&
+      !modified &&
+      !settingsChanged &&
+      !independent &&
+      !inputs.files.length &&
+      !inputs.reading;
+    const repeating =
+      canRepeat && !!draft && !!followUp && repeatsTurn(value, followUp);
+    const request = repeating ? value.request : followUp;
+    const ready =
+      !!request &&
+      targets.ready &&
+      !busy &&
+      !issue &&
+      (advanced || inputs.ready);
+    const hasMessage =
+      advanced ||
+      !!draft.trim() ||
+      (modified &&
+        latest?.role === "user" &&
+        !!latest.text.trim() &&
+        !inputs.parts.length);
+    const canValidate = ready && hasMessage;
+    const canSend =
+      canValidate &&
+      !(
+        !opts.responses &&
+        opts.output === "auto" &&
+        !advanced &&
+        suggestedOutput(draft) === "video"
+      );
+    return {
+      request,
+      issue,
+      canValidate,
+      canSend,
+      repeat: canRepeat ? () => chat.run(token, value.request) : undefined,
+      alternative:
+        repeating && canSend
+          ? { number: value.number, send: () => chat.run(token, followUp) }
+          : undefined,
+    };
+  }
+  const { request, issue, canValidate, canSend, repeat, alternative } =
+    submission();
   function submit() {
     if (canSend && request) chat.run(token, request);
   }
   function validate() {
-    if (ready && request) chat.run(token, request, "validate");
+    if (canValidate && request) chat.run(token, request, "validate");
   }
-  const budgetBlocked = ["cost_unbounded", "cost_budget_exhausted"].includes(
-    String(record(value?.response?.error).code),
-  );
-  const ableToRetry =
-    (!budgetBlocked || settingsChanged) &&
-    !!value &&
-    !isDirty &&
-    !busy &&
-    targets.ready &&
-    !inputs.reading &&
-    lastFormat === opts.output &&
-    !!request &&
-    !issue &&
-    !inputs.error;
+  function retryAllowed() {
+    const budgetBlocked = ["cost_unbounded", "cost_budget_exhausted"].includes(
+      String(record(value?.response?.error).code),
+    );
+    return (
+      (!budgetBlocked || settingsChanged) &&
+      !!value &&
+      !isDirty &&
+      !busy &&
+      targets.ready &&
+      !inputs.reading &&
+      lastFormat === opts.output &&
+      !!request &&
+      !issue &&
+      !inputs.error
+    );
+  }
+  const ableToRetry = retryAllowed();
   function retry() {
     if (!ableToRetry || !request || !value) return;
     chat.run(
@@ -249,8 +376,14 @@ export function Studio({
       "retry",
     );
   }
-  const failed =
-    value && value.status !== "completed" && value.status !== "running";
+  function messageActions() {
+    return {
+      edit: advanced ? undefined : edit,
+      retry: ableToRetry && !failedTurn(value) ? retry : undefined,
+      repeat: ableToRetry ? repeat : undefined,
+      editImage: !isDirty && !inputs.reading ? editImage : undefined,
+    };
+  }
   const displayed = chat.live ?? lines;
   const mediaProps = { inputs, opts, targets, update, busy };
   if (speechMode)
@@ -330,15 +463,7 @@ export function Studio({
                 : "Message the selected model…"
             }
             working={generationStatus()}
-            actions={{
-              edit: advanced ? undefined : edit,
-              retry: ableToRetry && !failed ? retry : undefined,
-              repeat:
-                canRepeat && ableToRetry
-                  ? () => chat.run(token, value.request)
-                  : undefined,
-              editImage: !isDirty && !inputs.reading ? editImage : undefined,
-            }}
+            actions={messageActions()}
             empty={empty ? <Welcome prompt={compose} open={open} /> : null}
             footer={
               <>
@@ -351,47 +476,12 @@ export function Studio({
                   </p>
                 )}
                 {value && !sending && (
-                  <>
-                    {!!sent.mask && (
-                      <small className="pg-mask">
-                        Edit mask · mask.png
-                        {!!sent.preserve_unmasked && (
-                          <span>Unmasked pixels preserved</span>
-                        )}
-                      </small>
-                    )}
-                    {failed && (
-                      <div className="pg-notice">
-                        <span role="alert">
-                          {value.status === "cancelled"
-                            ? "Generation stopped."
-                            : messageProblem(value.response) ||
-                              "This turn was " +
-                                value.status +
-                                ". Check the trace before retrying."}
-                        </span>
-                        {ableToRetry && <Button onClick={retry}>Retry</Button>}
-                      </div>
-                    )}
-                    <div className="pg-foot">
-                      <Turns value={value} />
-                      <Metrics value={value} />
-                    </div>
-                    {value.number < value.chat.turns && (
-                      <small>
-                        This is an earlier turn. Sending adds a new turn and
-                        keeps later versions.
-                      </small>
-                    )}
-                    {modified && (
-                      <div className="pg-notice">
-                        Editing context for your next request.
-                        <Link href={chatURL(value.chat.id, value.number)}>
-                          Discard edits
-                        </Link>
-                      </div>
-                    )}
-                  </>
+                  <TurnDetails
+                    value={value}
+                    modified={modified}
+
+                    retry={ableToRetry ? retry : undefined}
+                  />
                 )}
                 {mediaForm && <FileSettings {...mediaProps} />}
               </>
@@ -411,13 +501,13 @@ export function Studio({
                 )}
                 {!advanced && !sending && (
                   <>
-                    {repeating && canSend && (
+                    {alternative && (
                       <div className="pg-notice">
                         <output>
-                          Send repeats turn {value.number} with its original
-                          context.
+                          Send repeats turn {alternative.number} with its
+                          original context.
                         </output>
-                        <Button onClick={() => chat.run(token, followUp)}>
+                        <Button onClick={alternative.send}>
                           Send as follow-up
                         </Button>
                       </div>
@@ -449,30 +539,11 @@ export function Studio({
                         <Suggestions {...mediaProps} draft={draft} />
                       </>
                     )}
-                    {inputs.error &&
-                      (!mediaForm || opts.output !== "image") && (
-                        <div className="pg-notice">
-                          <span role="alert">{inputs.error}</span>
-                          <IconButton
-                            label="Dismiss file error"
-                            icon={X}
-                            variant="quiet"
-                            onClick={() => inputs.report("")}
-                          />
-                        </div>
-                      )}
-                    {inputs.conflict && (
-                      <div className="pg-notice">
-                        <span role="alert">{inputs.conflict}</span>
-                        {opts.output !== "image" &&
-                          (inputs.photos.source ||
-                            inputs.photos.references.length > 0) && (
-                            <Button onClick={() => inputs.reset()}>
-                              Remove images
-                            </Button>
-                          )}
-                      </div>
-                    )}
+                    <FileWarnings
+                      inputs={inputs}
+                      output={opts.output}
+                      mediaForm={mediaForm}
+                    />
                   </>
                 )}
                 {mic.notice}
@@ -527,7 +598,7 @@ export function Studio({
             }}
             validation={chat.validation}
             checking={chat.checking}
-            canValidate={ready && hasMessage}
+            canValidate={canValidate}
             error={issue}
             close={() => setPanel(false)}
           />

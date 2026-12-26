@@ -72,18 +72,27 @@ def quota_delay(caps: dict[str, int], report: dict[str, Any] | None) -> int | No
     delay = 0
     for window in report["windows"]:
         key = str(window.get("minutes"))
-        used = window.get("used_percent")
-        reset = window.get("resets_at")
-        if used is None or (reset is not None and reset <= now):
+        wait = _window_delay(window, caps.get(key, 100), now)
+        if wait is None:
             if key in caps:
                 delay = max(delay, 20)
             continue
         missing.discard(key)
-        if used >= caps.get(key, 100):
-            delay = max(delay, reset - now if reset else 20)
+        delay = max(delay, wait)
     if missing or report.get("ordinary_usage_allowed") is False:
         delay = max(delay, 20)
     return delay or None
+
+
+def _window_delay(window: dict[str, Any], cap: int, now: int) -> int | None:
+    """Return None for unknown usage, zero for capacity or a positive wait."""
+    used = window.get("used_percent")
+    reset = window.get("resets_at")
+    if used is None or (reset is not None and reset <= now):
+        return None
+    if used >= cap:
+        return reset - now if reset else 20
+    return 0
 
 
 class ModelMissing(Exception):
@@ -335,9 +344,9 @@ class Pool:
         # Recheck membership after I/O and reserve without suspending.
         current = set(self._eligible(pin))
 
-        def priority(account: Account) -> tuple[bool, bool, int, float]:
-            assert account.limits is not None
-            exhausted = account.limits.exhausted
+        def priority(item: tuple[Account, Limits]) -> tuple[bool, bool, int, float]:
+            account, limits = item
+            exhausted = limits.exhausted
             return (
                 exhausted,
                 exhausted and account not in resettable,
@@ -345,14 +354,12 @@ class Pool:
                 account.last,
             )
 
-        account = min(
-            (a for a in eligible if a in current and a.limits is not None),
+        selected = min(
+            ((a, a.limits) for a in eligible if a in current and a.limits is not None),
             key=priority,
             default=None,
         )
-        if account is None:
-            return None
-        return self._reserve(account)
+        return self._reserve(selected[0]) if selected else None
 
     @staticmethod
     def _reserve(account: Account) -> Account:

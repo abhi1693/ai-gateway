@@ -107,11 +107,11 @@ async def admit(s: "AsyncSession", meter: "Meter", now: float) -> str | None:
 
 def claim(meter: "Meter", now: float) -> None:
     if row := meter.probe:
-        assert meter.run is not None
+        run = meter.require_run()
         row.updated = now
         row.probes = {
             **{k: v for k, v in row.probes.items() if v > now},
-            meter.run.report["trace_id"]: now + meter.run.lease_seconds,
+            run.report["trace_id"]: now + run.lease_seconds,
         }
         meter.call["circuit"] = "half_open"
 

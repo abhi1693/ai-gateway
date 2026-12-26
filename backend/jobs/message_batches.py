@@ -40,6 +40,23 @@ class Result(Protocol):
     async def __call__(self, request: Request, *, job_id: str) -> Response: ...
 
 
+def _validate_message(message: Payload) -> None:
+    if message.get("role") not in ("user", "assistant") or message.keys() != {
+        "role",
+        "content",
+    }:
+        raise ValueError
+    content = message["content"]
+    if isinstance(content, str):
+        return
+    if (
+        not isinstance(content, list)
+        or not content
+        or any(block["type"] not in ("text", "image") for block in content)
+    ):
+        raise ValueError
+
+
 def translate(params: object) -> Payload:
     if (
         not isinstance(params, dict)
@@ -52,18 +69,7 @@ def translate(params: object) -> Payload:
     ):
         raise ValueError
     for message in params["messages"]:
-        if message.get("role") not in ("user", "assistant") or message.keys() != {
-            "role",
-            "content",
-        }:
-            raise ValueError
-        content = message["content"]
-        if not isinstance(content, str) and (
-            not isinstance(content, list)
-            or not content
-            or any(block["type"] not in ("text", "image") for block in content)
-        ):
-            raise ValueError
+        _validate_message(message)
     base = {k: v for k, v in params.items() if k not in ("temperature", "top_p")}
     _, body = registry.parse(base, "messages", None)
     for name in ("temperature", "top_p"):
@@ -173,8 +179,9 @@ def result_line(entry: Payload, response: Response | None) -> bytes:
     kind = state(entry["status"])
     result: Payload = {"type": kind}
     if kind == "succeeded":
-        assert response is not None
-        if response.status_code != 200:
+        if response is None:
+            result = {"type": "errored"}
+        elif response.status_code != 200:
             result = {"type": "expired" if response.status_code == 410 else "errored"}
         else:
             try:
@@ -197,67 +204,69 @@ def result_line(entry: Payload, response: Response | None) -> bytes:
     return render({"custom_id": entry["custom_id"], "result": result}) + b"\n"
 
 
-def install(
-    api: FastAPI, endpoint: Callable[[Handler], Handler], result: Result
-) -> None:
-    @api.get(PATH)
-    @endpoint
-    async def listing(request: Request) -> JSONResponse:
-        params = request.query_params
-        limit = params.get("limit", "20")
-        if not re.fullmatch(r"(?a)[1-9]\d?|100", limit) or (
-            "before_id" in params and "after_id" in params
-        ):
-            return failure(400, "invalid_request")
-        cursor = params.get("after_id", params.get("before_id"))
-        if cursor is not None and not re.fullmatch("msgbatch_[a-f0-9]{32}", cursor):
-            return failure(404, "batch_not_found")
-        groups, more = await store.page(
-            request.scope["token_meter"],
-            PREFIX,
-            int(limit),
-            cursor,
-            "before_id" in params,
-        )
-        data = await compute(lambda: [describe(group) for group in groups])
+async def listing(request: Request) -> JSONResponse:
+    params = request.query_params
+    limit = params.get("limit", "20")
+    if not re.fullmatch(r"(?a)[1-9]\d?|100", limit) or (
+        "before_id" in params and "after_id" in params
+    ):
+        return failure(400, "invalid_request")
+    cursor = params.get("after_id", params.get("before_id"))
+    if cursor is not None and not re.fullmatch("msgbatch_[a-f0-9]{32}", cursor):
+        return failure(404, "batch_not_found")
+    groups, more = await store.page(
+        request.scope["token_meter"],
+        PREFIX,
+        int(limit),
+        cursor,
+        "before_id" in params,
+    )
+    data = await compute(lambda: [describe(group) for group in groups])
+    return JSONResponse(
+        {
+            "data": data,
+            "has_more": more,
+            "first_id": data[0]["id"] if data else None,
+            "last_id": data[-1]["id"] if data else None,
+        },
+        headers=PRIVATE,
+    )
+
+
+async def resource(request: Request, batch_id: str) -> JSONResponse:
+    cancel = request.method == "POST"
+    remove = request.method == "DELETE"
+    rows = await store.groups(
+        request.scope["token_meter"],
+        batch_id,
+        prefix=PREFIX,
+        cancel=cancel,
+        remove=remove,
+    )
+    if remove:
         return JSONResponse(
             {
-                "data": data,
-                "has_more": more,
-                "first_id": data[0]["id"] if data else None,
-                "last_id": data[-1]["id"] if data else None,
+                "type": "message_batch_deleted",
+                "message_batch_id": batch_id,
+                "id": batch_id,
             },
             headers=PRIVATE,
         )
+    if cancel:
+        for job in rows:
+            if job.status == "cancelling":
+                request.scope["job_queue"].cancel(job.id)
+    return JSONResponse(await compute(describe, rows), headers=PRIVATE)
 
-    @api.get(RESOURCE)
-    @api.delete(RESOURCE)
-    @api.post(RESOURCE + "/cancel")
-    @endpoint
-    async def resource(request: Request, batch_id: str) -> JSONResponse:
-        cancel = request.method == "POST"
-        remove = request.method == "DELETE"
-        rows = await store.groups(
-            request.scope["token_meter"],
-            batch_id,
-            prefix=PREFIX,
-            cancel=cancel,
-            remove=remove,
-        )
-        if remove:
-            return JSONResponse(
-                {
-                    "type": "message_batch_deleted",
-                    "message_batch_id": batch_id,
-                    "id": batch_id,
-                },
-                headers=PRIVATE,
-            )
-        if cancel:
-            for job in rows:
-                if job.status == "cancelling":
-                    request.scope["job_queue"].cancel(job.id)
-        return JSONResponse(await compute(describe, rows), headers=PRIVATE)
+
+def install(
+    api: FastAPI, endpoint: Callable[[Handler], Handler], result: Result
+) -> None:
+    api.get(PATH)(endpoint(listing))
+    checked = endpoint(resource)
+    api.get(RESOURCE)(checked)
+    api.delete(RESOURCE)(checked)
+    api.post(RESOURCE + "/cancel")(checked)
 
     @api.get(RESOURCE + "/results")
     @endpoint

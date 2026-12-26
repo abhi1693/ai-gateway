@@ -1,11 +1,13 @@
 """The local Watch workflow runs migrations only for migration edits."""
 
 import importlib.util
+import runpy
+import signal
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "dev-watch.py"
 
@@ -97,7 +99,9 @@ class DevWatchTests(unittest.TestCase):
             patch.object(self.module, "ROOT", self.root),
             patch.object(self.module.subprocess, "run") as run,
             patch.object(self.module.subprocess, "Popen", return_value=watcher),
-            patch.object(self.module.time, "sleep", side_effect=KeyboardInterrupt),
+            patch.object(
+                self.module.time, "sleep", side_effect=[None, KeyboardInterrupt]
+            ),
             patch.object(self.module.signal, "signal"),
             patch.object(self.module.os, "killpg") as killpg,
         ):
@@ -109,6 +113,46 @@ class DevWatchTests(unittest.TestCase):
             run.call_args_list[2].args[0][-4:], ["run", "--rm", "--no-deps", "migrate"]
         )
         self.assertEqual(killpg.call_count, 2)
+
+    def test_migration_digest_ignores_compiled_files(self) -> None:
+        cache = self.root / "backend" / "migrations" / "__pycache__"
+        cache.mkdir()
+        (cache / "migration.pyc").write_bytes(b"bytecode")
+        (cache.parent / "migration.pyc").write_bytes(b"stale")
+        self.assertFalse(self.watch.refresh_migrations())
+        self.run_compose.assert_not_called()
+
+    def test_watch_exit_is_reported_and_disappearing_process_reaped(self) -> None:
+        watcher = Mock(pid=1234)
+        watcher.poll.return_value = 1
+        with (
+            patch("subprocess.run"),
+            patch("subprocess.Popen", return_value=watcher),
+            patch("signal.signal"),
+            patch("os.killpg", side_effect=ProcessLookupError),
+            self.assertRaisesRegex(RuntimeError, "Compose Watch stopped"),
+        ):
+            runpy.run_path(str(SCRIPT), run_name="__main__")
+        watcher.wait.assert_called_once_with()
+
+    def test_unresponsive_watcher_is_killed_before_shutdown(self) -> None:
+        watcher = Mock(pid=1234)
+        watcher.poll.return_value = None
+        watcher.wait.side_effect = [subprocess.TimeoutExpired("watch", 1), 0]
+        with (
+            patch.object(self.module, "ROOT", self.root),
+            patch("subprocess.run"),
+            patch("subprocess.Popen", return_value=watcher),
+            patch("time.sleep", side_effect=KeyboardInterrupt),
+            patch("signal.signal"),
+            patch("os.killpg") as killpg,
+        ):
+            self.module.main()
+        self.assertEqual(
+            killpg.call_args_list,
+            [call(1234, signal.SIGINT), call(1234, signal.SIGKILL)],
+        )
+        self.assertEqual(watcher.wait.call_args_list, [call(timeout=1), call()])
 
     def test_bootstrap_failure_never_starts_app(self) -> None:
         failure = subprocess.CalledProcessError(1, ["docker", "compose", "run"])

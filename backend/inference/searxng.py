@@ -88,6 +88,7 @@ def _result(item: object, seen: set[str]) -> dict[str, str] | None:
         if (
             parts.scheme not in ("http", "https")
             or not parts.hostname
+            or parts.port == 0
             or parts.username
             or parts.password
         ):

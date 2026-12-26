@@ -635,6 +635,24 @@ def _requires_search(
     )
 
 
+def _request_size_issue(
+    alias: Alias,
+    values: dict[str, Any],
+    data: dict[str, Any],
+    model: str,
+    binding: Binding | None,
+    inputs: int,
+    outputs: int,
+) -> str:
+    # Context limits apply per vector. Cost and budget checks cover the batch.
+    length = inputs
+    if plan := data.get("_embedding"):
+        if not plan.supported(binding, model):
+            return "Unsupported embedding dimensions"
+        length = plan.longest
+    return limit_issue(alias, values, length, outputs)
+
+
 def evaluate(
     c: Candidate,
     alias: Alias,
@@ -668,13 +686,9 @@ def evaluate(
     codex = c.connection in cfg.accounts
     if _requires_search(alias, cfg, c, data, protocol):
         return "Requires a verifiable web search"
-    # Context limits apply per vector. Cost and budget checks cover the batch.
-    length = inputs
-    if plan := data.get("_embedding"):
-        if not plan.supported(binding, model):
-            return "Unsupported embedding dimensions"
-        length = plan.longest
-    if issue := limit_issue(alias, values, length, outputs):
+    if issue := _request_size_issue(
+        alias, values, data, model, binding, inputs, outputs
+    ):
         return issue
     stats = info.get("windows", {}).get("24h", {})
     if stats.get("success_pct") == 0 and alias.strategy in (
@@ -768,8 +782,6 @@ class _RequestOptions:
             if not self.schema_valid:
                 issue = "unsupported_validation_schema"
         if effort and options_data.setdefault("reasoning_effort", effort) != effort:
-            issue = UNSUPPORTED_REASONING
-        if issue == "alias_effort_conflict":
             issue = UNSUPPORTED_REASONING
         reserve = (
             searxng.RESERVE
@@ -1138,6 +1150,14 @@ def _metric_bounds(
     return bounds
 
 
+def _metric_ratio(key: str, value: float, bounds: tuple[float, float]) -> float:
+    low, high = bounds
+    if high == low:
+        return 1
+    ratio = (value - low) / (high - low)
+    return 1 - ratio if key in ("cost", "latency") else ratio
+
+
 def _score_metrics(valid: list[Candidate], weights: Mapping[str, float]) -> None:
     bounds = _metric_bounds(valid, weights)
     for c in valid:
@@ -1145,11 +1165,7 @@ def _score_metrics(valid: list[Candidate], weights: Mapping[str, float]) -> None
         for k, weight in weights.items():
             if k not in c.metrics:
                 continue
-            low, high = bounds[k]
-            ratio = 1 if high == low else (c.metrics[k] - low) / (high - low)
-            if low != high and k in ("cost", "latency"):
-                ratio = 1 - ratio
-            score += weight * ratio
+            score += weight * _metric_ratio(k, c.metrics[k], bounds[k])
         c.score = round(score, 8)
         missing = [k for k, w in weights.items() if w and k not in c.metrics]
         c.reason = "Missing " + ", ".join(missing) if missing else "Meets limits"

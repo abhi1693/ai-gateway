@@ -244,7 +244,9 @@ def test_monitoring_log_usage_preserves_unknown_and_cached_tokens(
         },
     )
     job = monitoring.entry(log, "test")
-    assert (job.input_tokens, job.output_tokens) == expected
+    expected_input, expected_output = expected
+    assert job.input_tokens == expected_input
+    assert job.output_tokens == expected_output
 
 
 def test_monitoring_calls_keep_relative_timing_and_sort_unknown_starts_last():

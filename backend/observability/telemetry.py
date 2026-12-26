@@ -544,6 +544,14 @@ def operation_name(scope: Scope) -> str:
     return operation
 
 
+def _delivery_outcome(outcome: str, status: int, sent: bool, error: str | None) -> str:
+    if outcome == "pending":
+        return "failed"
+    if outcome == "completed" and (not sent or status != 200):
+        return "failed" if error or status != 200 else "cancelled"
+    return outcome
+
+
 class Observer:
     def __init__(
         self,
@@ -587,11 +595,7 @@ class Observer:
         clock: Timeline = job.timeline
         elapsed = clock.offset()
         report = job.report
-        outcome = report["outcome"]
-        if outcome == "pending":
-            outcome = "failed"
-        if outcome == "completed" and (not sent or status != 200):
-            outcome = "failed" if error or status != 200 else "cancelled"
+        outcome = _delivery_outcome(report["outcome"], status, sent, error)
         output = first if status == 200 else None
         self.signals.record(
             outcome, elapsed / 1000, clock.streaming, report, clock.steps, output

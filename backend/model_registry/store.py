@@ -24,36 +24,41 @@ def encode(data: object) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def _fixed_prices(item: Offering) -> dict[str, float]:
+    if item.channel != "api":
+        return {}
+    return {
+        price.direction + "_usd": price.usd
+        for price in item.facts.prices
+        if price.medium == "text"
+        and price.unit == "token"
+        and not price.variable
+        and not price.conditional
+    }
+
+
 def hints(item: Offering) -> dict[str, int | float | bool]:
-    """No subscription prices, cross-channel assumptions or variable-rate estimates."""
+    """Only include reviewed limits and fixed token rates for this access path."""
     facts = item.facts
+    if facts.operation not in ("chat", "embedding"):
+        return {}
+    context = facts.context
+    if facts.operation == "embedding" and context is None:
+        context = facts.input_limit
     result: dict[str, int | float | bool] = {}
-    if facts.operation in ("chat", "embedding"):
-        for key, val in (
-            (
-                "context",
-                facts.context
-                or (facts.input_limit if facts.operation == "embedding" else None),
-            ),
-            ("output", facts.output_limit),
-            ("reasoning", facts.reasoning),
-            ("structured_outputs", facts.structured),
-        ):
-            if val is not None:
-                result[key] = val
-        for key, modes in (("input", facts.inputs), ("output", facts.outputs)):
-            if modes:
-                for medium in ("text", "audio", "image", "video", "file"):
-                    result[key + "_" + medium] = medium in kinds(modes)
-        for price in facts.prices:
-            if (
-                price.medium == "text"
-                and price.unit == "token"
-                and not price.variable
-                and not price.conditional
-                and item.channel == "api"
-            ):
-                result[price.direction + "_usd"] = price.usd
+    for key, val in (
+        ("context", context),
+        ("output", facts.output_limit),
+        ("reasoning", facts.reasoning),
+        ("structured_outputs", facts.structured),
+    ):
+        if val is not None:
+            result[key] = val
+    for key, modes in (("input", facts.inputs), ("output", facts.outputs)):
+        available = kinds(modes)
+        for medium in ("text", "audio", "image", "video", "file"):
+            result[key + "_" + medium] = medium in available
+    result.update(_fixed_prices(item))
     return result
 
 

@@ -81,4 +81,5 @@ async def main():
         await asyncio.wait_for(server.wait(), 10)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

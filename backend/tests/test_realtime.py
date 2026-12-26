@@ -74,11 +74,13 @@ async def test_realtime(storage, monkeypatch, service, path):
     app = FastAPI()
     app.mount("/", Router(storage))
     with TestClient(app, headers=AUTH) as c:
-        with (
-            pytest.raises(WebSocketDisconnect),
-            c.websocket_connect("/v1/realtime?model=b/m"),
-        ):
-            pytest.fail()
+        for invalid in ["b/m", "m", "a!/m"]:
+            with (
+                pytest.raises(WebSocketDisconnect) as denied,
+                c.websocket_connect(f"/v1/realtime?model={invalid}"),
+            ):
+                pytest.fail("Ungranted or unqualified model was accepted")
+            assert denied.value.code == 1008
         assert not opened
         with c.websocket_connect("/v1/realtime?model=a/" + model) as ws:
             ws.send_json({"type": "input_audio_buffer.append", "audio": "AAAA"})

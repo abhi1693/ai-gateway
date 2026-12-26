@@ -18,6 +18,19 @@ class SpeechDecoder(Protocol):
     ) -> bytes: ...
 
 
+def _voice_id(value: object) -> str | None:
+    if isinstance(value, dict):
+        value = value.get("id") or value.get("voice_id") or value.get("name")
+    if (
+        isinstance(value, str)
+        and value.strip()
+        and value.isprintable()
+        and len(value) <= 256
+    ):
+        return value
+    return None
+
+
 class SpeechAdapter(SpeechDecoder):
     speech_prefixes: ClassVar[tuple[str, ...]] = ()
     speech_formats: ClassVar[tuple[str, ...]] = ("mp3", "wav")
@@ -76,17 +89,8 @@ class SpeechAdapter(SpeechDecoder):
         voices: dict[str, None] = {}
         if isinstance(values, list):
             for value in values:
-                if isinstance(value, dict):
-                    value = (
-                        value.get("id") or value.get("voice_id") or value.get("name")
-                    )
-                if (
-                    isinstance(value, str)
-                    and value.strip()
-                    and value.isprintable()
-                    and len(value) <= 256
-                ):
-                    voices[value] = None
+                if voice_id := _voice_id(value):
+                    voices[voice_id] = None
                     if len(voices) == 256:
                         break
         return tuple(voices) or self.preset_voices(row["id"])

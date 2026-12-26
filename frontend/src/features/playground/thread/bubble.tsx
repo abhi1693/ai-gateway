@@ -8,10 +8,35 @@ import { IconButton } from "@/ui/molecules";
 import { CopyButton } from "@/ui/molecules/fields";
 import { Files } from "@/features/media/files";
 import type { Line } from "@/features/playground/model";
-import { Markdown } from "./markdown";
+import { lazy, Suspense } from "react";
 import type { Actions } from "./messages";
 
-const parts = { Text: Markdown };
+// Empty conversations have no Markdown. Keep the reply visible as plain text
+// while the formatter loads, including on a slow first streaming response.
+const parts = {
+  Text: lazy(() =>
+    import("./markdown").then(({ Markdown }) => ({ default: Markdown })),
+  ),
+};
+
+function AttachmentNames({ names }: Readonly<{ names: string[] }>) {
+  const counts = new Map<string, number>();
+  return (
+    <div className="pg-parts">
+      {names.map((name) => {
+        // Names in a saved turn are immutable and can repeat.
+        const occurrence = (counts.get(name) ?? 0) + 1;
+        counts.set(name, occurrence);
+        return (
+          <span key={name + ":" + occurrence}>
+            <Icon icon={FileText} />
+            {name}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 
 export function Bubble({
   item,
@@ -40,27 +65,21 @@ export function Bubble({
         </div>
       )}
       {!!item.attachments?.length && (
-        <div className="pg-parts">
-          {item.attachments.map((name, i) => (
-            <span key={i}>
-              <Icon icon={FileText} />
-              {name}
-            </span>
-          ))}
-        </div>
+        <AttachmentNames names={item.attachments} />
       )}
       {!!item.parts?.length && (
-        <div className="pg-parts">
-          {item.parts.map((part, i) => (
-            <span key={i}>
-              <Icon icon={FileText} />
-              {part.file?.filename || part.type}
-            </span>
-          ))}
-        </div>
+        <AttachmentNames
+          names={item.parts.map((part) => part.file?.filename || part.type)}
+        />
       )}
       {assistant ? (
-        <MessagePrimitive.Parts components={parts} />
+        <Suspense
+          fallback={
+            <div className="pg-plain">{item.citedText ?? item.text}</div>
+          }
+        >
+          <MessagePrimitive.Parts components={parts} />
+        </Suspense>
       ) : (
         <div className="pg-plain">{item.text}</div>
       )}

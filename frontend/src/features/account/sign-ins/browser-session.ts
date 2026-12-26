@@ -60,8 +60,23 @@ export function useBrowserActions(session: BrowserAccounts) {
   const edit = useLabelAccount(options);
   const logout = useSignOut(options);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<Error | null>(null);
+  const [failure, setFailure] = useState<ApiError | null>(null);
   const clearError = () => setFailure(null);
+  function handleFailure(e: unknown) {
+    if (e instanceof ApiError && [401, 403].includes(e.status)) {
+      location.replace("/");
+      return;
+    }
+    if (e instanceof ApiError && e.status === 422) setFailure(e);
+    else
+      notifyError(
+        e instanceof ApiError
+          ? e.message
+          : "Couldn’t update this sign-in. Please try again.",
+      );
+    setBusy(false);
+  }
+
   const perform = async (
     action: () => Promise<unknown>,
     destination?: string,
@@ -80,24 +95,13 @@ export function useBrowserActions(session: BrowserAccounts) {
         if (confirmation) confirmed(confirmation);
       } else setBusy(false);
     } catch (e) {
-      if (e instanceof ApiError && [401, 403].includes(e.status)) {
-        location.replace("/");
-        return;
-      }
-      if (e instanceof ApiError && e.status === 422) setFailure(e);
-      else
-        notifyError(
-          e instanceof ApiError
-            ? e.message
-            : "Couldn’t update this sign-in. Please try again.",
-        );
-      setBusy(false);
+      handleFailure(e);
     }
   };
   return {
     busy,
     error: failure?.message ?? "",
-    invalid: failure instanceof ApiError && failure.status === 422,
+    invalid: failure !== null,
     clearError,
     add: (create_account = false) =>
       perform(async () => {

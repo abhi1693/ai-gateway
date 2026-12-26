@@ -613,3 +613,25 @@ def test_workspace_model_catalog_interval(storage):
             row["name"]: row["model_catalog_minutes"]
             for row in account(c)["workspaces"]
         } == {first["name"]: 60, "Renamed": 1440}
+
+
+async def test_workspace_with_managed_accounts_must_disconnect_before_deletion(storage):
+    idp = IdP()
+    with app(storage, idp) as c:
+        idp.login(c, "alice", register=True)
+        row = create(c)
+        async with AsyncSession(storage) as session, session.begin():
+            workspace = await db.require_workspace(session, row["id"])
+            workspace.config = {**workspace.config, "accounts": {"private": {}}}
+        c.headers[SCOPE] = row["id"]
+        response = c.post(
+            "/api/workspace/connections/test",
+            headers=headers(c),
+            json={"account": "private"},
+        )
+        assert response.status_code == 503
+        assert "unavailable" in response.text
+        refusal = remove(c, row)
+        assert refusal.status_code == 409
+        assert "Disconnect subscriptions" in refusal.text
+        assert row["id"] in {w["id"] for w in account(c)["workspaces"]}

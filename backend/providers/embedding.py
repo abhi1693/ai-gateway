@@ -115,35 +115,7 @@ class EmbeddingAdapter(VectorDiscovery, ABC):
             for key in ("embedding", "embeddings", "embed"):
                 if isinstance(flag := caps.get(key), bool):
                     return flag
-        architecture = row.get("architecture") or {}
-        outputs = (
-            architecture.get("output_modalities")
-            if isinstance(architecture, dict)
-            else None
-        )
-        indicators = [row.get(key) for key in ("type", "task", "kind", "pipeline_tag")]
-        for values in (
-            caps,
-            row.get("supported_tasks"),
-            row.get("output_modalities"),
-            outputs,
-        ):
-            if isinstance(values, list):
-                indicators.extend(values)
-        return any(
-            isinstance(v, str)
-            and v.lower()
-            in (
-                "embedding",
-                "embeddings",
-                "embed",
-                "feature-extraction",
-                "sentence-embedding",
-            )
-            for v in indicators
-        ) or (
-            isinstance(row.get("id"), str) and row["id"].startswith("text-embedding-")
-        )
+        return _embedding_hint(row, caps)
 
     def embedding_request(
         self, provider: Provider, data: Payload
@@ -152,3 +124,33 @@ class EmbeddingAdapter(VectorDiscovery, ABC):
 
     def embedding_response(self, body: Payload) -> Payload:
         return body
+
+
+def _embedding_hint(row: Payload, caps: object) -> bool:
+    architecture = row.get("architecture") or {}
+    outputs = (
+        architecture.get("output_modalities")
+        if isinstance(architecture, dict)
+        else None
+    )
+    indicators = [row.get(key) for key in ("type", "task", "kind", "pipeline_tag")]
+    for values in (
+        caps,
+        row.get("supported_tasks"),
+        row.get("output_modalities"),
+        outputs,
+    ):
+        if isinstance(values, list):
+            indicators.extend(values)
+    return any(
+        isinstance(v, str)
+        and v.lower()
+        in (
+            "embedding",
+            "embeddings",
+            "embed",
+            "feature-extraction",
+            "sentence-embedding",
+        )
+        for v in indicators
+    ) or (isinstance(row.get("id"), str) and row["id"].startswith("text-embedding-"))

@@ -17,17 +17,26 @@ export function FileSettings({
   const { images, videos, photos, picture, error, reading } = inputs;
   const disabled = busy || reading;
   const ratios = [...new Set(videos.flatMap((v) => v.video_aspect_ratios))];
-  const durations = [
-    ...new Set(
-      videos
-        .filter(
-          (v) =>
-            !video.aspect_ratio ||
-            v.video_aspect_ratios.includes(video.aspect_ratio),
-        )
-        .flatMap((v) => v.video_durations),
-    ),
-  ].sort((a, b) => a - b);
+  function durationsFor(ratio?: string) {
+    return videos
+      .filter((v) => !ratio || v.video_aspect_ratios.includes(ratio))
+      .flatMap((v) => v.video_durations);
+  }
+  const durations = [...new Set(durationsFor(video.aspect_ratio))].sort(
+    (a, b) => a - b,
+  );
+  function setRatio(ratio: string) {
+    const { duration } = video;
+    update({
+      video: {
+        aspect_ratio: ratio || undefined,
+        duration:
+          duration && durationsFor(ratio).includes(duration)
+            ? duration
+            : undefined,
+      },
+    });
+  }
   if (output === "image")
     return (
       <section className="pg-media">
@@ -78,11 +87,7 @@ export function FileSettings({
                   {...props}
                   disabled={disabled}
                   value={video.aspect_ratio ?? ""}
-                  onChange={(e) =>
-                    update({
-                      video: { aspect_ratio: e.target.value || undefined },
-                    })
-                  }
+                  onChange={(e) => setRatio(e.target.value)}
                 >
                   <option value="">Automatic</option>
                   {ratios.map((v) => (

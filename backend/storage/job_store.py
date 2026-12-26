@@ -75,9 +75,17 @@ def is_response(job: Job) -> bool:
     return job.group_id == "resp_bg_" + job.id
 
 
+def parse_result(raw: bytes) -> dict[str, Any]:
+    body = json.loads(raw)
+    if not isinstance(body, dict):
+        raise TypeError("Expected a stored response object")
+    return body
+
+
 def result_bytes(job: Job, encrypted: bytes) -> bytes:
     """Join the visible transcript at read time without duplicating sensitive input."""
     raw = decrypt(job, "response", encrypted)
+    result = parse_result(raw)
     if not job.request or is_response(job):
         return raw
     try:
@@ -85,7 +93,6 @@ def result_bytes(job: Job, encrypted: bytes) -> bytes:
     except InvalidToken:
         # Previously completed results may outlive readable restart input.
         return raw
-    result = json.loads(raw)
     result["job_id"] = job.id
     result["requested_output"] = body.get("output_file", {}).get("format") or next(
         (kind for kind in body.get("modalities", []) if kind != "text"),
@@ -95,6 +102,16 @@ def result_bytes(job: Job, encrypted: bytes) -> bytes:
         result["input_messages"] = content_files.history(body["messages"], body)
         result["web_search_requested"] = "web_search_options" in body
     return render(result)
+
+
+def _reply_message(result: object) -> dict[str, Any]:
+    """Validate retained output before using it as input to another paid call."""
+    match result:
+        case {"choices": [{"message": dict() as message}, *_]}:
+            audio = message.get("audio")
+            if audio is None or isinstance(audio, dict):
+                return message
+    raise HTTPException(503, "job_input_unavailable")
 
 
 def follow_up(
@@ -107,7 +124,7 @@ def follow_up(
         raise HTTPException(410, "job_input_unavailable")
     headers, body = json.loads(decrypt(job, "request", job.request))
     result = json.loads(decrypt(job, "response", encrypted))
-    message = result["choices"][0]["message"]
+    message = _reply_message(result)
     if (
         "image" in body.get("modalities", ())
         and message.get("images")
@@ -470,6 +487,12 @@ def end(
     response: bytes | None = None,
     ttl: float | None = None,
 ) -> None:
+    if response is not None:
+        if ttl is None:
+            raise ValueError("A stored job result requires a retention period")
+        job.expires = now + ttl
+    elif status == "expired":
+        job.expires = now
     job.finished = job.finished or now
     job.status = status
     job.ticket = job.lease_until = None
@@ -479,11 +502,6 @@ def end(
     job.provider_status = provider_status
     job.provider_error = provider_error
     job.response = response
-    if response is not None:
-        assert ttl is not None
-        job.expires = now + ttl
-    elif status == "expired":
-        job.expires = now
 
 
 @dataclass(frozen=True, slots=True)
@@ -638,12 +656,10 @@ async def finish(
         ).first()
         if row is None:
             return None
-        # The queue constraint requires a lease for running and cancelling jobs.
-        assert row.lease_until is not None
         now = time.time()
         if row.status == "cancelling":
             end(row, "cancelled", now)
-        elif row.lease_until <= now:
+        elif row.lease_until is None or row.lease_until <= now:
             end(row, "interrupted", now, error="job_interrupted", code=503)
         elif denied:
             end(row, "failed", now, error=denied, code=409)

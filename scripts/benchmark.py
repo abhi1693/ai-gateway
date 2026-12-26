@@ -83,8 +83,7 @@ def price(value):
     return value if type(value) in (float, int) and 0 <= value < math.inf else None
 
 
-async def trial(client, arm, case, *, preflight=False):
-    checks = await asyncio.to_thread(compile_checks, case.request)
+def replay_request(arm, case, preflight):
     payload = {**case.request, "model": arm.model}
     if "/" in arm.model:
         payload.pop("validation_schema", None)
@@ -101,6 +100,92 @@ async def trial(client, arm, case, *, preflight=False):
         headers["Idempotency-Key"] = secrets.token_hex(16)
     if arm.bypass_cache:
         headers["X-AI-Cache"] = "bypass"
+    return payload, headers
+
+
+def preflight_result(response, body):
+    return {
+        "status": response.status_code,
+        "valid": response.is_success
+        and body.get("valid") is True
+        and not body.get("error"),
+        "error": (
+            (body.get("error") or {}).get("code")
+            if not response.is_success
+            else body.get("error")
+        ),
+        "eligible": body.get("eligible_candidates"),
+        "measurement": body.get("measurement", {}).get("supported"),
+    }
+
+
+def auxiliary_tokens(trace, role):
+    return [
+        reported(entry.get("tokens"))
+        for entry in trace.get("auxiliary", [])
+        if entry.get("role") == role and entry.get("dispatched")
+    ]
+
+
+def token_sum(counts):
+    if all(type(n) is int and n >= 0 for n in counts):
+        return sum(counts)
+    return None
+
+
+def classifier_tokens(arm, trace):
+    if "auxiliary" in trace:
+        return token_sum(auxiliary_tokens(trace, "classifier"))
+    if "/" not in arm.model and not trace:
+        return None
+    if trace.get("decision_model") and trace.get("decision_cache") != "hit":
+        return reported((trace.get("decision_usage") or {}).get("total_tokens"))
+    return 0
+
+
+def record_usage(row, arm, body, success):
+    trace = body.get("routing", {})
+    attempts = [a for a in trace.get("attempts", []) if a.get("dispatched", True)]
+    counts = [reported(a.get("tokens")) for a in attempts] or [
+        reported((body.get("usage") or {}).get("total_tokens"))
+    ]
+    classifier = classifier_tokens(arm, trace)
+    costs = auxiliary_tokens(trace, "evaluator")
+    model = body.get("model")
+    retries = trace.get("retries", max(0, len(attempts) - 1))
+    if model is not None and not isinstance(model, str):
+        raise ValueError
+    if type(retries) is not int or retries < 0:
+        raise ValueError
+    row.update(
+        model=model,
+        error=(body.get("error") or {}).get("code"),
+        variant=trace.get("variant"),
+        outcome=trace.get("outcome"),
+        usage_estimate_usd=price(trace.get("usage_estimate_usd")),
+        retries=retries,
+        evaluator_tokens=token_sum(costs),
+        policy_id=trace.get("policy_id"),
+        searches=sum(a.get("searches", 0) for a in attempts),
+        web_operations=sum(a.get("web_operations", 0) for a in attempts),
+        revision=trace.get("policy_revision"),
+        attempts=len(attempts) or int(success),
+        cache=trace.get("decision_cache"),
+        classifier_tokens=classifier,
+        answer_tokens=counts,
+        trace_id=trace.get("trace_id"),
+    )
+    total = (
+        trace["total_tokens"]
+        if "total_tokens" in trace
+        else token_sum([classifier, *counts, *costs])
+    )
+    row["tokens"] = reported(total)
+
+
+async def trial(client, arm, case, *, preflight=False):
+    checks = await asyncio.to_thread(compile_checks, case.request)
+    payload, headers = replay_request(arm, case, preflight)
     start = time.monotonic()
     row = {
         "accepted": False,
@@ -118,72 +203,8 @@ async def trial(client, arm, case, *, preflight=False):
         row["status"] = response.status_code
         body = json.loads(response.content, object_pairs_hook=unique_object)
         if preflight:
-            return {
-                "status": response.status_code,
-                "valid": response.is_success
-                and body.get("valid") is True
-                and not body.get("error"),
-                "error": (
-                    (body.get("error") or {}).get("code")
-                    if not response.is_success
-                    else body.get("error")
-                ),
-                "eligible": body.get("eligible_candidates"),
-                "measurement": body.get("measurement", {}).get("supported"),
-            }
-        trace = body.get("routing", {})
-        attempts = [a for a in trace.get("attempts", []) if a.get("dispatched", True)]
-        counts = [reported(a.get("tokens")) for a in attempts] or [
-            reported((body.get("usage") or {}).get("total_tokens"))
-        ]
-        classifier = 0
-        if trace.get("decision_model") and trace.get("decision_cache") != "hit":
-            classifier = reported(
-                (trace.get("decision_usage") or {}).get("total_tokens")
-            )
-        if "/" not in arm.model and not trace:
-            classifier = None
-        auxiliary = trace.get("auxiliary", [])
-        costs = [
-            reported(a.get("tokens"))
-            for a in auxiliary
-            if a.get("role") == "evaluator" and a.get("dispatched")
-        ]
-        if trace and "auxiliary" in trace:
-            cls = [
-                reported(a.get("tokens"))
-                for a in auxiliary
-                if a.get("role") == "classifier" and a.get("dispatched")
-            ]
-            classifier = sum(cls) if all(type(v) is int for v in cls) else None
-        model = body.get("model")
-        retries = trace.get("retries", max(0, len(attempts) - 1))
-        if model is not None and not isinstance(model, str):
-            raise ValueError
-        if type(retries) is not int or retries < 0:
-            raise ValueError
-        row.update(
-            model=model,
-            error=(body.get("error") or {}).get("code"),
-            variant=trace.get("variant"),
-            outcome=trace.get("outcome"),
-            usage_estimate_usd=price(trace.get("usage_estimate_usd")),
-            retries=retries,
-            evaluator_tokens=sum(costs) if all(type(v) is int for v in costs) else None,
-            policy_id=trace.get("policy_id"),
-            searches=sum(a.get("searches", 0) for a in attempts),
-            web_operations=sum(a.get("web_operations", 0) for a in attempts),
-            revision=trace.get("policy_revision"),
-            attempts=len(attempts) or int(response.is_success),
-            cache=trace.get("decision_cache"),
-            classifier_tokens=classifier,
-            answer_tokens=counts,
-            trace_id=trace.get("trace_id"),
-        )
-        if "total_tokens" in trace:
-            row["tokens"] = reported(trace["total_tokens"])
-        elif all(type(n) is int and n >= 0 for n in [classifier, *counts, *costs]):
-            row["tokens"] = reported(classifier + sum(counts) + sum(costs))
+            return preflight_result(response, body)
+        record_usage(row, arm, body, response.is_success)
         row["accepted"] = response.is_success and await asyncio.to_thread(
             accepted, body, case, checks
         )
@@ -207,6 +228,53 @@ async def trial(client, arm, case, *, preflight=False):
     return row
 
 
+def latency_percentile(latency, percentile):
+    return latency[math.ceil(len(latency) * percentile) - 1] if latency else None
+
+
+def arm_summary(group, baseline, cases):
+    valid = [r for r in group if r["accepted"]]
+    latency = sorted(r["ms"] for r in valid)
+    paired = [
+        r["ms"] - baseline[r["case"], r["repeat"]]
+        for r in valid
+        if (r["case"], r["repeat"]) in baseline
+    ]
+    unknown = sum(r["tokens"] is None for r in group)
+    priced = all(r["usage_estimate_usd"] is not None for r in group)
+    return {
+        "retries": sum(r["retries"] for r in group),
+        "p99_ms": latency_percentile(latency, 0.99),
+        "tokens": None if unknown else sum(r["tokens"] for r in group),
+        "usd_per_accepted": (
+            sum(r["usage_estimate_usd"] for r in group) / len(valid)
+            if priced and valid
+            else None
+        ),
+        "acceptance_pct": round(100 * len(valid) / len(group), 2),
+        "accepted": len(valid),
+        "total": len(group),
+        "unknown_usage": unknown,
+        "tokens_per_accepted": (
+            sum(r["tokens"] for r in group) / len(valid)
+            if valid and not unknown
+            else None
+        ),
+        "median_ms": median(latency) if valid else None,
+        "p95_ms": latency_percentile(latency, 0.95),
+        "paired_count": len(paired),
+        "paired_median_delta_ms": median(paired) if paired else None,
+        "models_by_case": {
+            case.id: dict(
+                Counter(
+                    r["model"] for r in group if r["case"] == case.id and r.get("model")
+                )
+            )
+            for case in cases
+        },
+    }
+
+
 async def replay(client, suite, repeats):
     arms = list(suite.arms)
     rows = []
@@ -219,52 +287,27 @@ async def replay(client, suite, repeats):
                 rows.append(dict(row, arm=name, case=case.id, repeat=i))
                 if name == arms[0] and row["accepted"]:
                     baseline[case.id, i] = row["ms"]
-    summary = {}
-    for name in arms:
-        group = [r for r in rows if r["arm"] == name]
-        valid = [r for r in group if r["accepted"]]
-        latency = sorted(r["ms"] for r in valid)
-        paired = [
-            r["ms"] - baseline[r["case"], r["repeat"]]
-            for r in valid
-            if (r["case"], r["repeat"]) in baseline
-        ]
-        unknown = sum(r["tokens"] is None for r in group)
-        priced = all(r["usage_estimate_usd"] is not None for r in group)
-        summary[name] = {
-            "retries": sum(r["retries"] for r in group),
-            "p99_ms": latency[math.ceil(len(valid) * 0.99) - 1] if valid else None,
-            "tokens": None if unknown else sum(r["tokens"] for r in group),
-            "usd_per_accepted": (
-                sum(r["usage_estimate_usd"] for r in group) / len(valid)
-                if priced and valid
-                else None
-            ),
-            "acceptance_pct": round(100 * len(valid) / len(group), 2),
-            "accepted": len(valid),
-            "total": len(group),
-            "unknown_usage": unknown,
-            "tokens_per_accepted": (
-                sum(r["tokens"] for r in group) / len(valid)
-                if valid and not unknown
-                else None
-            ),
-            "median_ms": median(latency) if valid else None,
-            "p95_ms": latency[math.ceil(len(valid) * 0.95) - 1] if valid else None,
-            "paired_count": len(paired),
-            "paired_median_delta_ms": median(paired) if paired else None,
-            "models_by_case": {
-                case.id: dict(
-                    Counter(
-                        r["model"]
-                        for r in group
-                        if r["case"] == case.id and r.get("model")
-                    )
-                )
-                for case in suite.cases
-            },
-        }
+    summary = {
+        name: arm_summary([r for r in rows if r["arm"] == name], baseline, suite.cases)
+        for name in arms
+    }
     return {"baseline": arms[0], "summary": summary, "trials": rows}
+
+
+def checked_origin(p, address):
+    url = httpx.URL(address)
+    if (
+        url.userinfo
+        or url.path != "/"
+        or url.query
+        or url.fragment
+        or not (
+            url.scheme == "https"
+            or (url.scheme == "http" and url.host in ("localhost", "127.0.0.1", "::1"))
+        )
+    ):
+        p.error("Provide an HTTPS origin or loopback HTTP origin")
+    return url
 
 
 async def main():
@@ -298,18 +341,7 @@ async def main():
     if not args.run and not args.preflight:
         print(json.dumps({"planned_requests": count, "sent": 0}))
         return
-    url = httpx.URL(args.base_url)
-    if (
-        url.userinfo
-        or url.path != "/"
-        or url.query
-        or url.fragment
-        or not (
-            url.scheme == "https"
-            or (url.scheme == "http" and url.host in ("localhost", "127.0.0.1", "::1"))
-        )
-    ):
-        p.error("Provide an HTTPS origin or loopback HTTP origin")
+    url = checked_origin(p, args.base_url)
     token = os.getenv("API_TOKEN")
     if not token:
         p.error("Set API_TOKEN")

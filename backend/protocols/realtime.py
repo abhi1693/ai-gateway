@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 from contextlib import AsyncExitStack
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urljoin
 from uuid import uuid4
@@ -16,7 +16,7 @@ from costs.pricing import ZERO, Receipt
 from costs.settlement import BudgetSettlement, pending
 from fastapi import WebSocket, WebSocketDisconnect
 from observability.usage import valid_count
-from protocols.chat_protocol import chat_target
+from protocols.chat_protocol import direct_target
 from protocols.contracts import unique_object
 from providers.endpoints import pinned_address
 from sqlalchemy.exc import SQLAlchemyError
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from ssl import SSLContext
     from typing import TypedDict
 
-    from config.settings import Provider, Settings
+    from config.settings import Project, Provider, Settings
     from costs.pricing import Pricing
     from fastapi import FastAPI
     from identity.token_policy import Meter
@@ -117,47 +117,55 @@ def event(raw: object) -> dict[str, Any]:
     return data
 
 
+def _session_settings(config: object, model: str, limit: int, service: str) -> None:
+    if not isinstance(config, dict) or config.get("model", model) != model:
+        raise ValueError
+    if config.get("prompt") or config.get("input_audio_transcription"):
+        raise ValueError
+    audio = config.get("audio", {})
+    if (
+        not isinstance(audio, dict)
+        or not isinstance(audio.get("input", {}), dict)
+        or audio.get("input", {}).get("transcription")
+    ):
+        raise ValueError
+    tools = config.get("tools", [])
+    if not isinstance(tools, list) or any(
+        not isinstance(t, dict) or t.get("type") != "function" for t in tools
+    ):
+        raise ValueError
+    if service != "xai":
+        cap = config.setdefault("max_output_tokens", limit)
+        if type(cap) is not int or not 0 < cap <= limit:
+            raise ValueError
+
+
+def _configure(data: dict[str, Any], model: str, limit: int, service: str) -> None:
+    kind = data["type"]
+    if service == "vllm":
+        if kind != SESSION_UPDATE or set(data) - {"type", "model", "event_id"}:
+            raise ValueError
+        data["model"] = model
+    elif service == "mistral":
+        if kind != SESSION_UPDATE or set(data) - {
+            "type",
+            "audio_format",
+            "target_streaming_delay_ms",
+            "event_id",
+        }:
+            raise ValueError
+    else:
+        key = kind.split(".")[0]
+        _session_settings(data.setdefault(key, {}), model, limit, service)
+
+
 def client_event(raw: object, model: str, limit: int, service: str) -> str:
     data = event(raw)
     kind = data["type"]
     if kind not in EVENTS or data.get("model", model) != model:
         raise ValueError
     if kind in (SESSION_UPDATE, "response.create"):
-        key = kind.split(".")[0]
-        if service == "vllm":
-            if kind != SESSION_UPDATE or set(data) - {"type", "model", "event_id"}:
-                raise ValueError
-            data["model"] = model
-        elif service == "mistral":
-            if kind != SESSION_UPDATE or set(data) - {
-                "type",
-                "audio_format",
-                "target_streaming_delay_ms",
-                "event_id",
-            }:
-                raise ValueError
-        else:
-            config = data.setdefault(key, {})
-            if not isinstance(config, dict) or config.get("model", model) != model:
-                raise ValueError
-            if config.get("prompt") or config.get("input_audio_transcription"):
-                raise ValueError
-            audio = config.get("audio") or {}
-            if (
-                not isinstance(audio, dict)
-                or not isinstance(audio.get("input", {}), dict)
-                or audio.get("input", {}).get("transcription")
-            ):
-                raise ValueError
-            tools = config.get("tools", [])
-            if not isinstance(tools, list) or any(
-                not isinstance(t, dict) or t.get("type") != "function" for t in tools
-            ):
-                raise ValueError
-            if service != "xai":
-                cap = config.setdefault("max_output_tokens", limit)
-                if type(cap) is not int or not 0 < cap <= limit:
-                    raise ValueError
+        _configure(data, model, limit, service)
     return json.dumps(data, allow_nan=False)
 
 
@@ -194,6 +202,51 @@ class SessionUsage:
             self.tokens["total_tokens"] = self.tokens.get("total_tokens", 0) + total
 
 
+async def _inbound(
+    ws: WebSocket, remote: "ClientConnection", model: str, limit: int, service: str
+) -> None:
+    while True:
+        msg = await ws.receive()
+        if msg["type"] == "websocket.disconnect":
+            return
+        await remote.send(client_event(msg.get("text"), model, limit, service))
+
+
+async def _outbound(
+    ws: WebSocket, remote: "ClientConnection", usage: SessionUsage
+) -> None:
+    async for raw in remote:
+        if not isinstance(raw, str):
+            raise TypeError
+        data = event(raw)
+        if data["type"] == "error":
+            await ws.send_json(
+                {
+                    "type": "error",
+                    "error": {
+                        "type": "provider_error",
+                        "message": "Provider rejected the realtime event.",
+                    },
+                }
+            )
+            continue
+        if data["type"] in {"session.created", "session.updated"}:
+            session = data.get("session")
+            if isinstance(session, dict) and "client_secret" in session:
+                del session["client_secret"]
+                raw = json.dumps(data)
+        if data["type"] == "response.done":
+            usage.observe(data.get("response"))
+        await ws.send_text(raw)
+
+
+async def _guard(ws: WebSocket) -> None:
+    while True:
+        await asyncio.sleep(5)
+        if not await ws.scope["router_valid"]():
+            raise ValueError
+
+
 async def relay(
     ws: WebSocket,
     remote: "ClientConnection",
@@ -202,45 +255,11 @@ async def relay(
     service: str,
     usage: SessionUsage,
 ) -> None:
-    async def inbound() -> None:
-        while True:
-            msg = await ws.receive()
-            if msg["type"] == "websocket.disconnect":
-                return
-            await remote.send(client_event(msg.get("text"), model, limit, service))
-
-    async def outbound() -> None:
-        async for raw in remote:
-            if not isinstance(raw, str):
-                raise TypeError
-            data = event(raw)
-            if data["type"] == "error":
-                await ws.send_json(
-                    {
-                        "type": "error",
-                        "error": {
-                            "type": "provider_error",
-                            "message": "Provider rejected the realtime event.",
-                        },
-                    }
-                )
-                continue
-            if data["type"] in {"session.created", "session.updated"}:
-                session = data.get("session")
-                if isinstance(session, dict) and "client_secret" in session:
-                    del session["client_secret"]
-                    raw = json.dumps(data)
-            if data["type"] == "response.done":
-                usage.observe(data.get("response"))
-            await ws.send_text(raw)
-
-    async def guard() -> None:
-        while True:
-            await asyncio.sleep(5)
-            if not await ws.scope["router_valid"]():
-                raise ValueError
-
-    tasks = [asyncio.create_task(fn()) for fn in (inbound, outbound, guard)]
+    tasks = [
+        asyncio.create_task(_inbound(ws, remote, model, limit, service)),
+        asyncio.create_task(_outbound(ws, remote, usage)),
+        asyncio.create_task(_guard(ws)),
+    ]
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
@@ -296,43 +315,48 @@ async def settle(
             )
 
 
-def install(
-    api: "FastAPI",
-    cfg: "Settings",
-    bindings: "Mapping[str, tuple[str, Headers, SSLContext, str]]",
-    services: "dict[str, Definition]",
-    disabled: dict[str, list[str]],
-    registered: "dict[str, Binding]",
-) -> None:
-    @api.websocket("/v1/realtime")
-    async def realtime(ws: WebSocket) -> None:
+@dataclass(frozen=True, slots=True, repr=False)
+class _Target:
+    name: str
+    model: str
+    project: "Project"
+    binding: "Binding | None"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Realtime:
+    cfg: "Settings"
+    bindings: "Mapping[str, tuple[str, Headers, SSLContext, str]]"
+    services: "dict[str, Definition]"
+    disabled: dict[str, list[str]]
+    registered: "dict[str, Binding]"
+
+    def _target(self, ws: WebSocket) -> _Target | None:
         scope = ws.scope
         if (
             "token_meter" not in scope
             or set(ws.query_params) != {"model"}
             or len(ws.query_params.getlist("model")) != 1
         ):
-            return await ws.close(1008)
+            return None
         policy = scope["token_policy"]
         project_name = scope["router_project"]
-        project = policy.narrow(cfg.projects[project_name], cfg.accounts)
+        project = policy.narrow(self.cfg.projects[project_name], self.cfg.accounts)
         target = {"model": ws.query_params["model"]}
         try:
-            name = chat_target(target, ws.headers)
+            name = direct_target(target, ws.headers)
         except ValueError:
-            return await ws.close(1008)
+            return None
         model = target["model"]
-        if name is None:
-            return await ws.close(1008)
-        binding = registered.get(name)
+        binding = self.registered.get(name)
         contract = binding.resolve(model) if binding else None
         if (
             policy.aliases is not None
             or policy.budget
             or policy.rpm
             or name not in project.providers
-            or name not in cfg.providers
-            or model in disabled.get(name, ())
+            or name not in self.cfg.providers
+            or model in self.disabled.get(name, ())
             or (policy.models is not None and model not in policy.models)
             or (
                 contract
@@ -342,20 +366,52 @@ def install(
                 )
             )
         ):
-            return await ws.close(1008)
-        provider = cfg.providers[name]
-        service = services[name]
-        capacity = scope["admission"]
+            return None
+        return _Target(name, model, project, binding)
+
+    async def _session(self, ws: WebSocket, target: _Target) -> None:
+        scope = ws.scope
+        name, model, project = target.name, target.model, target.project
+        service = self.services[name]
         meter = scope["token_meter"]
+        socket = await upstream(
+            self.cfg.providers[name], service, model, self.bindings[name]
+        )
+        key, usage = await reserve(meter, name, model, target.binding)
         connected = success = False
+        try:
+            async with socket as remote:
+                connected = True
+                if not await scope["router_valid"]():
+                    raise ValueError
+                if service.id == "vllm":
+                    await remote.send(
+                        json.dumps({"type": SESSION_UPDATE, "model": model})
+                    )
+                await ws.accept()
+                async with asyncio.timeout(3600):
+                    await relay(
+                        ws, remote, model, project.max_tokens, service.id, usage
+                    )
+                success = True
+        finally:
+            await settle(meter, key, usage, connected, success)
+
+    async def realtime(self, ws: WebSocket) -> None:
+        target = self._target(ws)
+        if target is None:
+            return await ws.close(1008)
+        capacity = ws.scope["admission"]
+        name = target.name
+        provider = self.cfg.providers[name]
         async with AsyncExitStack() as stack:
             if (
                 capacity.websockets.locked()
                 or capacity.providers[name] >= provider.concurrency
                 or capacity.reserve_project(
                     stack,
-                    project_name,
-                    project,
+                    ws.scope["router_project"],
+                    target.project,
                     time.monotonic(),
                     preview=False,
                     nested=False,
@@ -365,25 +421,7 @@ def install(
             await stack.enter_async_context(capacity.websockets)
             capacity.reserve(stack, capacity.providers, name)
             try:
-                socket = await upstream(provider, service, model, bindings[name])
-                key, usage = await reserve(meter, name, model, binding)
-                try:
-                    async with socket as remote:
-                        connected = True
-                        if not await scope["router_valid"]():
-                            raise ValueError
-                        if service.id == "vllm":
-                            await remote.send(
-                                json.dumps({"type": SESSION_UPDATE, "model": model})
-                            )
-                        await ws.accept()
-                        async with asyncio.timeout(3600):
-                            await relay(
-                                ws, remote, model, project.max_tokens, service.id, usage
-                            )
-                        success = True
-                finally:
-                    await settle(meter, key, usage, connected, success)
+                await self._session(ws, target)
                 code = 1000
             except (ValueError, TypeError, RecursionError):
                 code = 1008
@@ -397,3 +435,15 @@ def install(
                 code = 1011
             if ws.client_state.name != "DISCONNECTED":
                 await ws.close(code)
+
+
+def install(
+    api: "FastAPI",
+    cfg: "Settings",
+    bindings: "Mapping[str, tuple[str, Headers, SSLContext, str]]",
+    services: "dict[str, Definition]",
+    disabled: dict[str, list[str]],
+    registered: "dict[str, Binding]",
+) -> None:
+    handler = _Realtime(cfg, bindings, services, disabled, registered)
+    api.websocket("/v1/realtime")(handler.realtime)

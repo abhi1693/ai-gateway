@@ -88,6 +88,24 @@ function toWire(m: Line) {
       (m.parts?.length ? [...textParts, ...m.parts] : m.text),
   };
 }
+function transcriptAttachments(items: unknown) {
+  if (!Array.isArray(items)) return undefined;
+  const offset = record(items[0]).purpose === "source" ? 0 : 1;
+  return items
+    .map((item, index) => {
+      const file = record(item);
+      return [
+        attachmentLabel(file.purpose, index + offset),
+        str(file.filename),
+        typeof file.bytes === "number" ? fileSize(file.bytes) : "",
+        file.preserve_unmasked ? "Unmasked pixels preserved" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    })
+    .filter(Boolean);
+}
+
 export function toLines(messages: unknown, visibleOnly = false): Line[] {
   if (!Array.isArray(messages)) return [];
   return messages.flatMap((m) => {
@@ -116,22 +134,9 @@ export function toLines(messages: unknown, visibleOnly = false): Line[] {
           .map((p) => str(p.text))
           .join("\n")
       : str(m.content);
-    const attachments =
-      visibleOnly && Array.isArray(m.attachments)
-        ? m.attachments.map((file: Payload, index: number) => {
-            const position =
-              m.attachments[0]?.purpose === "source" ? index : index + 1;
-            const label = attachmentLabel(file.purpose, position);
-            return [
-              label,
-              str(file.filename),
-              typeof file.bytes === "number" ? fileSize(file.bytes) : "",
-              file.preserve_unmasked ? "Unmasked pixels preserved" : "",
-            ]
-              .filter(Boolean)
-              .join(" · ");
-          })
-        : undefined;
+    const attachments = visibleOnly
+      ? transcriptAttachments(m.attachments)
+      : undefined;
     if (visibleOnly && !text && !attachments?.length) return [];
     return [
       {
@@ -181,9 +186,12 @@ function withCitations(text: string, annotations: unknown[]) {
 export function responseLine(data: Payload | null, id: string) {
   if (Array.isArray(data?.output)) {
     const text = data.output
-      .filter((item) => item.type === "message")
-      .flatMap((item) => item.content ?? [])
-      .map((part) => str(part.text) || str(part.refusal))
+      .map(record)
+      .flatMap(({ type, content }) =>
+        type === "message" && Array.isArray(content) ? content : [],
+      )
+      .map(record)
+      .map(({ text, refusal }) => str(text) || str(refusal))
       .filter(Boolean)
       .join("\n");
     if (!text) return;

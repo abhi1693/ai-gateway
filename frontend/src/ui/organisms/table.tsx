@@ -31,7 +31,7 @@ export function Table<T extends RowData>({
   href,
   add,
   tools,
-  summary,
+  renderSummary,
   compact = false,
   pager,
   empty,
@@ -43,7 +43,7 @@ export function Table<T extends RowData>({
   href?: string;
   add?: string;
   tools?: ReactNode;
-  summary?: (total: number, clearSearch?: () => void) => ReactNode;
+  renderSummary?: (total: number, clearSearch?: () => void) => ReactNode;
   /** Omit search and pagination when the whole collection fits on one page. */
   compact?: boolean;
   /** Provide server pagination or pass null to keep all rows in source order. */
@@ -88,7 +88,10 @@ export function Table<T extends RowData>({
     pager === undefined && (!compact || rows.length > 10 || !!search);
   return (
     <section aria-label={label} className="data-table">
-      {summary?.(total, search ? () => table.setGlobalFilter("") : undefined)}
+      {renderSummary?.(
+        total,
+        search ? () => table.setGlobalFilter("") : undefined,
+      )}
       {showControls ? (
         <TableTools
           search={{

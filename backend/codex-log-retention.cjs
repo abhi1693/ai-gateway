@@ -84,6 +84,10 @@ async function maintain(directory) {
   }
 }
 
+function reportFailure(error) {
+  console.error(JSON.stringify({ event: "codex_log_retention_failed", code: error.code || "unknown" }));
+}
+
 async function run(directory) {
   const entries = (await fs.readdir(directory, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory() && /^\d+$/.test(entry.name));
@@ -93,7 +97,7 @@ async function run(directory) {
       try {
         await maintain(path.join(directory, entry.name));
       } catch (error) {
-        console.error(JSON.stringify({ event: "codex_log_retention_failed", code: error.code || "unknown" }));
+        reportFailure(error);
       }
     }
   }
@@ -103,7 +107,7 @@ async function run(directory) {
 
 function start(directory) {
   run(directory).catch((error) => {
-    console.error(JSON.stringify({ event: "codex_log_retention_failed", code: error.code || "unknown" }));
+    reportFailure(error);
     process.exitCode = 1;
   });
 }

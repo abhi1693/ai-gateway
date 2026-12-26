@@ -1176,7 +1176,7 @@ async def test_ranking_refreshes_only_after_new_classification(cached):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 
-    from inference.completions import _rank_candidates
+    from inference.selection import rank_candidates
 
     run = SimpleNamespace(
         assessment="routine" if cached else None,
@@ -1186,7 +1186,7 @@ async def test_ranking_refreshes_only_after_new_classification(cached):
     refresh = AsyncMock(side_effect=[("initial", []), ("updated", ["limit"])])
     rank = AsyncMock(return_value=[SimpleNamespace(status="selected")])
     classify = AsyncMock(return_value="routine")
-    _, details = await _rank_candidates(run, rank, refresh, classify=classify)
+    _, details = await rank_candidates(run, rank, refresh, classify=classify)
     assert details == ("initial" if cached else "updated")
     assert refresh.await_count == (1 if cached else 2)
     rank.assert_awaited_with(details, [] if cached else ["limit"], "routine")

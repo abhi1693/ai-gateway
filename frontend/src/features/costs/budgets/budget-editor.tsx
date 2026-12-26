@@ -7,9 +7,9 @@ import { confirmed } from "@/ui/feedback";
 import {
   subscriptionAccounts,
   SubscriptionForm,
-  type WindowBudget,
   changeWindow,
 } from "./subscription-budgets";
+import type { WindowBudget } from "./subscription-limits";
 import { AmountField } from "@/features/costs/amount-field";
 import { Dialog } from "@/ui/organisms/dialog";
 import { useState } from "react";
@@ -117,10 +117,7 @@ export function BudgetEditor({
       confirmed(existing ? "Budget updated." : "Budget created.");
     },
   });
-  const choices =
-    scope === "model" && provider
-      ? (controls.models_by_provider?.[provider] ?? []).map((m) => [m, m])
-      : Object.entries(controls.subjects[scope] ?? {});
+  const choices = budgetChoices(controls, scope, provider);
   const hidden = scope === "account" || (scoped && scope === "workspace");
   const unavailable = !existing && !hidden && choices.length === 0;
   const target = (
@@ -231,77 +228,30 @@ export function BudgetEditor({
             <SubscriptionFields row={subscription} />
           ) : (
             <>
-              {scope === "model" && (
-                <Field label="Provider">
-                  {(props) => (
-                    <Select
-                      {...props}
-                      value={provider}
-                      disabled={!!existing}
-                      onChange={(e) => setProvider(e.target.value)}
-                    >
-                      <option value="">All providers</option>
-                      {Object.entries(controls.subjects.provider ?? {}).map(
-                        ([id, name]) => (
-                          <option key={id} value={id}>
-                            {name}
-                          </option>
-                        ),
-                      )}
-                    </Select>
-                  )}
-                </Field>
-              )}
               {!hidden && (
-                <Field
-                  label={kinds[scope]}
-                  hint={
-                    unavailable && scope === "model"
-                      ? "No models available. Refresh your provider catalog in Models or choose another provider."
-                      : undefined
-                  }
-                >
-                  {(props) => {
-                    function choicePlaceholder() {
-                      if (unavailable) return "No choices available";
-                      return scope === "model"
-                        ? "Choose a model"
-                        : "Choose a target";
-                    }
-                    return existing ? (
-                      <Input
-                        {...props}
-                        readOnly
-                        value={label(controls, existing)}
-                      />
-                    ) : (
-                      <Select
-                        {...props}
-                        key={scope + provider}
-                        name="subject"
-                        disabled={unavailable}
-                        required
-                        defaultValue=""
-                      >
-                        <option value="" disabled>
-                          {choicePlaceholder()}
-                        </option>
-                        {choices.map(([id, name]) => (
-                          <option key={id} value={id}>
-                            {name}
-                            {scope === "token" ? " · " + id.slice(0, 8) : ""}
-                          </option>
-                        ))}
-                      </Select>
-                    );
-                  }}
-                </Field>
+                <BudgetTarget
+                  controls={controls}
+                  existing={existing}
+                  scope={scope}
+                  provider={provider}
+                  setProvider={setProvider}
+                  choices={choices}
+                  unavailable={unavailable}
+                />
               )}
               <div className="budget-amount">
                 <div className="cost-pair">
                   <AmountField
                     label="Limit in USD"
                     placeholder="50.00"
+                    onChange={({ currentTarget }) => {
+                      const amount = currentTarget.value;
+                      currentTarget.setCustomValidity(
+                        amount && Number(amount) === 0
+                          ? "Enter a budget limit greater than zero."
+                          : "",
+                      );
+                    }}
                     defaultValue={existing ? tidy(existing.limit_usd) : ""}
                   />
                   <Field label="Reset every">
@@ -363,56 +313,12 @@ export function BudgetEditor({
             )}
           </Field>
           {!subscription && mode === "enforce" && (
-            <Field
-              label="Input token counting"
-              hint={
-                countingHints[counting] +
-                (counting === "estimated"
-                  ? ""
-                  : " Available for OpenAI and Anthropic text calls. If counting is unavailable, the local estimate applies.")
-              }
-            >
-              {(props) => (
-                <Select
-                  {...props}
-                  value={counting}
-                  onChange={(e) => setCounting(e.target.value as Counting)}
-                >
-                  {Object.entries(countingModes).map(([id, text]) => (
-                    <option key={id} value={id}>
-                      {text}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-          )}
-          {!subscription && mode === "enforce" && counting !== "estimated" && (
-            <Field
-              label="Safety margin (%)"
-              hint={
-                margin &&
-                Number.isInteger(Number(margin)) &&
-                Number(margin) >= 0 &&
-                Number(margin) <= 100
-                  ? `For 1,000 input tokens, reserve for ${(1000 + Number(margin) * 10).toLocaleString("en-US")} plus the full output limit. Billing uses actual usage.`
-                  : "Enter a whole percentage from 0 to 100."
-              }
-            >
-              {(props) => (
-                <Input
-                  {...props}
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  max="100"
-                  step="1"
-                  required
-                  value={margin}
-                  onChange={(e) => setMargin(e.target.value)}
-                />
-              )}
-            </Field>
+            <CountingFields
+              counting={counting}
+              setCounting={setCounting}
+              margin={margin}
+              setMargin={setMargin}
+            />
           )}
           <Warning error={save.error} />
           <div className="actions">
@@ -473,6 +379,164 @@ function SubscriptionFields({ row }: Readonly<{ row: WindowBudget }>) {
           {row.reset ? " · Next reset " + resetDate(row.reset) : ""}
         </small>
       </div>
+    </>
+  );
+}
+
+function budgetChoices(
+  controls: CostControls,
+  scope: Kind,
+  provider: string,
+): [string, string][] {
+  return scope === "model" && provider
+    ? (controls.models_by_provider?.[provider] ?? []).map((m) => [m, m])
+    : Object.entries(controls.subjects[scope] ?? {});
+}
+
+function BudgetTarget({
+  controls,
+  existing,
+  scope,
+  provider,
+  setProvider,
+  choices,
+  unavailable,
+}: Readonly<{
+  controls: CostControls;
+  existing?: BudgetStatus;
+  scope: Kind;
+  provider: string;
+  setProvider: (provider: string) => void;
+  choices: [string, string][];
+  unavailable: boolean;
+}>) {
+  return (
+    <>
+      {scope === "model" && (
+        <Field label="Provider">
+          {(props) => (
+            <Select
+              {...props}
+              value={provider}
+              disabled={!!existing}
+              onChange={(e) => setProvider(e.target.value)}
+            >
+              <option value="">All providers</option>
+              {Object.entries(controls.subjects.provider ?? {}).map(
+                ([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ),
+              )}
+            </Select>
+          )}
+        </Field>
+      )}
+      <Field
+        label={kinds[scope]}
+        hint={
+          unavailable && scope === "model"
+            ? "No models available. Refresh your provider catalog in Models or choose another provider."
+            : undefined
+        }
+      >
+        {(props) => {
+          function choicePlaceholder() {
+            if (unavailable) return "No choices available";
+            return scope === "model" ? "Choose a model" : "Choose a target";
+          }
+          return existing ? (
+            <Input {...props} readOnly value={label(controls, existing)} />
+          ) : (
+            <Select
+              {...props}
+              key={scope + provider}
+              name="subject"
+              disabled={unavailable}
+              required
+              defaultValue=""
+            >
+              <option value="" disabled>
+                {choicePlaceholder()}
+              </option>
+              {choices.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                  {scope === "token" ? " · " + id.slice(0, 8) : ""}
+                </option>
+              ))}
+            </Select>
+          );
+        }}
+      </Field>
+    </>
+  );
+}
+
+function CountingFields({
+  counting,
+  setCounting,
+  margin,
+  setMargin,
+}: Readonly<{
+  counting: Counting;
+  setCounting: (value: Counting) => void;
+  margin: string;
+  setMargin: (value: string) => void;
+}>) {
+  return (
+    <>
+      <Field
+        label="Input token counting"
+        hint={
+          countingHints[counting] +
+          (counting === "estimated"
+            ? ""
+            : " Available for OpenAI and Anthropic text calls. If counting is unavailable, the local estimate applies.")
+        }
+      >
+        {(props) => (
+          <Select
+            {...props}
+            value={counting}
+            onChange={(e) => setCounting(e.target.value as Counting)}
+          >
+            {Object.entries(countingModes).map(([id, text]) => (
+              <option key={id} value={id}>
+                {text}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      {counting !== "estimated" && (
+        <Field
+          label="Safety margin (%)"
+          hint={
+            margin &&
+            Number.isInteger(Number(margin)) &&
+            Number(margin) >= 0 &&
+            Number(margin) <= 100
+              ? `For 1,000 input tokens, reserve for ${(1000 + Number(margin) * 10).toLocaleString("en-US")} plus the full output limit. Billing uses actual usage.`
+              : "Enter a whole percentage from 0 to 100."
+          }
+        >
+          {(props) => (
+            <Input
+              {...props}
+              type="number"
+              inputMode="numeric"
+              min="0"
+              max="100"
+              step="1"
+              required
+              value={margin}
+              onChange={(e) => setMargin(e.target.value)}
+            />
+          )}
+        </Field>
+      )}
     </>
   );
 }

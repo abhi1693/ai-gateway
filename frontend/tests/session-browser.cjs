@@ -222,8 +222,13 @@ async function run({ origin }) {
     await action("Open menu").click();
     await selection();
     assert.equal(await action("Switch to Personal").count(), 0);
-    await action("Sign out").click();
-    await p.getByRole("link", { name: "Sign in", exact: true }).waitFor();
+    // The static export already contains the link before the browser has
+    // checked whether the previous session is gone.
+    const [signedOut] = await Promise.all([
+      p.waitForResponse((r) => r.url() === origin + "/auth/accounts"),
+      action("Sign out").click(),
+    ]);
+    assert.equal(signedOut.status(), 401);
     person = "first";
     await p.getByRole("link", { name: "Sign in", exact: true }).click();
     await workspace(p).waitFor();

@@ -1,6 +1,6 @@
 "use client";
 
-import { terms } from "@/features/costs/rates/pricing";
+import { rateKey, terms } from "@/features/costs/rates/pricing";
 import { format, units, usd, type Offer } from "./format";
 
 export function Rates({ offer }: Readonly<{ offer: Offer }>) {
@@ -17,8 +17,8 @@ export function Rates({ offer }: Readonly<{ offer: Offer }>) {
     );
   return (
     <dl className="catalog-rates">
-      {prices.map((p, i) => (
-        <div key={i}>
+      {prices.map((p) => (
+        <div key={rateKey(p)}>
           <dt>
             {format(p.medium ?? "text")} {p.direction.replace("_", " ")}
           </dt>

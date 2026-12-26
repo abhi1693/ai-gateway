@@ -1,8 +1,17 @@
+import { useState } from "react";
+import { draftRows } from "@/ui/draft-rows";
 import { FileText, Paperclip, X } from "lucide-react";
 import { Icon } from "@/ui/atoms";
 import { IconButton } from "@/ui/molecules";
 import { FilePicker } from "@/ui/molecules/file-picker";
-import { documents, extension, fileSize, fileTypes } from "./formats";
+import {
+  documents,
+  extension,
+  fileSize,
+  fileTypes,
+  validFilename,
+  filenameHelp,
+} from "./formats";
 
 export function Attachments({
   files,
@@ -15,6 +24,7 @@ export function Attachments({
   error: (value: string) => void;
   disabled: boolean;
 }>) {
+  const [rows] = useState(draftRows);
   function add(next: File[]) {
     if (
       next.length > 6 ||
@@ -23,10 +33,9 @@ export function Attachments({
       return error("Attach up to six files totaling 5 MiB.");
     for (const file of next) {
       if (!file.size) return error(file.name + " is empty.");
-      if (
-        !Object.hasOwn(fileTypes, extension(file)) &&
-        !Object.hasOwn(documents, extension(file))
-      )
+      if (!validFilename(file.name)) return error(filenameHelp);
+      const ext = extension(file);
+      if (!Object.hasOwn(fileTypes, ext) && !Object.hasOwn(documents, ext))
         return error("Unsupported file type for " + file.name + ".");
     }
     setFiles(next);
@@ -54,7 +63,7 @@ export function Attachments({
       {files.length > 0 && (
         <ul>
           {files.map((f, i) => (
-            <li key={i}>
+            <li key={rows.key(f)}>
               <Icon icon={FileText} />
               <span>{f.name}</span>
               <small>{fileSize(f.size)}</small>

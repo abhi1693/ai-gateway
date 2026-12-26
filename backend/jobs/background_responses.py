@@ -18,6 +18,10 @@ if TYPE_CHECKING:
     from identity.token_policy import Meter
 
 
+def _saved_response(job: InferenceJob, encrypted: bytes) -> Payload:
+    return job_store.parse_result(job_store.decrypt(job, "response", encrypted))
+
+
 def encode(
     job: InferenceJob,
     view: Payload,
@@ -29,7 +33,7 @@ def encode(
         items = response_store.snapshot(json.loads(raw)["input"], response_id=job.id)
         return response_store.input_page(items, params)
     if encrypted is not None:
-        body = json.loads(job_store.decrypt(job, "response", encrypted))
+        body = _saved_response(job, encrypted)
     else:
         status = {
             "queued": "queued",
@@ -64,7 +68,7 @@ def unpack_previous(
     job: InferenceJob, encrypted: bytes
 ) -> tuple[Payload, list[Payload]]:
     _, raw = job_store.unpack(job)
-    body = json.loads(job_store.decrypt(job, "response", encrypted))
+    body = _saved_response(job, encrypted)
     return body, response_store.snapshot(json.loads(raw)["input"], response_id=job.id)
 
 
@@ -79,7 +83,7 @@ async def previous(meter: "Meter", key: str) -> tuple[Payload, list[Payload]]:
         raise HTTPException(409, "response_not_completed")
     try:
         saved = await compute(unpack_previous, job, encrypted)
-    except (InvalidToken, ValueError, KeyError, TypeError):
+    except (InvalidToken, ValueError, KeyError, TypeError, RecursionError):
         raise HTTPException(503, "response_unavailable") from None
     current, _, _ = await job_store.lookup(meter, identifier, background=True)
     if current["status"] != "succeeded":
@@ -118,7 +122,7 @@ async def resource(request: Request, key: str) -> Response:
         data = await compute(
             encode, job, view, encrypted, request.query_params if inputs else None
         )
-    except (InvalidToken, ValueError, KeyError, TypeError):
+    except (InvalidToken, ValueError, KeyError, TypeError, RecursionError):
         return failure(503, "response_unavailable")
     if inputs or encrypted is not None:
         current, _, _ = await job_store.lookup(meter, identifier, background=True)

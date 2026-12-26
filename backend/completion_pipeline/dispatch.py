@@ -29,7 +29,7 @@ from providers.upstream import ProviderCall
 from catalog import Headers, resolve_headers
 
 from . import counting
-from .admission import CallAdmission
+from .admission import CallAdmission, require_headers
 
 if TYPE_CHECKING:
     from contextlib import AsyncExitStack
@@ -311,6 +311,11 @@ class ProviderDispatch:
         embedding: Payload | None = None,
         audio_upload: tuple[str, bytes, str] | None = None,
     ) -> PreparedHTTP | tuple[Payload, Payload] | Response:
+        run = call.run
+        if run and not run.alias:
+            run.report["attempts"][-1]["subscription"] = (
+                source_name == "codex" and self.cfg.accounts[member].auth == "chatgpt"
+            )
         if source_name == "codex":
             if self.pool is None:
                 return failure(503, "codex_unavailable")
@@ -327,65 +332,8 @@ class ProviderDispatch:
             or "_moderation" in original
             or audio_upload is not None
         ):
-            _, headers, tls, _ = self.bindings[source_name]
-            provider = self.cfg.providers[source_name]
-            adapter = catalog_adapter(provider)
-            protocol: Literal[
-                "transcription", "rerank", "moderation", "embeddings", "speech"
-            ]
-            if audio_upload is not None:
-                protocol = "transcription"
-                call.transcription_adapter = adapter
-                call.audio_upload = audio_upload
-                call.transcription_format = original["_transcription"]
-                build_audio = (
-                    adapter.translation_request
-                    if original.get("_translation")
-                    else adapter.transcription_request
-                )
-                url, translated = build_audio(
-                    provider,
-                    {
-                        key: original[key]
-                        for key in ("model", "language")
-                        if key in original
-                    },
-                )
-            elif "_rerank" in original:
-                protocol = "rerank"
-                url = provider.base_url.rstrip("/") + "/rerank"
-                translated = rerank.outbound(original)
-                call.return_documents = original["_rerank"]["return_documents"]
-            elif "_moderation" in original:
-                protocol = "moderation"
-                url = provider.base_url.rstrip("/") + "/moderations"
-                translated = moderation.outbound(original)
-            elif embedding is not None:
-                protocol = "embeddings"
-                body = {**embedding, "model": original["model"]}
-                call.embedding = EmbeddingExchange(adapter, body)
-                url, translated = adapter.embedding_request(provider, body)
-            else:
-                protocol = "speech"
-                call.speech_adapter = adapter
-                url, translated = adapter.speech_request(
-                    provider, speech.outbound(original)
-                )
-            support = Capabilities(protocol=protocol)
-            resolved = await self.authorize_http(headers, support)
-            if isinstance(resolved, JSONResponse):
-                return resolved
-            if protocol == "speech":
-                resolved = adapter.speech_headers(provider, resolved)
-            return PreparedHTTP(
-                url=url,
-                headers=resolved,
-                tls=tls,
-                support=support,
-                data=translated,
-                include_usage=False,
-                token_field="",
-                translated=None,
+            return await self._prepare_specialist(
+                call, source_name, original, embedding, audio_upload
             )
         return await self.prepare_http(
             source_name,
@@ -394,6 +342,75 @@ class ProviderDispatch:
             decision=decision,
             delivery=call.delivery,
             native=call.passthrough,
+        )
+
+    async def _prepare_specialist(
+        self,
+        call: ProviderCall,
+        source_name: str,
+        original: Payload,
+        embedding: Payload | None,
+        audio_upload: tuple[str, bytes, str] | None,
+    ) -> PreparedHTTP | JSONResponse:
+        _, headers, tls, _ = self.bindings[source_name]
+        provider = self.cfg.providers[source_name]
+        adapter = catalog_adapter(provider)
+        protocol: Literal[
+            "transcription", "rerank", "moderation", "embeddings", "speech"
+        ]
+        if audio_upload is not None:
+            protocol = "transcription"
+            call.transcription_adapter = adapter
+            call.audio_upload = audio_upload
+            call.transcription_format = original["_transcription"]
+            build_audio = (
+                adapter.translation_request
+                if original.get("_translation")
+                else adapter.transcription_request
+            )
+            url, translated = build_audio(
+                provider,
+                {
+                    key: original[key]
+                    for key in ("model", "language")
+                    if key in original
+                },
+            )
+        elif "_rerank" in original:
+            protocol = "rerank"
+            url = provider.base_url.rstrip("/") + "/rerank"
+            translated = rerank.outbound(original)
+            call.return_documents = original["_rerank"]["return_documents"]
+        elif "_moderation" in original:
+            protocol = "moderation"
+            url = provider.base_url.rstrip("/") + "/moderations"
+            translated = moderation.outbound(original)
+        elif embedding is not None:
+            protocol = "embeddings"
+            body = {**embedding, "model": original["model"]}
+            call.embedding = EmbeddingExchange(adapter, body)
+            url, translated = adapter.embedding_request(provider, body)
+        else:
+            protocol = "speech"
+            call.speech_adapter = adapter
+            url, translated = adapter.speech_request(
+                provider, speech.outbound(original)
+            )
+        support = Capabilities(protocol=protocol)
+        resolved = await self.authorize_http(headers, support)
+        if isinstance(resolved, JSONResponse):
+            return resolved
+        if protocol == "speech":
+            resolved = adapter.speech_headers(provider, resolved)
+        return PreparedHTTP(
+            url=url,
+            headers=resolved,
+            tls=tls,
+            support=support,
+            data=translated,
+            include_usage=False,
+            token_field="",
+            translated=None,
         )
 
     def reserve_source(
@@ -406,69 +423,20 @@ class ProviderDispatch:
         admission.reserve(stack, admission.providers, member)
         return member
 
-    async def execute(
+    async def _admit_prepared(
         self,
+        call: ProviderCall,
         request: "Request",
         project: "Project",
-        policy: "Policy | None",
-        admission: "Admission",
-        data: "dict[str, Any]",
+        source_name: str,
         member: str,
-        stack: "AsyncExitStack",
+        original: Payload,
+        prepared: PreparedHTTP | tuple[Payload, Payload],
         *,
-        decision: bool = False,
-        run: "Execution | None" = None,
-    ) -> "Response":
-        model = data["model"]
-        routed = bool(run and run.alias)
-        flags = self.validate(request, project, policy, data, member, decision, run)
-        if isinstance(flags, Response):
-            return flags
-        image_blocks = image_output_blocks(
-            member, data, flags, decision=decision, alias=run.alias if run else None
-        )
-        meter = run.meter if run else request.scope.get("token_meter")
-        source_name = self.reserve_source(member, admission, stack)
-        if source_name is None:
-            return failure(429, "provider_busy")
-        native = request.scope.get("native_request")
-        if native and routed:
-            native = native.for_attempt(self.cfg.providers.get(member), data)
-        call = ProviderCall(
-            model,
-            None if native and native.count_only else meter,
-            run,
-            stack,
-            request.scope.get("delivery"),
-            blocked_image=image_blocks.get(source_name),
-            native=native,
-        )
-        # Only translate a copy. Policies, pricing and output measurement must
-        # see the original chat fields, even for Responses-based providers.
-        original = data
-        external_search = searxng.requested(data)
-        if external_search and (
-            not request.scope.get("search_query")
-            or data["messages"][-1]["role"] != "user"
-        ):
-            return failure(400, "search_query_required")
-
-        if run and not routed:
-            run.report["attempts"][-1]["subscription"] = (
-                source_name == "codex" and self.cfg.accounts[member].auth == "chatgpt"
-            )
-        prepared = await self.prepare(
-            call,
-            source_name,
-            member,
-            original,
-            project,
-            decision,
-            embedding=request.scope.get("embedding_body"),
-            audio_upload=request.scope.get("audio_upload"),
-        )
-        if isinstance(prepared, Response):
-            return prepared
+        decision: bool,
+        external_search: bool,
+    ) -> tuple[Payload, dict[str, str] | None] | JSONResponse:
+        run = call.run
         http = prepared if isinstance(prepared, PreparedHTTP) else None
         counter = None
         if (
@@ -487,7 +455,7 @@ class ProviderDispatch:
                 provider=self.cfg.providers[member],
                 transport=self.transport,
             )
-        admitted = await self.calls.admit_call(
+        return await self.calls.admit_call(
             call,
             request.scope,
             project,
@@ -498,6 +466,89 @@ class ProviderDispatch:
             protocol=http.support.protocol if http else "codex",
             headers=http.headers if http else None,
             counter=counter,
+        )
+
+    def _provider_call(
+        self,
+        request: "Request",
+        member: str,
+        data: Payload,
+        meter: "Meter | None",
+        run: "Execution | None",
+        stack: "AsyncExitStack",
+        blocked_image: str | None,
+    ) -> ProviderCall:
+        native = request.scope.get("native_request")
+        if native and run and run.alias:
+            native = native.for_attempt(self.cfg.providers.get(member), data)
+        return ProviderCall(
+            data["model"],
+            None if native and native.count_only else meter,
+            run,
+            stack,
+            request.scope.get("delivery"),
+            blocked_image=blocked_image,
+            native=native,
+        )
+
+    async def execute(
+        self,
+        request: "Request",
+        project: "Project",
+        policy: "Policy | None",
+        admission: "Admission",
+        data: "dict[str, Any]",
+        member: str,
+        stack: "AsyncExitStack",
+        *,
+        decision: bool = False,
+        run: "Execution | None" = None,
+    ) -> "Response":
+        flags = self.validate(request, project, policy, data, member, decision, run)
+        if isinstance(flags, Response):
+            return flags
+        image_blocks = image_output_blocks(
+            member, data, flags, decision=decision, alias=run.alias if run else None
+        )
+        meter = run.meter if run else request.scope.get("token_meter")
+        source_name = self.reserve_source(member, admission, stack)
+        if source_name is None:
+            return failure(429, "provider_busy")
+        call = self._provider_call(
+            request, member, data, meter, run, stack, image_blocks.get(source_name)
+        )
+        # Only translate a copy. Policies, pricing and output measurement must
+        # see the original chat fields, even for Responses-based providers.
+        original = data
+        external_search = searxng.requested(data)
+        if external_search and (
+            not request.scope.get("search_query")
+            or data["messages"][-1]["role"] != "user"
+        ):
+            return failure(400, "search_query_required")
+
+        prepared = await self.prepare(
+            call,
+            source_name,
+            member,
+            original,
+            project,
+            decision,
+            embedding=request.scope.get("embedding_body"),
+            audio_upload=request.scope.get("audio_upload"),
+        )
+        if isinstance(prepared, Response):
+            return prepared
+        admitted = await self._admit_prepared(
+            call,
+            request,
+            project,
+            source_name,
+            member,
+            original,
+            prepared,
+            decision=decision,
+            external_search=external_search,
         )
         if isinstance(admitted, Response):
             return admitted
@@ -515,7 +566,7 @@ class ProviderDispatch:
                 None if external_search else prepared,
                 image_blocks,
             )
-        assert outgoing_headers is not None
+        outgoing_headers = require_headers(outgoing_headers)
         return await call.http(
             prepared.payload(data, external_search=external_search),
             url=prepared.url,

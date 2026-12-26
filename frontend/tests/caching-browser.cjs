@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
-const { chromium } = require("playwright");
+const { chromium, expect } = require("@playwright/test");
 const { choose } = require("./combobox.cjs");
 const checkPageSpacing = require("./page-spacing.cjs");
 
@@ -61,6 +61,28 @@ async function run({ origin, workspace, cookies, token }) {
     const d = page.getByRole("dialog");
     await by("button", action, d).click();
     await d.waitFor({ state: "hidden" });
+  }
+  // Responses are published after the final downstream write. An immediate
+  // repeat can still join the first request, so wait until reuse is observable.
+  async function waitForEntries(id, count) {
+    await expect
+      .poll(
+        async () => {
+          const state = await context.request.get(
+            origin + "/api/workspace/caching",
+            {
+              headers: { "X-Workspace-ID": workspace },
+            },
+          );
+          assert.equal(state.status(), 200);
+          const info = (await state.json()).connections.find(
+            (c) => c.id === id,
+          );
+          return info.usage.entries;
+        },
+        { timeout: 8000, message: "Published responses in the selected cache" },
+      )
+      .toBe(count);
   }
   async function chat(expected, content = "Browser test") {
     const reply = await context.request.post(origin + "/v1/chat/completions", {
@@ -182,6 +204,7 @@ async function run({ origin, workspace, cookies, token }) {
     await page.setViewportSize({ width: 390, height: 900 });
     await saveAlias();
     await chat("MISS");
+    await waitForEntries(id, 1);
     await chat("HIT");
     await page.goto(home);
     await text("50%");
@@ -235,12 +258,14 @@ async function run({ origin, workspace, cookies, token }) {
       return response.request().postDataJSON().request;
     }
     const first = await turn(1, "MISS", firstPrompt);
+    await waitForEntries(id, 2);
     assert.deepEqual(await turn(2, "HIT", firstPrompt), first);
     await snap("playground");
     const next = await turn(3, "MISS", "Use the revised document");
     assert.equal(next.messages.length, 3);
     const again = await turn(4, "MISS", firstPrompt);
     assert.equal(again.messages.length, 5);
+    await waitForEntries(id, 4);
     assert.deepEqual(await turn(5, "HIT", firstPrompt), again);
     await page.reload();
     await text("Turn 5 of 5");
@@ -270,11 +295,7 @@ async function run({ origin, workspace, cookies, token }) {
     const edited = await turn(10, "MISS");
     assert.equal(edited.messages.length, 5);
     assert.equal(edited.temperature, 0.3);
-    const state = await context.request.get(origin + "/api/workspace/caching", {
-      headers: { "X-Workspace-ID": workspace },
-    });
-    const info = (await state.json()).connections.find((c) => c.id === id);
-    assert.equal(info.usage.entries, 6);
+    await waitForEntries(id, 6);
     const viewed = [];
     page.on("request", (r) => {
       if (/\/entries\/[a-f0-9]{32}$/.test(r.url())) viewed.push(r.url());
@@ -313,6 +334,7 @@ async function run({ origin, workspace, cookies, token }) {
     await text("Turn 1 of 10");
 
     for (let i = 0; i < 5; i++) await chat("MISS", "More results " + i);
+    await waitForEntries(id, 11);
     await page.goto(connection);
     await text("1–10 of 11");
     await button("Next page").click();

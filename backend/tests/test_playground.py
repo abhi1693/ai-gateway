@@ -513,3 +513,41 @@ async def test_playground_responses(storage, mode):
         else:
             assert saved["status"] == "completed", saved
             assert saved["response"]["output"][0]["content"][0]["text"] == "Hi"
+
+
+def test_discovery_rejects_ambiguous_purpose_and_invalid_speech_target(storage):
+    def unexpected(request):
+        pytest.fail("Invalid discovery input must not reach the provider")
+
+    with signed_in(storage, handler=unexpected) as (client, token):
+        formats = client.get(
+            ROOT + "/targets", params={**token, "speech": True, "video": True}
+        )
+        assert formats.status_code == 400
+        assert formats.json()["detail"] == "Choose one output format."
+        for target in ("../m", "first/./m"):
+            result = client.get(
+                ROOT + "/speech/capabilities", params={**token, "target": target}
+            )
+            assert result.status_code == 400
+            assert result.json()["detail"] == "Invalid target."
+
+
+def test_playground_without_inference_rejects_discovery_and_execution(storage):
+    provider = IdP()
+    app = workspace_app(
+        storage,
+        Login(issuer=ISSUER, origin=ORIGIN, client_id="client"),
+        httpx.MockTransport(provider),
+    )
+    with TestClient(app, base_url=ORIGIN, follow_redirects=False) as client:
+        assert provider.login(client, "owner", register=True).status_code == 303
+        info = client.get("/api/workspace").json()
+        client.headers.update({"origin": ORIGIN, "X-CSRF-Token": info["csrf_token"]})
+        scope = {"revision": info["revision"], "token_id": "missing"}
+        for result in (
+            client.get(ROOT + "/targets", params=scope),
+            client.post(SEND, json=submission(scope)),
+        ):
+            assert result.status_code == 503
+            assert result.json()["detail"] == "Inference unavailable"

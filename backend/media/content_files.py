@@ -191,7 +191,7 @@ def read_url(url: object, expected: str | None = None) -> tuple[str, str]:
 
 
 def size_of(value: object) -> int:
-    if not isinstance(value, str) or not value or not value.isascii():
+    if not isinstance(value, str) or not value.isascii():
         raise FileProblem("invalid_attachment")
     if len(value) > ((WIRE_LIMIT + 2) // 3) * 4:
         raise FileProblem("file_too_large")

@@ -101,52 +101,52 @@ class ProviderCall:
             self.run.report["requested"] if self.run and self.run.alias else self.model
         )
 
+    def _reject_output(self, status: int, code: str) -> Response:
+        if self.meter:
+            self.meter.observation.status = status
+            self.meter.observation.success = False
+        return failure(status, code)
+
+    async def _observe_result(self, body: Payload, meter: Meter) -> None:
+        observation = meter.observation
+        choices = body.get("choices") or []
+        message = (choices[0].get("message") or {}) if choices else {}
+        observation.images = max(observation.images, len(message.get("images") or []))
+        observation.reported_model = body.get("model")
+        observation.completed(message.get("content"))
+        # Unbuffered inline traces are attached before the stack closes.
+        # Other responses measure during settlement or local validation.
+        if (
+            self.run
+            and self.run.trace
+            and not self.run.buffered
+            and observation.structured
+        ):
+            await compute(observation.check_output)
+
     async def result(
         self, body: dict[str, Any], size: int = 0, *, checked_media: bool = False
     ) -> Response:
         if self.run and self.run.alias and failover.empty(body):
-            assert self.meter is not None
-            self.meter.observation.failure = "empty_response"
-            self.meter.observation.status = 502
-            return failure(502, "invalid_provider_response")
+            if self.meter:
+                self.meter.observation.failure = "empty_response"
+            return self._reject_output(502, "invalid_provider_response")
         body.update(searxng.evidence(self.meter))
         if self.blocked_image and any(
             (choice.get("message") or {}).get("images")
             for choice in body.get("choices", [])
         ):
-            if self.meter:
-                self.meter.observation.status = 403
-                self.meter.observation.success = False
-            return failure(403, self.blocked_image)
+            return self._reject_output(403, self.blocked_image)
         try:
             size += await content_files.finish(
                 body, self.delivery, checked_media=checked_media
             )
         except content_files.FileProblem as exc:
-            if self.meter:
-                self.meter.observation.status = 502
-                self.meter.observation.success = False
-            return failure(502, content_files.problem_code(exc))
+            return self._reject_output(502, content_files.problem_code(exc))
         if self.native:
             translated = native_output.translate(body, self.native, self.public_model)
         if self.meter:
-            observation = self.meter.observation
-            choices = body.get("choices") or []
-            message = (choices[0].get("message") or {}) if choices else {}
-            observation.images = max(
-                observation.images, len(message.get("images") or [])
-            )
-            observation.reported_model = body.get("model")
-            observation.completed(message.get("content"))
-            # Unbuffered inline traces are attached before the stack closes.
-            # Other responses measure during settlement or local validation.
-            if (
-                self.run
-                and self.run.trace
-                and not self.run.buffered
-                and observation.structured
-            ):
-                await compute(observation.check_output)
+            await self._observe_result(body, self.meter)
         if self.native:
             return await native_output.deliver(
                 translated,
@@ -199,6 +199,11 @@ class ProviderCall:
         self.meter.connection = account.name
         return prepared
 
+    def _include_usage(self, data: Payload) -> bool:
+        return bool(self.native) or data.get("stream_options") == {
+            "include_usage": True
+        }
+
     async def codex(
         self,
         data: dict[str, Any],
@@ -232,9 +237,7 @@ class ProviderCall:
             if meter:
                 meter.observation.token()
             if data.get("stream"):
-                include = bool(self.native) or data.get("stream_options") == {
-                    "include_usage": True
-                }
+                include = self._include_usage(data)
                 return self.stream(
                     codex_chat.stream(
                         first,
@@ -374,7 +377,8 @@ class ProviderCall:
         self, client: httpx.AsyncClient, headers: dict[str, str], data: Payload
     ) -> Response:
         meter = self.meter
-        assert meter is not None
+        if meter is None:
+            return failure(503, "configuration_unavailable")
         try:
             body = await openai_batch.generate(client, headers, meter, data)
         except openai_batch.BatchError as exc:
@@ -441,6 +445,64 @@ class ProviderCall:
         answer = _completion(metadata(self.model), message, usage)
         return await self.result(answer, size, checked_media=True)
 
+    async def _post_options(
+        self,
+        protocol: str,
+        provider: "Provider | None",
+        data: Payload,
+        headers: dict[str, str],
+    ) -> Payload:
+        if protocol == "transcription":
+            if (
+                provider is None
+                or self.transcription_adapter is None
+                or self.audio_upload is None
+            ):
+                raise ValueError("Missing transcription adapter or audio upload")
+            return await compute(
+                self.transcription_adapter.transcription_options,
+                provider,
+                data,
+                self.audio_upload,
+                headers,
+            )
+        payload = await compute(
+            json.dumps,
+            data,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        return {
+            "content": payload.encode(),
+            "headers": {**headers, "Content-Type": "application/json"},
+        }
+
+    def _connect_error(
+        self, exc: httpx.HTTPError, image: str | None, video: str | None
+    ) -> Response:
+        meter = self.meter
+        status = 504 if isinstance(exc, httpx.TimeoutException) else 502
+        if meter:
+            meter.observation.status = status
+            meter.observation.failure = "connection_error"
+            if not (image or video or (self.run and self.run.batch)):
+                meter.sent = False
+        return failure(
+            status, "provider_timeout" if status == 504 else "provider_unavailable"
+        )
+
+    def _invalid_response(self, exc: Exception) -> Response:
+        meter = self.meter
+        if meter:
+            meter.observation.status = 502
+            meter.observation.failure = meter.observation.failure or (
+                "interrupted"
+                if isinstance(exc, httpx.HTTPError)
+                else "invalid_response"
+            )
+        return failure(502, "invalid_provider_response")
+
     async def _send_http(
         self,
         data: Payload,
@@ -483,34 +545,7 @@ class ProviderCall:
             if video:
                 return await self._video(client, headers, data, video)
             async with asyncio.timeout(310 if image else 120):
-                if protocol == "transcription":
-                    if (
-                        provider is None
-                        or self.transcription_adapter is None
-                        or self.audio_upload is None
-                    ):
-                        raise ValueError(
-                            "Missing transcription adapter or audio upload"
-                        )
-                    options = await compute(
-                        self.transcription_adapter.transcription_options,
-                        provider,
-                        data,
-                        self.audio_upload,
-                        headers,
-                    )
-                else:
-                    payload = await compute(
-                        json.dumps,
-                        data,
-                        ensure_ascii=False,
-                        allow_nan=False,
-                        separators=(",", ":"),
-                    )
-                    options = {
-                        "content": payload.encode(),
-                        "headers": {**headers, "Content-Type": "application/json"},
-                    }
+                options = await self._post_options(protocol, provider, data, headers)
                 if meter:
                     meter.dispatch()
                 upstream = await stack.enter_async_context(
@@ -531,15 +566,7 @@ class ProviderCall:
                     openai,
                 )
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
-            status = 504 if isinstance(exc, httpx.TimeoutException) else 502
-            if meter:
-                meter.observation.status = status
-                meter.observation.failure = "connection_error"
-                if not (image or video or (self.run and self.run.batch)):
-                    meter.sent = False
-            return failure(
-                status, "provider_timeout" if status == 504 else "provider_unavailable"
-            )
+            return self._connect_error(exc, image, video)
         except (httpx.TimeoutException, TimeoutError):
             if meter:
                 meter.observation.status = 504
@@ -552,27 +579,12 @@ class ProviderCall:
             OverflowError,
             TypeError,
         ) as exc:
-            if meter:
-                meter.observation.status = 502
-                meter.observation.failure = meter.observation.failure or (
-                    "interrupted"
-                    if isinstance(exc, httpx.HTTPError)
-                    else "invalid_response"
-                )
-            return failure(502, "invalid_provider_response")
+            return self._invalid_response(exc)
 
-    async def receive(
-        self,
-        upstream: httpx.Response,
-        data: Payload,
-        decision: bool,
-        protocol: str,
-        include_usage: bool,
-        hide_usage: bool,
-        image: str | None,
-        openai: bool,
-    ) -> Response:
-        model, meter, stack = self.model, self.meter, self.stack
+    async def _response_type(
+        self, upstream: httpx.Response, openai: bool
+    ) -> str | Response:
+        model, meter = self.model, self.meter
         status = upstream.status_code
         if not 100 <= status <= 599:
             return failure(502, "invalid_provider_response")
@@ -589,7 +601,9 @@ class ProviderCall:
             meter.sent = True
         if upstream.headers.get("content-encoding", "identity") != "identity":
             return failure(502, "unexpected_encoding")
-        mime = upstream.headers.get("content-type", "").split(";")[0].strip().lower()
+        mime: str = (
+            upstream.headers.get("content-type", "").split(";")[0].strip().lower()
+        )
         if meter and not mime:
             # An empty HTTP 200 often has no Content-Type at all.
             meter.observation.failure = (
@@ -598,6 +612,12 @@ class ProviderCall:
                 else "empty_response"
             )
             raise ValueError
+        return mime
+
+    async def _specialist(
+        self, upstream: httpx.Response, protocol: str, data: Payload, mime: str
+    ) -> Response | None:
+        model, meter, stack = self.model, self.meter, self.stack
         if protocol == "moderation":
             return await scoring.receive(
                 upstream, mime, data, self, moderation.normalize
@@ -629,14 +649,55 @@ class ProviderCall:
                 message.get("content") or ""
             )
             return await self.result(result, size, checked_media=True)
-        if protocol == "messages" and data.get("stream") and mime == EVENT_STREAM_TYPE:
+        return None
+
+    async def receive(
+        self,
+        upstream: httpx.Response,
+        data: Payload,
+        decision: bool,
+        protocol: str,
+        include_usage: bool,
+        hide_usage: bool,
+        image: str | None,
+        openai: bool,
+    ) -> Response:
+        mime = await self._response_type(upstream, openai)
+        if isinstance(mime, Response):
+            return mime
+        special = await self._specialist(upstream, protocol, data, mime)
+        if special is not None:
+            return special
+        if mime == EVENT_STREAM_TYPE and (
+            protocol == "responses" or data.get("stream")
+        ):
+            return await self._receive_events(
+                upstream, data, protocol, include_usage, hide_usage, openai
+            )
+        if mime != "application/json":
+            return self._invalid_type(bool(data.get("stream")))
+        return await self._receive_json(
+            upstream, data, decision, protocol, image, openai
+        )
+
+    async def _receive_events(
+        self,
+        upstream: httpx.Response,
+        data: Payload,
+        protocol: str,
+        include_usage: bool,
+        hide_usage: bool,
+        openai: bool,
+    ) -> Response:
+        model, meter, stack = self.model, self.meter, self.stack
+        if protocol == "messages":
             return self.stream(
                 claude_output.stream(
                     upstream, data, self.public_model, meter, include_usage
                 ),
                 stack,
             )
-        if protocol == "responses" and mime == EVENT_STREAM_TYPE:
+        if protocol == "responses":
             if data.get("stream"):
                 return self.stream(
                     grok_responses.stream(
@@ -653,31 +714,23 @@ class ProviderCall:
             return await self.result(
                 result, len(result["choices"][0]["message"]["content"] or "")
             )
-        if data.get("stream") and mime == EVENT_STREAM_TYPE:
-            return self.stream(
-                events(
-                    upstream,
-                    model,
-                    meter,
-                    hide_usage,
-                    alias=self.public_model if self.run and self.run.alias else None,
-                    translated=bool(self.native and self.native.translated),
-                ),
-                stack,
-            )
-        if mime != "application/json":
-            if meter:
-                meter.observation.failure = "invalid_response"
-            return failure(
-                502,
-                (
-                    "invalid_provider_stream"
-                    if data.get("stream")
-                    else "invalid_provider_response"
-                ),
-            )
-        return await self._receive_json(
-            upstream, data, decision, protocol, image, openai
+        return self.stream(
+            events(
+                upstream,
+                model,
+                meter,
+                hide_usage,
+                alias=self.public_model if self.run and self.run.alias else None,
+                translated=bool(self.native and self.native.translated),
+            ),
+            stack,
+        )
+
+    def _invalid_type(self, streaming: bool) -> Response:
+        if self.meter:
+            self.meter.observation.failure = "invalid_response"
+        return failure(
+            502, "invalid_provider_stream" if streaming else "invalid_provider_response"
         )
 
     async def _http_error(self, upstream: httpx.Response, openai: bool) -> Response:
@@ -711,6 +764,27 @@ class ProviderCall:
             provider_error=detail,
         )
 
+    def _json_failure(
+        self, body: object, *, chat: bool, streaming: bool
+    ) -> Response | None:
+        meter = self.meter
+        if meter and isinstance(body, dict):
+            if body.get("error"):
+                failover.in_band(meter, body)
+                status = meter.observation.status
+                return failure(
+                    status if status in (400, 422, 429, 504) else 502, "upstream_error"
+                )
+            if chat and failover.empty(body):
+                meter.observation.failure = "empty_response"
+        # A provider may send a JSON error instead of the requested event
+        # stream. Classify it above, but never substitute JSON for an answer.
+        if streaming:
+            if meter and not meter.observation.failure:
+                meter.observation.failure = "invalid_response"
+            return failure(502, "invalid_provider_stream")
+        return None
+
     async def _receive_json(
         self,
         upstream: httpx.Response,
@@ -739,21 +813,13 @@ class ProviderCall:
                 raise ValueError from exc
             return await self.result(result, len(raw))
         usage = capture_usage(body, meter)
-        if meter and isinstance(body, dict):
-            if body.get("error"):
-                failover.in_band(meter, body)
-                status = meter.observation.status
-                return failure(
-                    status if status in (400, 422, 429, 504) else 502, "upstream_error"
-                )
-            if not (decision or image or responses) and failover.empty(body):
-                meter.observation.failure = "empty_response"
-        # A provider may send a JSON error instead of the requested event
-        # stream. Classify it above, but never substitute JSON for an answer.
-        if data.get("stream"):
-            if meter and not meter.observation.failure:
-                meter.observation.failure = "invalid_response"
-            return failure(502, "invalid_provider_stream")
+        error = self._json_failure(
+            body,
+            chat=not (decision or image or responses),
+            streaming=bool(data.get("stream")),
+        )
+        if error is not None:
+            return error
         if image:
             return await self._image_result(image, body, data, usage, len(raw))
         if decision:
@@ -774,7 +840,6 @@ class ProviderCall:
     async def _image_result(
         self, image: str, body: object, data: Payload, usage: Payload, size: int
     ) -> Response:
-        meter = self.meter
         try:
             picture = await image_generation.checked_result(
                 body,
@@ -783,8 +848,5 @@ class ProviderCall:
                 preserve=self.delivery.preserve if self.delivery else None,
             )
         except content_files.FileProblem as exc:
-            if meter:
-                meter.observation.status = 502
-                meter.observation.success = False
-            return failure(502, content_files.problem_code(exc))
+            return self._reject_output(502, content_files.problem_code(exc))
         return await self._media_result("images", picture, usage, size)

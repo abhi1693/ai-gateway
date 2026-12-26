@@ -154,9 +154,9 @@ export function TokenContent({
         ]}
       />
     );
-  const t = data.tokens.find((n) => n.id === recordId());
-  if (view !== "add" && !t) return <Missing href="/tokens" />;
-  if (view === "add" || view === "edit")
+  const t =
+    view === "add" ? undefined : data.tokens.find((n) => n.id === recordId());
+  if (view === "add" || (view === "edit" && t))
     return (
       <TokenEditor
         token={t}
@@ -198,7 +198,7 @@ export function TokenContent({
           ["Inference requests", t.requests.toLocaleString()],
           ["Requests per minute", p.rpm ?? "Project rate"],
           [
-            "Tokens this " + p.period,
+            "Tokens this " + (p.period ?? "month"),
             t.used.toLocaleString() +
               (p.budget ? " / " + p.budget.toLocaleString() : ""),
           ],

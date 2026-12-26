@@ -1,4 +1,5 @@
 import base64
+import json
 from unittest.mock import AsyncMock
 
 import httpx
@@ -158,6 +159,12 @@ async def test_video(storage, monkeypatch, service, model):
         assert (await c.delete(queued.headers["location"])).json()[
             "status"
         ] == "cancelled"
+        running = await c.post(PATH, json=body)
+        claimed = await job_store.claim(storage)
+        assert claimed.id == running.json()["id"].removeprefix("video_")
+        cancelled = await c.delete(running.headers["location"])
+        assert cancelled.status_code == 202
+        assert cancelled.json()["status"] == "cancelling"
         other = await c.post(
             "/v1/jobs",
             json={
@@ -169,3 +176,71 @@ async def test_video(storage, monkeypatch, service, model):
             await c.delete(PATH + "/video_" + other.json()["id"])
         ).status_code == 404
         assert (await c.get(other.headers["location"])).json()["status"] == "queued"
+
+
+async def test_video_queue_rejects_invalid_ids_content_variants_and_shutdown(storage):
+    await configure(storage, "openai")
+    router = Router(
+        storage,
+        transport=httpx.MockTransport(
+            lambda _: pytest.fail("unexpected provider request")
+        ),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
+    ) as client:
+        missing = await client.get(PATH + "/unknown")
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "video_not_found"
+        variant = await client.get(
+            PATH + "/video_" + "a" * 32 + "/content?variant=thumbnail"
+        )
+        assert variant.status_code == 400
+        assert variant.json()["error"]["code"] == "invalid_video_request"
+        router.jobs.stop()
+        rejected = await client.post(PATH, json={"model": "a/m", "prompt": "test"})
+        assert rejected.status_code == 503
+        assert rejected.json()["error"]["code"] == "job_queue_stopping"
+        assert await job_store.claim(storage) is None
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "code"),
+    [
+        (TimeoutError(), 408, "request_timeout"),
+        (OverflowError(), 413, "request_too_large"),
+        (content_files.FileProblem("invalid_attachment"), 400, "invalid_attachment"),
+    ],
+)
+async def test_video_upload_errors_do_not_queue_work(
+    storage, monkeypatch, failure, status, code
+):
+    await configure(storage, "openai")
+    router = Router(
+        storage,
+        transport=httpx.MockTransport(
+            lambda _: pytest.fail("unexpected provider request")
+        ),
+    )
+    monkeypatch.setattr(videos.uploads, "multipart", AsyncMock(side_effect=failure))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
+    ) as client:
+        response = await client.post(PATH, files={"prompt": (None, "test")})
+        assert response.status_code == status
+        assert response.json()["error"]["code"] == code
+    assert await job_store.claim(storage) is None
+
+
+@pytest.mark.parametrize(
+    "url", ["https://provider.example/clip.mp4", "data:video/mp4;base64,"]
+)
+def test_stored_video_requires_an_inline_nonempty_mp4(storage, url):
+    job = videos.Job(
+        id="a" * 32, owner="owner", token_id="token", scope="public", dedupe="job"
+    )
+    video = {"video_url": {"url": url}}
+    data = json.dumps({"choices": [{"message": {"videos": [video]}}]}).encode()
+    encrypted = job_store.encrypt(job, "response", data)
+    with pytest.raises(ValueError):
+        videos.mp4(job, encrypted)

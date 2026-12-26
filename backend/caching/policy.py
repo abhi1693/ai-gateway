@@ -52,6 +52,38 @@ class Effective:
     ttl_seconds: int
     connection_id: str
 
+    def restrict(self, children: Iterable[CachePolicy], ttl: int | None) -> "Effective":
+        """Child routes and per-request limits may only narrow the selected policy."""
+        reuse, hint, writes = self.response, self.prompt, self.writes
+        mode, lifetime = self.mode, self.ttl_seconds
+        for child in children:
+            if child.response.policy == "off" or child.response.connection_id not in (
+                None,
+                self.connection_id,
+            ):
+                reuse = False
+            if child.response.mode == "deduplicate":
+                mode = "deduplicate"
+            lifetime = min(lifetime, child.response.ttl_seconds or lifetime)
+            if child.prompt.policy == "off":
+                hint = False
+            if child.prompt.allow_explicit_writes is False:
+                writes = False
+        return Effective(
+            reuse,
+            hint,
+            hint and writes,
+            mode,
+            min(lifetime, ttl or lifetime),
+            self.connection_id,
+        )
+
+
+def _enabled(default: Policy, override: Override) -> bool:
+    return default != "off" and (
+        override == "on" or (override == "inherit" and default == "on")
+    )
+
 
 def resolve(
     operator: CacheSettings,
@@ -70,14 +102,8 @@ def resolve(
         operator.response_cache_policy, account.response, workspace.response
     )
     prompt = inherited(operator.prompt_cache_policy, account.prompt, workspace.prompt)
-    reuse = response != "off" and (
-        entry.response.policy == "on"
-        or (entry.response.policy == "inherit" and response == "on")
-    )
-    hint = prompt != "off" and (
-        entry.prompt.policy == "on"
-        or (entry.prompt.policy == "inherit" and prompt == "on")
-    )
+    reuse = _enabled(response, entry.response.policy)
+    hint = _enabled(prompt, entry.prompt.policy)
     writes = entry.prompt.allow_explicit_writes is True
     mode = (
         entry.response.mode
@@ -92,24 +118,5 @@ def resolve(
         or operator.response_cache_ttl_seconds
     )
     connection_id = entry.response.connection_id or connection_id
-    for child in children:
-        if child.response.policy == "off" or child.response.connection_id not in (
-            None,
-            connection_id,
-        ):
-            reuse = False
-        if child.response.mode == "deduplicate":
-            mode = "deduplicate"
-        lifetime = min(lifetime, child.response.ttl_seconds or lifetime)
-        if child.prompt.policy == "off":
-            hint = False
-        if child.prompt.allow_explicit_writes is False:
-            writes = False
-    return Effective(
-        reuse,
-        hint,
-        hint and writes,
-        mode,
-        min(lifetime, ttl or lifetime),
-        connection_id,
-    )
+    base = Effective(reuse, hint, hint and writes, mode, lifetime, connection_id)
+    return base.restrict(children, ttl)

@@ -274,6 +274,47 @@ class Gemini(Definition):
             pass
 
 
+async def _google_page(
+    client: httpx.AsyncClient, provider: Provider, params: dict[str, int | str]
+) -> Payload:
+    auth = client.headers.get("authorization", "")
+    request = client.build_request(
+        "GET",
+        provider.base_url.rstrip("/").removesuffix(OPENAI_SUFFIX) + "/models",
+        params=params,
+    )
+    if not provider.oauth and auth.startswith("Bearer "):
+        del request.headers["authorization"]
+        request.headers["x-goog-api-key"] = auth[7:]
+    response = await client.send(request, stream=True)
+    try:
+        response.raise_for_status()
+        body = await decode(b"".join([c async for c in bounded(response)]))
+    finally:
+        await response.aclose()
+    if not isinstance(body, dict):
+        raise TypeError
+    return body
+
+
+def _record_limits(
+    row: Payload, models: dict[str, str], facts: FactMap, vectors: set[str] | None
+) -> None:
+    name = model_id(row["name"])
+    if name not in models:
+        name = name.removeprefix(MODEL_PREFIX)
+    if name not in models:
+        return
+    if vectors is not None and "embedContent" in row.get(
+        "supportedGenerationMethods", ()
+    ):
+        vectors.add(name)
+    for key, field in (("input", "inputTokenLimit"), ("output", "outputTokenLimit")):
+        value = row.get(field)
+        if type(value) is int and 0 < value <= 10**10:
+            facts.setdefault(name, {})[key] = value
+
+
 async def _google_limits(
     client: httpx.AsyncClient,
     provider: Provider,
@@ -284,39 +325,11 @@ async def _google_limits(
     # The compatibility catalog owns availability. Only enrich its exact resource
     # names on Google's own host, never a user-supplied compatible destination.
     params: dict[str, int | str] = {"pageSize": 1000}
-    auth = client.headers.get("authorization", "")
     async with asyncio.timeout(5):
         for _ in range(10):
-            request = client.build_request(
-                "GET",
-                provider.base_url.rstrip("/").removesuffix(OPENAI_SUFFIX) + "/models",
-                params=params,
-            )
-            if not provider.oauth and auth.startswith("Bearer "):
-                del request.headers["authorization"]
-                request.headers["x-goog-api-key"] = auth[7:]
-            response = await client.send(request, stream=True)
-            try:
-                response.raise_for_status()
-                body = await decode(b"".join([c async for c in bounded(response)]))
-            finally:
-                await response.aclose()
+            body = await _google_page(client, provider, params)
             for row in body["models"]:
-                name = model_id(row["name"])
-                if name not in models:
-                    name = name.removeprefix(MODEL_PREFIX)
-                if name in models:
-                    if vectors is not None and "embedContent" in row.get(
-                        "supportedGenerationMethods", ()
-                    ):
-                        vectors.add(name)
-                    for key, field in (
-                        ("input", "inputTokenLimit"),
-                        ("output", "outputTokenLimit"),
-                    ):
-                        value = row.get(field)
-                        if type(value) is int and 0 < value <= 10**10:
-                            facts.setdefault(name, {})[key] = value
+                _record_limits(row, models, facts, vectors)
             token = body.get("nextPageToken")
             if not isinstance(token, str) or not token or len(token) > 2048:
                 return

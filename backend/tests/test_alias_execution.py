@@ -744,7 +744,9 @@ def test_alias_budget_distinguishes_missing_usage_from_zero():
 
 async def test_deadline_cancels_and_accounts_before_output(storage):
     await seed(storage, Policy(budget=100))
-    await update_alias(storage, deadline_ms=350)
+    # Discovery and admission share this deadline. Let them complete even on a
+    # cold runner so cancellation happens during the blocked provider request.
+    await update_alias(storage, deadline_ms=2000)
     stopped = asyncio.Event()
 
     async def upstream(req):

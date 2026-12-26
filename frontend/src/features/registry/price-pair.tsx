@@ -3,25 +3,23 @@
 import type { MatchingOffer } from "./filters";
 import { distinct, textRate, usd, units } from "./format";
 
+function tokenPrice(offer: MatchingOffer) {
+  const input = textRate(offer, "input");
+  if (!input) return;
+  const output = textRate(offer, "output");
+  return {
+    amount: usd(input.usd) + (output ? " / " + usd(output.usd) : ""),
+    unit: output ? "in / out per 1M tokens" : "per 1M input tokens",
+  };
+}
+
 function rate(o: MatchingOffer) {
   if (!o.matches.some((p) => p.operation === o.facts.operation)) return;
   const { operation, prices = [] } = o.facts;
   if (!prices.length) return;
-  if (
-    operation === "chat" ||
-    operation === "embedding" ||
-    operation === "decision"
-  ) {
-    const input = textRate(o, "input"),
-      output = textRate(o, "output");
-    if (input)
-      return {
-        amount:
-          usd(input.usd) +
-          (output ? " / " + usd(output.usd) : "") +
-          (input.variable || output?.variable ? "*" : ""),
-        unit: output ? "in / out per 1M tokens" : "per 1M input tokens",
-      };
+  if (["chat", "embedding", "decision"].includes(operation)) {
+    const rate = tokenPrice(o);
+    if (rate) return rate;
   }
   const primary =
     prices.find(

@@ -4,6 +4,7 @@ import base64
 import csv
 import io
 import json
+import runpy
 import zipfile
 from unittest.mock import Mock
 
@@ -17,7 +18,7 @@ def encoded(raw):
     return base64.b64encode(raw).decode("ascii")
 
 
-def invoke(monkeypatch, **request):
+def invoke(monkeypatch, *, script=False, **request):
     # Resource limits apply to the child process only. Never lower pytest's limits.
     output = io.StringIO()
     limits = Mock()
@@ -25,7 +26,10 @@ def invoke(monkeypatch, **request):
         patch.setattr(worker.resource, "setrlimit", limits)
         patch.setattr(worker.sys, "stdin", io.StringIO(json.dumps(request)))
         patch.setattr(worker.sys, "stdout", output)
-        worker.main()
+        if script:
+            runpy.run_path(worker.__file__, run_name="__main__")
+        else:
+            worker.main()
     limits.assert_any_call(worker.resource.RLIMIT_FSIZE, (0, 0))
     return json.loads(output.getvalue())
 
@@ -33,7 +37,7 @@ def invoke(monkeypatch, **request):
 @pytest.mark.parametrize("ext", ["txt", "md", "docx", "pdf"])
 def test_unicode_document_round_trip(monkeypatch, ext):
     text = "# Résumé\n\n- **First** item\n- Second item\n\nA & B"
-    result = invoke(monkeypatch, op="export", format=ext, text=text)
+    result = invoke(monkeypatch, script=True, op="export", format=ext, text=text)
     extracted = invoke(monkeypatch, op="extract", files=[[ext, result["data"]]])
     [body] = extracted["parts"]
     assert "Résumé" in body

@@ -7,7 +7,6 @@ import { duration } from "@/lib/quota";
 import {
   getGetProviderUsageQueryOptions,
   setSubscriptionBudget,
-  type UsageWindow,
 } from "@/lib/api/generated";
 import { poll } from "@/lib/api/polling";
 import { Button, Form, Input } from "@/ui/atoms";
@@ -15,24 +14,13 @@ import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import type { Scope } from "@/features/costs/shared";
 
+import {
+  editedLimits,
+  usage,
+  type Subscription,
+  type WindowBudget,
+} from "./subscription-limits";
 import { modes, resetDate } from "./policy";
-
-export type Subscription = {
-  name: string;
-  title: string;
-  url: string;
-  caps: Record<string, number>;
-  tracking: Record<string, number>;
-};
-export type WindowBudget = {
-  subscription: Subscription;
-  minutes: string;
-  description: string;
-  limit: number;
-  mode: keyof typeof modes;
-  used?: number;
-  reset?: number;
-};
 
 export function subscriptionAccounts(ctx: Scope): Subscription[] {
   const data = ctx.data;
@@ -84,27 +72,6 @@ export function useSubscriptions(ctx: Scope, selected?: string) {
     }));
   });
   return { subscriptions, rows, reports };
-}
-
-function usage(windows: UsageWindow[] | undefined, minutes: string) {
-  const matches = windows?.filter((w) => String(w.minutes) === minutes);
-  if (
-    !matches?.length ||
-    matches.some(
-      (w) =>
-        w.used_percent == null ||
-        (w.resets_at != null && w.resets_at <= Date.now() / 1000),
-    )
-  )
-    return {};
-  const highest = matches.reduce(
-    (a, b) => (Number(a.used_percent) >= Number(b.used_percent) ? a : b),
-    matches[0],
-  );
-  return {
-    used: highest.used_percent ?? undefined,
-    reset: highest.resets_at ?? undefined,
-  };
 }
 
 export function changeWindow(
@@ -180,42 +147,21 @@ export function SubscriptionForm({
     <Form
       key={name}
       onSubmit={async (values) => {
-        const limits: Record<string, number> = {};
-        const tracking: Record<string, number> = {};
-        for (const key of periods) {
-          const value = values.get(key);
-          if (value) {
-            const target =
-              values.get("policy-" + key) === "enforce" ? limits : tracking;
-            target[key] = Number(value);
-          }
-        }
-        const next = { ...tracking, ...limits };
-        if (!Object.keys(caps).length && !Object.keys(next).length) {
-          setError("Enter at least one limit.");
-          return;
-        }
-        const changes = new Set<string>();
-        for (const key of periods) {
-          if (!(key in next)) {
-            if (key in caps) changes.add("deleted");
-          } else if (!(key in caps)) changes.add("created");
-          else if (
-            next[key] !== caps[key] ||
-            Object.hasOwn(tracking, key) !==
-              Object.hasOwn(subscription.tracking, key)
-          )
-            changes.add("updated");
-        }
+        const { enforced, tracked, changes } = editedLimits(
+          values,
+          periods,
+          subscription,
+        );
         if (!changes.size) {
-          close();
+          if (Object.keys(caps).length) close();
+          else setError("Enter at least one limit.");
           return;
         }
         const message = await saveLimits(
           ctx,
           name,
-          limits,
-          tracking,
+          enforced,
+          tracked,
           changes.size === 1
             ? "Budget " + [...changes][0] + "."
             : "Budget changes saved.",

@@ -7,7 +7,7 @@ import time
 from collections import defaultdict
 from collections.abc import Mapping
 from copy import deepcopy
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, overload
 
 from api import queue_pages
 from concurrency.async_work import LARGE, compute, json_response
@@ -76,7 +76,6 @@ async def save(
         return response
     try:
         body = await persist(meter, row, snapshot, bytes(response.body))
-        assert body is not None
     except HTTPException as exc:
         return failure(exc.status_code, exc.detail)
     except SQLAlchemyError:
@@ -85,6 +84,18 @@ async def save(
     response.headers["content-length"] = str(len(body))
     response.headers.update(store.PRIVATE)
     return response
+
+
+@overload
+async def persist(
+    meter: "Meter", row: Record, snapshot: Snapshot, body: bytes
+) -> bytes: ...
+
+
+@overload
+async def persist(
+    meter: "Meter", row: Record, snapshot: Snapshot, body: Payload
+) -> None: ...
 
 
 async def persist(

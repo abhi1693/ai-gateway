@@ -82,15 +82,16 @@ def modalities(row: Metadata, kind: str) -> tuple[str, ...] | None:
             continue
         for key in (kind + "_modalities", kind + "Modalities", kind):
             values = source.get(key)
-            if isinstance(values, list):
-                values = [v.get("type") if isinstance(v, dict) else v for v in values]
-                modes = tuple(
-                    mode
-                    for mode in ("text", "image", "audio", "video", "file")
-                    if mode in values
-                )
-                if modes:
-                    return modes
+            if not isinstance(values, list):
+                continue
+            values = [v.get("type") if isinstance(v, dict) else v for v in values]
+            modes = tuple(
+                mode
+                for mode in ("text", "image", "audio", "video", "file")
+                if mode in values
+            )
+            if modes:
+                return modes
     return None
 
 
@@ -249,47 +250,55 @@ class Capabilities:
             return variant.unsupported(
                 request, budget, max_tokens=max_tokens, dimensions=dimensions
             )
-        if "_rerank" in request:
-            if self.protocol != "rerank":
-                return "unsupported_rerank"
-            return "usage_reporting_unavailable" if budget else None
-        if self.protocol == "rerank":
-            return "rerank_request_required"
-        if "_moderation" in request:
-            if self.protocol != "moderation":
-                return "unsupported_moderation"
-            if "image" not in self.moderation and any(
-                isinstance(m["content"], list) for m in request["messages"]
-            ):
-                return "moderation_text_required"
-            return "usage_reporting_unavailable" if budget else None
-        if self.protocol == "moderation":
-            return "moderation_request_required"
-        if "_transcription" in request:
-            if self.protocol != "transcription":
-                return "unsupported_transcription"
-            return "usage_reporting_unavailable" if budget else None
-        if self.protocol == "transcription":
-            return "transcription_request_required"
+        for operation in ("rerank", "moderation", "transcription"):
+            if "_" + operation in request:
+                return self._unsupported_operation(operation, request, budget)
+            if self.protocol == operation:
+                return operation + "_request_required"
         if "_speech" in request:
-            if (
-                self.protocol != "speech"
-                or request["audio"]["format"] not in self.speech_formats
-            ):
-                return "unsupported_speech_format"
-            if request["_speech"].keys() - set(self.speech_options):
-                return "unsupported_speech_options"
-            speed = request["_speech"].get("speed")
-            if (
-                speed is not None
-                and not self.speech_speed[0] <= speed <= self.speech_speed[1]
-            ):
-                return "unsupported_speech_options"
-            if budget and not self.usage:
-                return "usage_reporting_unavailable"
-            return None
+            return self._unsupported_speech(request, budget)
         if self.protocol == "speech":
             return "speech_request_required"
+        return self._unsupported_generation(request, budget, max_tokens, dimensions)
+
+    def _unsupported_operation(
+        self, operation: str, request: Request, budget: int | None
+    ) -> str | None:
+        if self.protocol != operation:
+            return "unsupported_" + operation
+        if (
+            operation == "moderation"
+            and "image" not in self.moderation
+            and any(isinstance(m["content"], list) for m in request["messages"])
+        ):
+            return "moderation_text_required"
+        return "usage_reporting_unavailable" if budget else None
+
+    def _unsupported_speech(self, request: Request, budget: int | None) -> str | None:
+        if (
+            self.protocol != "speech"
+            or request["audio"]["format"] not in self.speech_formats
+        ):
+            return "unsupported_speech_format"
+        if request["_speech"].keys() - set(self.speech_options):
+            return "unsupported_speech_options"
+        speed = request["_speech"].get("speed")
+        if (
+            speed is not None
+            and not self.speech_speed[0] <= speed <= self.speech_speed[1]
+        ):
+            return "unsupported_speech_options"
+        if budget and not self.usage:
+            return "usage_reporting_unavailable"
+        return None
+
+    def _unsupported_generation(
+        self,
+        request: Request,
+        budget: int | None,
+        max_tokens: int | None,
+        dimensions: Dimensions,
+    ) -> str | None:
         inputs, outputs = content_files.requirements(request)
         # Image and video generation require a confirmed delivery path.
         for media in ("image", "video"):
@@ -402,6 +411,29 @@ class Capabilities:
                 return "unsupported_image_options"
         return None
 
+    def _invalid_video_limit(self, request: Request, max_tokens: int | None) -> bool:
+        minimum = self.media_min_tokens
+        if minimum is None:
+            return False
+        if max_tokens is not None and max_tokens < minimum:
+            return True
+        return any(
+            key in request and (type(request[key]) is not int or request[key] < minimum)
+            for key in ("max_tokens", "max_completion_tokens")
+        )
+
+    def _supports_video_options(self, options: Metadata) -> bool:
+        return (
+            self.video_only
+            and (
+                "aspect_ratio" not in options
+                or options["aspect_ratio"] in self.video_ratios
+            )
+            and (
+                "duration" not in options or options["duration"] in self.video_durations
+            )
+        )
+
     def _unsupported_video(
         self,
         request: Request,
@@ -410,43 +442,28 @@ class Capabilities:
         max_tokens: int | None,
     ) -> str | None:
         options = request.get("video")
-        if options and (
-            not self.video_only
-            or (
-                "aspect_ratio" in options
-                and options["aspect_ratio"] not in self.video_ratios
-            )
-            or (
-                "duration" in options
-                and options["duration"] not in self.video_durations
-            )
-        ):
+        if options and not self._supports_video_options(options):
             return "unsupported_video_options"
-        if self.video_only:
-            if "video" not in outputs:
-                return "video_request_required"
-            messages = request.get("messages", [])
-            allowed = {"messages", "model", "modalities", "stream", "video"}
-            if self.media_min_tokens is not None:
-                if max_tokens is not None and max_tokens < self.media_min_tokens:
-                    return "invalid_token_limit"
-                allowed.update(("max_tokens", "max_completion_tokens"))
-                for key in ("max_tokens", "max_completion_tokens"):
-                    if key in request and (
-                        type(request[key]) is not int
-                        or request[key] < self.media_min_tokens
-                    ):
-                        return "invalid_token_limit"
-            if (
-                request.keys() - allowed
-                or len(messages) != 1
-                or messages[0].get("role") != "user"
-                or not isinstance(messages[0].get("content"), str)
-                or not messages[0]["content"].strip()
-            ):
-                return "unsupported_video_request"
-            if budget and self.usage is False:
-                return "video_budget_unsupported"
+        if not self.video_only:
+            return None
+        if "video" not in outputs:
+            return "video_request_required"
+        if self._invalid_video_limit(request, max_tokens):
+            return "invalid_token_limit"
+        messages = request.get("messages", [])
+        allowed = {"messages", "model", "modalities", "stream", "video"}
+        if self.media_min_tokens is not None:
+            allowed.update(("max_tokens", "max_completion_tokens"))
+        if (
+            request.keys() - allowed
+            or len(messages) != 1
+            or messages[0].get("role") != "user"
+            or not isinstance(messages[0].get("content"), str)
+            or not messages[0]["content"].strip()
+        ):
+            return "unsupported_video_request"
+        if budget and self.usage is False:
+            return "video_budget_unsupported"
         return None
 
     def _unsupported_search(self, request: Request) -> str | None:

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import re
 from decimal import Decimal
 
-from ..rates import Prices, Rate, rate_amount
+from ..rates import Prices, Rate, image_megapixels, rate_amount
 from .base import MediaQuote, Unavailable
 
 
@@ -13,11 +12,10 @@ class ImageQuote(MediaQuote):
             raise Unavailable("image_output")
         price = rate_amount(rate["usd"])
         if rate["unit"] == "megapixel":
-            size = self.options.get("resolution", "")
-            if not re.fullmatch(r"(?a)[1-9]\d{0,4}x[1-9]\d{0,4}", size):
+            megapixels = image_megapixels(self.options.get("resolution"))
+            if megapixels is None:
                 raise Unavailable("resolution")
-            w, h = map(int, size.split("x"))
-            price *= Decimal(w * h) / 1_000_000
+            price *= megapixels
         if count := self.options.get("images"):
             source = prices.get(("image", "input"))
             if not source or source["unit"] != "image":

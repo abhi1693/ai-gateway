@@ -134,3 +134,44 @@ async def test_event_lines_across_chunks():
 async def test_unknown_stream_line_is_rejected():
     with pytest.raises(ValueError):
         await anext(event_data(httpx.Response(200, content=b"unknown: 1\n")))
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "part"),
+    [
+        (404, {"message": "Model does not exist"}, {"code": "model_not_found"}),
+        (400, {"message": "Invalid anthropic-version"}, {"reason": "version"}),
+        (400, {"message": "Roles must alternate"}, {"reason": "roles"}),
+        (
+            400,
+            {"message": "Field input is required"},
+            {"code": "missing_required_parameter", "param": "input"},
+        ),
+        (503, {"code": "server_is_overloaded"}, {"reason": "capacity"}),
+        (
+            403,
+            {"code": "organization_verification_required"},
+            {"reason": "verification"},
+        ),
+    ],
+)
+def test_only_stable_provider_fields_are_exposed(status, error, part):
+    error["message"] = error.get("message", "") + " private"
+    result = diagnostic({}, {"error": error}, status, openai=False)
+    assert part.items() <= result.items()
+    assert "private" not in str(result)
+
+
+@pytest.mark.parametrize(
+    ("detail", "hint"),
+    [
+        ({"code": "content_policy_violation"}, "declined this content"),
+        ({"code": "invalid_type", "param": "temperature"}, "type of temperature"),
+        ({"code": "invalid_value", "param": "images[1].image_url"}, "input image 2."),
+        ({"code": "invalid_value", "param": "images"}, "input image."),
+    ],
+)
+def test_safe_hints_use_user_facing_image_numbers_and_no_raw_details(detail, hint):
+    result = provider_hint(400, {**detail, "message": "private"})
+    assert hint in result
+    assert "private" not in result

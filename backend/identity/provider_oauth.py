@@ -354,11 +354,13 @@ async def rotate(
     revision: int,
     name: str,
     url: str,
-    key: RefreshToken,
+    key: Credential,
     ticket: str,
     original: str,
     transport: httpx.AsyncBaseTransport | None,
 ) -> RefreshToken:
+    if key["kind"] == "openrouter":
+        raise ValueError("Permanent keys cannot be refreshed")
     kind = key["kind"]
     replacement = None
     try:
@@ -379,6 +381,20 @@ async def rotate(
     if not valid:
         raise ValueError
     return replacement
+
+
+def authorization_headers(key: Credential, version: str | None) -> dict[str, str]:
+    headers = {
+        "Accept-Encoding": "identity",
+        "Authorization": "Bearer " + key["access"],
+    }
+    if key["kind"] == "gemini":
+        headers["X-Goog-User-Project"] = GoogleProject(project=key["project"]).project
+    elif key["kind"] == "xai":
+        if version is None:
+            raise ValueError("Grok requires a client version")
+        headers["X-Grok-Client-Version"] = version
+    return headers
 
 
 async def oauth_headers(
@@ -407,8 +423,6 @@ async def oauth_headers(
                 await asyncio.sleep(delay)
                 delay = min(0.4, delay * 2)
             if original:
-                if key["kind"] == "openrouter":
-                    raise ValueError
                 # A refresh may consume a single-use token. Let it finish
                 # persisting even if the requesting client has gone away.
                 with console.phase("oauth_refresh"):
@@ -425,19 +439,7 @@ async def oauth_headers(
                             transport,
                         )
                     )
-        headers = {
-            "Accept-Encoding": "identity",
-            "Authorization": "Bearer " + key["access"],
-        }
-        if key["kind"] == "gemini":
-            headers["X-Goog-User-Project"] = GoogleProject(
-                project=key["project"]
-            ).project
-        elif key["kind"] == "xai":
-            if version is None:
-                raise ValueError
-            headers["X-Grok-Client-Version"] = version
-        return headers
+        return authorization_headers(key, version)
     except ERRORS:
         raise ValueError("Provider reauthorization required") from None
 
@@ -604,6 +606,38 @@ class AuthorizationAttempts:
         asyncio.get_running_loop().call_later(ttl, self.discard, owner, kind, state)
         return state
 
+    async def finish_openrouter(
+        self,
+        user: dict[str, Any],
+        flow: Attempt,
+        code: str,
+        transport: httpx.AsyncBaseTransport | None,
+    ) -> str:
+        # Avoid minting a key for a stale form. save() also checks under lock.
+        if await self.revision(user["owner"], flow.name, "openrouter") != flow.revision:
+            raise HTTPException(409, "Workspace changed. Start authorization again.")
+        try:
+            data = await exchange_openrouter(code, flow.secret, transport)
+        except ERRORS as exc:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (
+                400,
+                401,
+                403,
+            ):
+                raise HTTPException(
+                    400, "OpenRouter rejected the code. Start again to get a new code."
+                ) from None
+            raise HTTPException(
+                502, "OpenRouter could not complete authorization. Try again later."
+            ) from None
+        try:
+            return await save(self.engine, user, flow, "openrouter", data)
+        except ERRORS:
+            raise HTTPException(
+                502,
+                "Could not save the connection. Check OpenRouter for unused keys and start again.",
+            ) from None
+
     def discard(self, owner: str, kind: OAuthKind, state: str) -> None:
         # Late timers and failed polls must never remove a replacement attempt.
         key = (owner, kind)
@@ -643,23 +677,51 @@ def routes(
     clients: Clients,
     transport: httpx.AsyncBaseTransport | None,
 ) -> None:
-    from api.subscriptions import Challenge, Progress
 
     attempts = AuthorizationAttempts(engine)
+    _openrouter_routes(api, session, account_session, attempts, entries, transport)
+    _google_routes(api, session, account_session, attempts, entries, clients, transport)
+    _grok_routes(api, session, attempts, entries, transport)
 
-    missing_workspace = error_response("Workspace not found.")
-    expired_attempt = error_response(
-        "The authorization attempt expired or was not found."
-    )
-    conflict = error_response("The workspace changed or the connection name is in use.")
+
+MISSING_WORKSPACE = error_response("Workspace not found.")
+EXPIRED_ATTEMPT = error_response("The authorization attempt expired or was not found.")
+CONFLICT = error_response("The workspace changed or the connection name is in use.")
+
+
+def _openrouter_grant(
+    origin: str, state: str, verifier: str, manual: bool
+) -> dict[str, str]:
+    params = {
+        "code_challenge_method": "S256",
+        "code_challenge": challenge(verifier),
+        "key_label": "AI Gateway",
+    }
+    if not manual:
+        params.update(callback_url=origin + OPENROUTER_CALLBACK, state=state)
+    result = {"url": "https://openrouter.ai/auth?" + urlencode(params)}
+    if manual:
+        result["attempt"] = state
+    return result
+
+
+def _openrouter_routes(
+    api: FastAPI,
+    session: params.Depends,
+    account_session: params.Depends,
+    attempts: AuthorizationAttempts,
+    entries: dict[str, Definition],
+    transport: httpx.AsyncBaseTransport | None,
+) -> None:
+    from api.subscriptions import Progress
 
     @api.post(
         "/api/workspace/openrouter/{name}/login",
         response_model=OpenRouterAuthorization,
         operation_id="startOpenRouter",
         responses={
-            404: missing_workspace,
-            409: conflict,
+            404: MISSING_WORKSPACE,
+            409: CONFLICT,
             403: error_response("OpenRouter authorization is unavailable."),
             422: error_response("The input is invalid or video is unavailable."),
         },
@@ -688,54 +750,14 @@ def routes(
             manual=manual,
             preferences=preferences,
         )
-        params = {
-            "code_challenge_method": "S256",
-            "code_challenge": challenge(verifier),
-            "key_label": "AI Gateway",
-        }
-        if not manual:
-            params.update(
-                callback_url=user["origin"] + OPENROUTER_CALLBACK, state=state
-            )
-        result = {"url": "https://openrouter.ai/auth?" + urlencode(params)}
-        if manual:
-            result["attempt"] = state
-        return JSONResponse(result, headers=PRIVATE)
-
-    async def finish_openrouter(user: dict[str, Any], flow: Attempt, code: str) -> str:
-        # Avoid minting a key for a stale form. save() also checks under lock.
-        if (
-            await attempts.revision(user["owner"], flow.name, "openrouter")
-            != flow.revision
-        ):
-            raise HTTPException(409, "Workspace changed. Start authorization again.")
-        try:
-            data = await exchange_openrouter(code, flow.secret, transport)
-        except ERRORS as exc:
-            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (
-                400,
-                401,
-                403,
-            ):
-                raise HTTPException(
-                    400, "OpenRouter rejected the code. Start again to get a new code."
-                ) from None
-            raise HTTPException(
-                502, "OpenRouter could not complete authorization. Try again later."
-            ) from None
-        try:
-            return await save(engine, user, flow, "openrouter", data)
-        except ERRORS:
-            raise HTTPException(
-                502,
-                "Could not save the connection. Check OpenRouter for unused keys and start again.",
-            ) from None
+        grant = _openrouter_grant(user["origin"], state, verifier, manual)
+        return JSONResponse(grant, headers=PRIVATE)
 
     @api.post(
         "/api/workspace/openrouter/cancel",
         operation_id="cancelOpenRouter",
         responses={
-            404: expired_attempt,
+            404: EXPIRED_ATTEMPT,
         },
     )
     async def cancel_openrouter(
@@ -753,7 +775,7 @@ def routes(
             404: error_response(
                 "The authorization attempt expired or the workspace was not found."
             ),
-            409: conflict,
+            409: CONFLICT,
             502: error_response(
                 "OpenRouter authorization could not be completed or saved."
             ),
@@ -773,7 +795,7 @@ def routes(
                 422, "Paste only the one-time authorization code from OpenRouter."
             ) from None
         flow = attempts.take(user, "openrouter", body.attempt, manual=True)
-        await finish_openrouter(user, flow, code)
+        await attempts.finish_openrouter(user, flow, code, transport)
         return JSONResponse({"status": "connected"}, headers=PRIVATE)
 
     @api.get(OPENROUTER_CALLBACK, include_in_schema=False)
@@ -790,7 +812,9 @@ def routes(
         prefix = "/w/" + user["owner"]
         flow = attempts.take(user, "openrouter", query.get("state"), manual=False)
         try:
-            outcome = await finish_openrouter(user, flow, clean(query.get("code")))
+            outcome = await attempts.finish_openrouter(
+                user, flow, clean(query.get("code")), transport
+            )
         except (ValueError, HTTPException, SQLAlchemyError):
             return RedirectResponse(
                 prefix + "/providers/connections?oauth=openrouter_failed",
@@ -807,6 +831,16 @@ def routes(
             headers=PRIVATE,
         )
 
+
+def _google_routes(
+    api: FastAPI,
+    session: params.Depends,
+    account_session: params.Depends,
+    attempts: AuthorizationAttempts,
+    entries: dict[str, Definition],
+    clients: Clients,
+    transport: httpx.AsyncBaseTransport | None,
+) -> None:
     @api.post(
         "/api/workspace/gemini/{name}/login",
         response_model=Authorization,
@@ -815,8 +849,8 @@ def routes(
             422: error_response(
                 "The input is invalid or this connection does not support video."
             ),
-            404: missing_workspace,
-            409: conflict,
+            404: MISSING_WORKSPACE,
+            409: CONFLICT,
             403: error_response("Google authorization is unavailable."),
         },
     )
@@ -874,7 +908,7 @@ def routes(
                 },
                 transport,
             )
-            outcome = await save(engine, user, flow, "gemini", data)
+            outcome = await save(attempts.engine, user, flow, "gemini", data)
         except ERRORS:
             return RedirectResponse(
                 prefix + "/providers/connections?oauth=failed", 303, headers=PRIVATE
@@ -889,6 +923,33 @@ def routes(
             headers=PRIVATE,
         )
 
+
+def _grok_device_code(data: dict[str, Any]) -> tuple[str, str, int, int]:
+    url = clean(data["verification_uri"])
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc not in ("auth.x.ai", "accounts.x.ai", "x.ai", "grok.com")
+        or "\\" in url
+    ):
+        raise ValueError
+    code = clean(data["user_code"])
+    interval = max(1, int(data.get("interval", 5)))
+    ttl = min(900, int(data["expires_in"]))
+    if ttl <= 0 or len(code) > 64:
+        raise ValueError
+    return url, code, interval, ttl
+
+
+def _grok_routes(
+    api: FastAPI,
+    session: params.Depends,
+    attempts: AuthorizationAttempts,
+    entries: dict[str, Definition],
+    transport: httpx.AsyncBaseTransport | None,
+) -> None:
+    from api.subscriptions import Challenge, Progress
+
     @api.post(
         "/api/workspace/xai/{name}/login",
         response_model=Challenge,
@@ -897,8 +958,8 @@ def routes(
             422: error_response(
                 "The input is invalid or this connection does not support video."
             ),
-            404: missing_workspace,
-            409: conflict,
+            404: MISSING_WORKSPACE,
+            409: CONFLICT,
             403: error_response("Grok authorization is unavailable."),
             502: error_response("The provider could not start Grok authorization."),
         },
@@ -919,20 +980,7 @@ def routes(
                 },
                 transport,
             )
-            url = clean(data["verification_uri"])
-            parsed = urlsplit(url)
-            if (
-                parsed.scheme != "https"
-                or parsed.netloc
-                not in ("auth.x.ai", "accounts.x.ai", "x.ai", "grok.com")
-                or "\\" in url
-            ):
-                raise ValueError
-            code = clean(data["user_code"])
-            interval = max(1, int(data.get("interval", 5)))
-            ttl = min(900, int(data["expires_in"]))
-            if ttl <= 0 or len(code) > 64:
-                raise ValueError
+            url, code, interval, ttl = _grok_device_code(data)
             state = await attempts.begin(
                 user,
                 name,
@@ -954,7 +1002,7 @@ def routes(
         "/api/workspace/xai/device/{attempt}",
         operation_id="cancelGrok",
         responses={
-            404: expired_attempt,
+            404: EXPIRED_ATTEMPT,
         },
         response_model=None,
     )
@@ -968,9 +1016,9 @@ def routes(
         "/api/workspace/xai/device/{attempt}",
         operation_id="checkGrok",
         responses={
-            404: expired_attempt,
+            404: EXPIRED_ATTEMPT,
             400: error_response("Grok authorization failed. Restart authorization."),
-            409: conflict,
+            409: CONFLICT,
         },
     )
     async def check(attempt: str, user: Annotated[dict[str, Any], session]) -> Progress:
@@ -994,7 +1042,7 @@ def routes(
                     flow.interval += 5
                 return Progress(status="waiting")
             attempts.discard(user["owner"], "xai", attempt)
-            await save(engine, user, flow, "xai", data)
+            await save(attempts.engine, user, flow, "xai", data)
             return Progress(status="connected")
         except ERRORS:
             attempts.discard(user["owner"], "xai", attempt)

@@ -340,3 +340,69 @@ async def test_failover_reuses_search_only_within_request(storage, monkeypatch):
                 1,
                 0,
             ]
+
+
+@pytest.mark.parametrize(
+    "address", ["https://example.org:0", "https://[invalid", "https://search.test:bad"]
+)
+def test_malformed_search_endpoint_is_unconfigured(monkeypatch, address):
+    monkeypatch.setenv("SEARXNG_URL", address)
+    assert searxng.endpoint() is None
+
+
+async def test_search_rejects_missing_configuration_and_non_user_turns(monkeypatch):
+    monkeypatch.delenv("SEARXNG_URL", raising=False)
+    with pytest.raises(searxng.SearchError, match="searxng_unconfigured"):
+        await searxng.search("test")
+    monkeypatch.setenv("SEARXNG_URL", "https://search.test")
+    query = searxng.query(
+        [
+            {"role": "user", "content": "private"},
+            {"role": "assistant", "content": "answer"},
+        ]
+    )
+    assert query == ""
+    with pytest.raises(searxng.SearchError, match="search_query_required"):
+        await searxng.search(query)
+
+
+def test_search_uses_at_most_five_distinct_well_formed_citations():
+    valid = [{"url": f"https://example.org/{i}", "title": str(i)} for i in range(6)]
+    invalid = [
+        "not a result",
+        {"url": "https://[invalid", "title": "skip"},
+        {"url": "https://example.org:bad", "title": "bad port"},
+        {"url": "https://example.org/big", "title": "long", "content": "字" * 500},
+    ]
+    rows = searxng.context({"results": [*invalid, valid[0], *valid]})
+    assert [row["title"] for row in rows] == ["0", "1", "2", "3", "4"]
+    assert len(searxng.prompt(rows).encode()) < searxng.RESERVE
+
+
+@pytest.mark.parametrize("payload", [None, {"results": {}}, []])
+def test_invalid_search_payload_is_not_a_successful_empty_search(payload):
+    with pytest.raises(searxng.SearchError, match="searxng_unavailable"):
+        searxng.context(payload)
+
+
+@pytest.mark.parametrize("mode", ["http", "timeout", "invalid_json", "oversize"])
+async def test_search_transport_failures_return_one_public_error(monkeypatch, mode):
+    monkeypatch.setenv("SEARXNG_URL", "https://search.test")
+
+    def send(request):
+        if mode == "timeout":
+            raise httpx.ReadTimeout("unavailable", request=request)
+        if mode == "http":
+            return httpx.Response(503)
+        if mode == "oversize":
+            return httpx.Response(200, content=b" " * (1024 * 1024 + 1))
+        return httpx.Response(200, content=b"not json")
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kw: client(transport=httpx.MockTransport(send), **kw),
+    )
+    with pytest.raises(searxng.SearchError, match="searxng_unavailable"):
+        await searxng.search("example")

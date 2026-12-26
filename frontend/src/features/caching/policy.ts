@@ -117,6 +117,26 @@ export function effective(alias: Alias, config: WorkspaceCaching) {
 
 type Effective = ReturnType<typeof effective>;
 
+function restrictCache(value: Effective, child: Alias): Effective {
+  const { response, prompt } = child.cache ?? {};
+  const search = value.search || needsSearch(child);
+  const usePrompt = !search && value.prompt && prompt?.policy !== "off";
+  return {
+    ...value,
+    search,
+    response:
+      !search &&
+      value.response &&
+      response?.policy !== "off" &&
+      (!response?.connection_id || response.connection_id === value.connection),
+    mode: response?.mode === "deduplicate" ? response.mode : value.mode,
+    ttl: Math.min(value.ttl, response?.ttl_seconds ?? value.ttl),
+    prompt: usePrompt,
+    writes:
+      usePrompt && value.writes && prompt?.allow_explicit_writes !== false,
+  };
+}
+
 // A child can only narrow the entry policy. Disabled or pinned-out branches
 // cannot be selected. Keep sibling restrictions on their own paths.
 export function paths(
@@ -157,31 +177,7 @@ export function paths(
       )
         continue;
       const child = graph[id];
-      const { response, prompt } = child.cache ?? {};
-      const search = value.search || needsSearch(child);
-      const usePrompt = !search && value.prompt && prompt?.policy !== "off";
-      walk(
-        child,
-        {
-          ...value,
-          search,
-          response:
-            !search &&
-            value.response &&
-            response?.policy !== "off" &&
-            (!response?.connection_id ||
-              response.connection_id === value.connection),
-          mode: response?.mode === "deduplicate" ? response.mode : value.mode,
-          ttl: Math.min(value.ttl, response?.ttl_seconds ?? value.ttl),
-          prompt: usePrompt,
-          writes:
-            usePrompt &&
-            value.writes &&
-            prompt?.allow_explicit_writes !== false,
-        },
-        [...names, id],
-        model,
-      );
+      walk(child, restrictCache(value, child), [...names, id], model);
     }
   }
   if (alias.targets.some((t) => t.alias)) walk(alias, entry, []);

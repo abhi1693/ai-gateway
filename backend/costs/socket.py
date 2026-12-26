@@ -185,26 +185,32 @@ class Socket:
         if "error" in msg and "method" not in msg:
             await self._fail_request(msg.get("id"))
             return
-        params = msg.get("params") or {}
+        params = msg.get("params")
+        if not isinstance(params, dict):
+            return
         thread = params.get("threadId")
         if not isinstance(thread, str):
             return
         turn = self.active.get(thread)
         if not turn:
             return
-        if msg.get("method") == "thread/tokenUsage/updated":
-            # Thread totals accumulate over multiple turns and may repeat.
-            counts = (params.get("tokenUsage") or {}).get("total") or {}
-            turn.usage.observe(counts, self.previous.get(thread, {}))
-        elif msg.get("method") == "item/completed":
-            item = params.get("item") or {}
-            if item.get("type") == "webSearch":
-                turn.searches.add(item.get("id"))
-        elif msg.get("method") == "turn/completed":
-            outcome = (params.get("turn") or {}).get("status")
-            await self.finish(
-                thread, outcome if outcome in ("completed", "failed") else "interrupted"
-            )
+        match msg.get("method"), params:
+            case "thread/tokenUsage/updated", {
+                "tokenUsage": {"total": dict() as counts}
+            }:
+                # Thread totals accumulate over multiple turns and may repeat.
+                turn.usage.observe(counts, self.previous.get(thread, {}))
+            case "item/completed", {"item": {"type": "webSearch"} as item}:
+                identifier = item.get("id")
+                if identifier is None or isinstance(identifier, str):
+                    turn.searches.add(identifier)
+            case "turn/completed", _:
+                result = params.get("turn")
+                outcome = result.get("status") if isinstance(result, dict) else None
+                await self.finish(
+                    thread,
+                    outcome if outcome in ("completed", "failed") else "interrupted",
+                )
 
     async def finish(self, thread: str, outcome: str) -> None:
         turn = self.active.pop(thread)

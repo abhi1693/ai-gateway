@@ -150,6 +150,25 @@ async def request_body(request: Request) -> dict[str, Any] | None:
     return None
 
 
+async def _submission_body(request: Request) -> dict[str, Any] | JSONResponse:
+    if request.scope["job_queue"].stopping:
+        return failure(503, "job_queue_stopping")
+    try:
+        async with asyncio.timeout(15):
+            body = await request_body(request)
+            if body is None:
+                return failure(415, "expected_json_or_multipart")
+            return body
+    except TimeoutError:
+        return failure(408, "request_timeout")
+    except OverflowError:
+        return failure(413, "request_too_large")
+    except content_files.FileProblem as exc:
+        return failure(400, content_files.problem_code(exc))
+    except (ValueError, RecursionError):
+        return failure(400, "invalid_video_request")
+
+
 def install(
     api: FastAPI,
     submission: JobSubmission,
@@ -158,21 +177,9 @@ def install(
 ) -> None:
     @endpoint
     async def create(request: Request) -> JSONResponse:
-        if request.scope["job_queue"].stopping:
-            return failure(503, "job_queue_stopping")
-        try:
-            async with asyncio.timeout(15):
-                body = await request_body(request)
-                if body is None:
-                    return failure(415, "expected_json_or_multipart")
-        except TimeoutError:
-            return failure(408, "request_timeout")
-        except OverflowError:
-            return failure(413, "request_too_large")
-        except content_files.FileProblem as exc:
-            return failure(400, content_files.problem_code(exc))
-        except (ValueError, RecursionError):
-            return failure(400, "invalid_video_request")
+        body = await _submission_body(request)
+        if isinstance(body, JSONResponse):
+            return body
         view = await submission.create(request, body, request.headers)
         view, _, job = await store.lookup(
             request.scope["token_meter"], view["id"], video=True

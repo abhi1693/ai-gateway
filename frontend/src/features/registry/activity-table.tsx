@@ -18,9 +18,10 @@ export function ActivityTable({
   ctx: CatalogContext;
   offers: Offer[];
 }>) {
-  if (!ctx.inventory) return null;
+  const { inventory } = ctx;
+  if (!inventory) return null;
   const rows = offers.flatMap((offer) =>
-    (ctx.inventory?.activity[offer.id] ?? []).map((value) => ({
+    (inventory.activity[offer.id] ?? []).map((value) => ({
       offer,
       value,
     })),

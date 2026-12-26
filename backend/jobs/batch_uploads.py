@@ -111,6 +111,26 @@ async def transaction(meter: "Meter") -> AsyncIterator[AsyncSession]:
         yield session
 
 
+def _upload_state(row: Record) -> tuple[Payload, dict[str, int]]:
+    try:
+        view, parts = json.loads(store.decrypt(row))
+    except (InvalidToken, ValueError, TypeError, RecursionError):
+        raise HTTPException(503, "upload_unavailable") from None
+    if (
+        not isinstance(view, dict)
+        or view.get("id") != row.id
+        or type(view.get("bytes")) is not int
+        or not 0 < view["bytes"] <= WIRE_LIMIT
+        or not isinstance(parts, dict)
+        or not all(
+            re.fullmatch("part_[a-f0-9]{32}", key) and type(size) is int and size > 0
+            for key, size in parts.items()
+        )
+    ):
+        raise HTTPException(503, "upload_unavailable")
+    return view, parts
+
+
 async def pending(
     session: AsyncSession, meter: "Meter", key: str
 ) -> tuple[Record, tuple[Payload, dict[str, int]]]:
@@ -123,11 +143,7 @@ async def pending(
     ).one_or_none()
     if row is None:
         raise HTTPException(404, "upload_not_found")
-    try:
-        view, parts = json.loads(store.decrypt(row))
-        return row, (view, parts)
-    except InvalidToken:
-        raise HTTPException(503, "upload_unavailable") from None
+    return row, _upload_state(row)
 
 
 def ordered_part_ids(data: Payload, parts: dict[str, int]) -> list[str]:

@@ -1,6 +1,7 @@
 """Translate Chat Completions for Responses-backed Grok and OpenAI calls."""
 
 import json
+from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -176,10 +177,12 @@ async def events(
 async def collect(
     upstream: httpx.Response, model: str, meter: "Meter|None", *, openai: bool = False
 ) -> dict[str, Any]:
-    async for value in events(upstream, model, meter, openai=openai):
-        if isinstance(value, dict):
-            return value
-    raise ValueError
+    # events yields a terminal response or raises if the stream breaks.
+    async with aclosing(events(upstream, model, meter, openai=openai)) as chunks:
+        while True:
+            value = await anext(chunks)
+            if isinstance(value, dict):
+                return value
 
 
 def _remaining_text(content: str | None, sent: list[str]) -> str:
