@@ -237,8 +237,11 @@ async def test_failed_start_removes_private_home_and_releases_capacity(
 
 
 def test_subscription_api_without_device_workers():
+    def current_user():
+        return {"owner": "local"}
+
     api = FastAPI()
-    device.routes(api, Depends(dict), None)
+    device.routes(api, Depends(current_user), None)
     with TestClient(api) as client:
         response = client.post("/api/workspace/subscriptions/personal/login")
         assert response.status_code == 503
