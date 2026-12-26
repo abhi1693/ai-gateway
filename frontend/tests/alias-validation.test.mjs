@@ -18,8 +18,15 @@ const { prepareAlias } =
   await import("../src/features/aliases/editor-validation.ts");
 const { changeStrategy, settingCounts } =
   await import("../src/features/aliases/controls.ts");
-const { modelsFor, references, share } =
-  await import("../src/features/aliases/graph.ts");
+const {
+  aliasStatus,
+  canNest,
+  modelsFor,
+  references,
+  role,
+  share,
+  targetLabel,
+} = await import("../src/features/aliases/graph.ts");
 const { failoverMode } = await import("../src/features/aliases/policy.ts");
 hooks.deregister();
 
@@ -281,4 +288,180 @@ test("failover policy distinguishes an explicit opt-out from a custom retry poli
     failoverMode({ failover_enabled: false, failover_attempts: 2 }),
     "off",
   );
+});
+
+test("targets with different reasoning efforts are distinct but a shared effort conflicts", () => {
+  const low = { ...primary, reasoning_effort: "low" };
+  const high = { ...primary, reasoning_effort: "high" };
+  const draft = { strategy: "round_robin", targets: [low, high] };
+  const result = prepare(draft);
+  assert.deepEqual(
+    result.targets.map((t) => t.reasoning_effort),
+    ["low", "high"],
+  );
+  assert.equal(
+    prepare({ ...draft, reasoning_effort: "medium" }).field,
+    "effort-0",
+  );
+  assert.equal(
+    prepare({
+      ...draft,
+      enabled: false,
+      targets: [primary, { ...primary, enabled: false }],
+    }).field,
+    "account-1",
+  );
+});
+
+test("the selected routing policy determines which weights and decision settings are sent", () => {
+  const targets = [
+    { ...primary, weight: 3 },
+    { ...backup, weight: 5 },
+  ];
+  const draft = {
+    targets,
+    weighted_fallbacks: true,
+    trial_percent: 10,
+    prefer_subscriptions: true,
+    fallback_model: "deep",
+    task_only: true,
+    decision,
+    decision_cache_seconds: 60,
+    routine_tiebreak: "fast",
+  };
+  const failover = prepare({ ...draft, strategy: "failover" });
+  assert.deepEqual(
+    failover.targets.map((t) => t.weight),
+    [1, 5],
+  );
+  assert.equal(failover.weighted_fallbacks, true);
+  assert.equal(failover.decision, null);
+  assert.equal(failover.decision_cache_seconds, 0);
+  assert.equal(failover.prefer_subscriptions, false);
+  const byIntent = prepare({ ...draft, strategy: "intent" });
+  assert.equal(byIntent.decision_cache_seconds, 60);
+  assert.equal(byIntent.routine_tiebreak, "fast");
+  assert.equal(byIntent.task_only, true);
+  assert.equal(byIntent.prefer_subscriptions, true);
+  assert.equal(byIntent.fallback_model, null);
+  assert.deepEqual(
+    byIntent.targets.map((t) => t.weight),
+    [1, 1],
+  );
+  assert.equal(
+    prepare({ strategy: "intent", decision }).routine_tiebreak,
+    null,
+  );
+  const rotated = prepare({ ...draft, strategy: "weighted_round_robin" });
+  assert.deepEqual(
+    rotated.targets.map((t) => t.weight),
+    [3, 5],
+  );
+  assert.equal(rotated.trial_percent, 0);
+  assert.equal(prepare({ ...draft, strategy: "canary" }).trial_percent, 10);
+  assert.equal(prepare({ strategy: "canary", targets }).trial_percent, 0);
+  assert.equal(
+    prepare({ ...draft, strategy: "highest_throughput" }).fallback_model,
+    "deep",
+  );
+  assert.equal(prepare({ strategy: "fastest" }).fallback_model, null);
+});
+
+test("an empty JSON schema remains an explicit requirement and preserves configured escalation", () => {
+  const output = { schema: "{}" };
+  const draft = {
+    description: "  verify  ",
+    send_schema: true,
+    max_attempts: 3,
+    escalate_on: ["invalid_json_object"],
+  };
+  assert.equal(
+    prepare({ structured_output: "deny" }, output).field,
+    "structured-output",
+  );
+  const configured = prepare(draft, output);
+  assert.deepEqual(configured.output_schema, {});
+  assert.equal(configured.send_schema, true);
+  assert.equal(configured.description, "verify");
+  assert.equal(configured.max_attempts, 3);
+  assert.deepEqual(configured.escalate_on, draft.escalate_on);
+  const removed = prepare(draft);
+  assert.equal(removed.send_schema, false);
+  assert.equal(removed.max_attempts, 1);
+  assert.equal(removed.escalate_on, null);
+  assert.equal(
+    prepare({ require_search: true, max_attempts: 2 }).escalate_on,
+    null,
+  );
+});
+
+test("a JSON null or a zero may be required without treating it as missing", () => {
+  const checks = [{ operator: "equals" }, { operator: "contains" }];
+  const values = new FormData();
+  values.set("literal-0", "null");
+  values.set("literal-1", "0");
+  const result = prepare({ checks }, { values });
+  assert.deepEqual(
+    result.checks.map((c) => c.value),
+    [null, 0],
+  );
+});
+
+test("nested model discovery follows only compatible pins and safe routes", () => {
+  const graph = {
+    fast: { targets: [primary, backup] },
+    outer: { targets: [{ alias: "fast", model: "fast" }] },
+    deep: { targets: [{ alias: "outer" }] },
+    tooDeep: { targets: [{ alias: "deep" }] },
+    missing: { targets: [{ alias: "not-here" }] },
+    cyclic: { targets: [{ alias: "cyclic" }] },
+  };
+  const catalog = [
+    {
+      source: "provider/main",
+      models: { fast: "enabled", hidden: "disabled" },
+    },
+  ];
+  assert.equal(canNest(graph, "deep", "top"), true);
+  assert.equal(canNest(graph, "tooDeep", "top"), false);
+  assert.equal(canNest(graph, "missing", "top"), false);
+  assert.deepEqual(
+    modelsFor([{ alias: "cyclic" }, { alias: "unknown" }, {}], graph, catalog),
+    [],
+  );
+  assert.deepEqual(
+    modelsFor([{ alias: "outer", model: "deep" }], graph, catalog),
+    [],
+  );
+  assert.deepEqual(
+    modelsFor([{ connection: "main", catalog: true }], graph, catalog),
+    ["fast"],
+  );
+  for (const restricted of [
+    { strategy: "canary" },
+    { evaluator },
+    { decision },
+    { task_rules: { a: ["fast"] } },
+  ]) {
+    assert.equal(
+      canNest({ child: { ...restricted, targets: pair } }, "child", "top"),
+      false,
+    );
+  }
+});
+
+test("alias summaries distinguish catalog pins, rollout roles and visibility", () => {
+  assert.equal(aliasStatus({ enabled: false, published: false }), "Disabled");
+  assert.equal(aliasStatus({ published: false }), "Internal");
+  assert.equal(aliasStatus({ targets: pair }), "Published");
+  assert.equal(targetLabel(primary), "main/fast");
+  assert.equal(targetLabel({ connection: "main", catalog: true }), "main/*");
+  assert.equal(targetLabel({ alias: "other" }), "other");
+  assert.equal(targetLabel({ alias: "other", model: "deep" }), "other · deep");
+  assert.equal(role("direct", 0), "Target");
+  assert.equal(role("canary", 2), "Fallback 1");
+  assert.equal(role("canary", 1), "Candidate");
+  assert.equal(role("failover", 2), "Fallback 2");
+  assert.equal(role("failover", 0), "Primary");
+  assert.equal(share(pair, primary, false), "50%");
 });

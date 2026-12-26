@@ -1,6 +1,6 @@
 import type { WorkspaceInfo } from "@/lib/api/generated";
 import { Link } from "@/ui/atoms";
-import { role, share, targetLabel } from "./graph";
+import { role, share, targetKey, targetLabel } from "./graph";
 import { rotation } from "./strategies";
 
 export function TargetList({
@@ -24,7 +24,7 @@ export function TargetList({
             : null;
         }
         return (
-          <li key={i}>
+          <li key={targetKey(t)}>
             <span>{role(alias.strategy, i)}</span>
             {t.alias ? (
               <Link href={"/aliases/" + t.alias}>{targetLabel(t)}</Link>
