@@ -77,18 +77,24 @@ function SavedJob({ ctx, id, params }: SavedProps) {
 
 export function LoadPlayground({ ctx }: Readonly<{ ctx: Context }>) {
   const [params] = useState(() => new URLSearchParams(location.search));
-  const chatId = params.get("chat");
-  const jobId =
-    params.get("job") || params.get("restart") || params.get("from");
-  if ((chatId && !validId.test(chatId)) || (jobId && !validId.test(jobId)))
-    return (
-      <>
-        <p role="alert">Invalid workspace link.</p>
-        <Link href="/playground">New chat</Link>
-      </>
+  const ids = ["chat", "job", "restart", "from"].flatMap((key) =>
+    params.getAll(key),
+  );
+  if (ids.length) {
+    if (ids.length !== 1 || !validId.test(ids[0]))
+      return (
+        <>
+          <p role="alert">Invalid workspace link.</p>
+          <Link href="/playground">New chat</Link>
+        </>
+      );
+    const id = encodeURIComponent(ids[0]);
+    return params.has("chat") ? (
+      <SavedChat ctx={ctx} id={id} params={params} />
+    ) : (
+      <SavedJob ctx={ctx} id={id} params={params} />
     );
-  if (chatId) return <SavedChat ctx={ctx} id={chatId} params={params} />;
-  if (jobId) return <SavedJob ctx={ctx} id={jobId} params={params} />;
+  }
   const entry = playgroundDefaults(params);
   return (
     <Studio

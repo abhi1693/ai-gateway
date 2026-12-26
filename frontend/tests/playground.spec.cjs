@@ -54,6 +54,36 @@ test("a rejected bookmark cannot read the valid chat from the other parameter", 
   expect(reads).toEqual([]);
 });
 
+test("ambiguous saved records are rejected before reading any chat or job", async ({
+  app,
+  page,
+}) => {
+  const reads = [];
+  for (const resource of [base + "/chats/**", "**/api/workspace/jobs/**"]) {
+    await page.route(resource, (route) => {
+      reads.push(route.request().url());
+      return route.fulfill({
+        status: 400,
+        json: error("Unexpected record request"),
+      });
+    });
+  }
+  for (const selection of [
+    "chat=" + chatId + "&chat=" + turnId,
+    "chat=" + chatId + "&job=" + jobId,
+    "from=" + jobId + "&restart=" + jobId,
+    "job=" + jobId + "&from=invalid",
+    "chat=",
+    "from=invalid",
+  ]) {
+    await app.open(path + "?" + selection);
+    await expect(message(page, "Invalid workspace link.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "New chat" })).toBeVisible();
+    await app.snapshot();
+  }
+  expect(reads).toEqual([]);
+});
+
 test("selecting a saved turn only requests its number, and a failed lookup offers a fresh start", async ({
   app,
   page,
