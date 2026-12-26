@@ -8,6 +8,7 @@ import type {
   Authorization,
   Challenge,
   ErrorDetail,
+  Revision,
   OpenRouterAuthorization,
   Progress,
   ProviderChoice,
@@ -292,4 +293,18 @@ export function token(fields: Partial<TokenInfo> = {}): TokenInfo {
     unreported: 0,
     ...fields,
   };
+}
+
+export const decisionProvider: ProviderInfo = {
+  provider_id: "typesafe",
+  provider_name: "TypeSafe",
+  base_url: "https://api.typesafe.ai/v1",
+  oauth: null,
+  has_key: true,
+  concurrency: 8,
+  video_generation: null,
+};
+
+export function revision(value: number): Revision {
+  return { revision: value };
 }

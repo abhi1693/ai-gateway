@@ -1,5 +1,12 @@
 const { test, expect } = require("./screen.cjs");
-const { accountQuota, oauthAccount, error } = require("./app-data.ts");
+const { choose } = require("./combobox.cjs");
+const {
+  accountQuota,
+  oauthAccount,
+  error,
+  decisionProvider,
+  revision,
+} = require("./app-data.ts");
 const base = "/providers/connections";
 const usage = "**/providers/personal/usage";
 
@@ -191,4 +198,100 @@ test("disconnecting a subscription from its detail page returns to its provider"
   await expect(
     page.getByText("Provider account disconnected.", { exact: true }),
   ).toBeVisible();
+});
+
+test("a managed provider saves only explicit feature overrides and retains recovery settings after a rejection", async ({
+  page,
+  app,
+}) => {
+  app.data.managed_accounts = ["shared"];
+  app.data.features.shared = {
+    defaults: { streaming: false, web_search: true },
+    circuit_breaker: { enabled: false },
+  };
+  const saves = [];
+  await page.route("**/api/workspace/features/shared", (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("PUT");
+    expect(request.headers()["x-csrf-token"]).toBe(app.data.csrf_token);
+    const body = request.postDataJSON();
+    saves.push(body);
+    if (saves.length === 1)
+      return route.fulfill({
+        status: 403,
+        json: error("Feature change refused"),
+      });
+    app.data.features.shared = {
+      defaults: body.flags,
+      circuit_breaker: body.circuit_breaker,
+    };
+    app.data.revision++;
+    return route.fulfill({ json: revision(app.data.revision) });
+  });
+  await app.open(base + "/codex-shared/edit");
+  const feature = (name) => page.getByRole("combobox", { name, exact: true });
+  await expect(feature("Streaming")).toHaveAttribute("data-value", "block");
+  await choose(feature("Streaming"), "");
+  await choose(feature("Source image editing"), "block");
+  const save = app.button("Save features");
+  await save.click();
+  await expect(app.error("Feature change refused")).toBeVisible();
+  await expect(feature("Recovery policy")).toHaveAttribute("data-value", "off");
+  await expect(feature("Source image editing")).toHaveAttribute(
+    "data-value",
+    "block",
+  );
+  await save.click();
+  await expect(page.getByText("Feature settings saved.")).toBeVisible();
+  const change = {
+    revision: 7,
+    flags: { web_search: true, image_editing: false },
+    circuit_breaker: { enabled: false },
+  };
+  expect(saves).toEqual([change, change]);
+  await app.snapshot();
+  await app.open(base + "/codex-shared");
+  await expect(
+    page.getByText(/Source image editing is required for masks/),
+  ).toBeVisible();
+  const permissions = page.getByRole("region", { name: "Default permissions" });
+  await expect(
+    permissions
+      .locator("dl > div")
+      .filter({ hasText: "Edit masks" })
+      .getByRole("definition"),
+  ).toHaveText("Blocked");
+});
+
+test("an expired session during a feature change returns to sign-in without confirming the change", async ({
+  app,
+  page,
+}) => {
+  app.data.managed_accounts = ["shared"];
+  await page.route("**/api/workspace/features/shared", (route) =>
+    route.fulfill({ status: 401, json: error("Expired") }),
+  );
+  await page.route("https://router.invalid/", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Sign in again</h1>" }),
+  );
+  await app.open(base + "/codex-shared/edit");
+  await choose(page.getByRole("combobox", { name: "Streaming" }), "block");
+  await app.button("Save features").click();
+  await expect(page).toHaveURL("https://router.invalid/");
+  await expect(page.getByText("Feature settings saved.")).toHaveCount(0);
+});
+
+test("a TypeSafe connection shows its decision endpoint instead of model feature switches", async ({
+  app,
+  page,
+}) => {
+  app.data.providers.decider = decisionProvider;
+  await app.open(base + "/provider-decider");
+  await expect(
+    page.getByRole("heading", { name: "Decision API" }),
+  ).toBeVisible();
+  await expect(page.getByText("POST /v1/systemone")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Default permissions" }),
+  ).toHaveCount(0);
 });

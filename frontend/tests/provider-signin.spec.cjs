@@ -508,3 +508,16 @@ test("a blocked session redirect clears the submitted code and releases the form
   await expect(app.button("Connect account")).toBeEnabled();
   await expect(app.error("Sign in again")).toHaveCount(0);
 });
+
+test("account suggestions skip names occupied by subscriptions, API accounts and managed providers", async ({
+  app,
+  page,
+}) => {
+  app.data.subscriptions.push("openai");
+  app.data.providers["openai-2"] = oauthAccount("gemini");
+  app.data.managed_accounts = ["openai-3"];
+  await app.open(start("openai"));
+  await expect(page.getByLabel("Account name", { exact: true })).toHaveValue(
+    "openai-4",
+  );
+});
