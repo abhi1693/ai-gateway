@@ -309,6 +309,12 @@ function assertAlias(alias) {
 function staticPath(s) {
   if (s === "/") return "index.html";
   if (s.startsWith("/_next/")) return s.slice(1);
+  if (
+    /^\/account\/(workspaces|profile|activity|budgets|caching|logs|providers|models)$/.test(
+      s,
+    )
+  )
+    return s.slice(1) + ".html";
   if (["/overview", "/logs", "/budgets", "/jobs"].includes(s))
     return s.slice(1) + ".html";
   if (/^\/logs\/[a-f0-9]{32}$/.test(s)) return "logs/record.html";
@@ -1478,6 +1484,7 @@ async function capture(browser, width, height) {
 }
 module.exports = {
   capture,
+  serveAsset,
   sizes: [
     [1915, 938],
     [1440, 1024],

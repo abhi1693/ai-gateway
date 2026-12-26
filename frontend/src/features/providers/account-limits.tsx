@@ -15,6 +15,7 @@ export function AccountLimits({
   subscription: boolean;
 }>) {
   const [now, setNow] = useState(() => Date.now() / 1000);
+  const occurrences = new Map<string, number>();
   const hasResets = quota?.windows.some((w) => w.resets_at);
   useEffect(() => {
     if (!hasResets) return;
@@ -32,9 +33,15 @@ export function AccountLimits({
       )}
       {quota?.windows.length ? (
         <div className="usage-grid">
-          {quota.windows.map((w, i) => (
-            <Limit key={i} item={w} now={now} />
-          ))}
+          {quota.windows.map((item) => {
+            // Providers may use one display label for several quota buckets.
+            const bucket = JSON.stringify([item.label, item.minutes]);
+            const occurrence = (occurrences.get(bucket) ?? 0) + 1;
+            occurrences.set(bucket, occurrence);
+            return (
+              <Limit key={bucket + ":" + occurrence} item={item} now={now} />
+            );
+          })}
         </div>
       ) : (
         <p className="detail-note">

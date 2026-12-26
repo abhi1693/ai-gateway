@@ -109,22 +109,25 @@ function Gallery() {
           <h2>Provider accounts</h2>
           <Table
             label="provider accounts"
-            rows={rows}
+            rows={rows.map((account) => ({ account }))}
             columns={[
-              { label: "Provider account", value: (v) => v },
+              { label: "Provider account", value: ({ account }) => account },
               {
                 label: "Status",
-                render: (v) => (
-                  <Badge muted={v !== name}>
-                    {v === name ? "Selected" : "Available"}
+                render: ({ account }) => (
+                  <Badge muted={account !== name}>
+                    {account === name ? "Selected" : "Available"}
                   </Badge>
                 ),
               },
               {
                 label: "Actions",
                 rowAction: true,
-                render: (v) => (
-                  <Button onClick={() => setName(v)} disabled={v === name}>
+                render: ({ account }) => (
+                  <Button
+                    onClick={() => setName(account)}
+                    disabled={account === name}
+                  >
                     Select
                   </Button>
                 ),
