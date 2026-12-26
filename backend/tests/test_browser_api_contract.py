@@ -1,11 +1,30 @@
 """The exported browser contract must match common JSON error bodies."""
 
+import runpy
+from pathlib import Path
+
 from api.accounts import AccountInfo
 from api.errors import ErrorDetail
 from api.workspace import workspace_app
 from identity.auth import Login
 from sqlalchemy.ext.asyncio import create_async_engine
 from test_workspace import ORIGIN, IdP, app
+
+
+def test_exported_browser_schema_matches_committed_contract(monkeypatch, tmp_path):
+    backend = Path(__file__).resolve().parents[1]
+    contract = backend.parent / "frontend/openapi.json"
+    output = tmp_path / contract.name
+    write_text = Path.write_text
+
+    def capture_export(path, data):
+        assert path == contract
+        return write_text(output, data)
+
+    with monkeypatch.context() as context:
+        context.setattr(Path, "write_text", capture_export)
+        runpy.run_path(str(backend / "export_openapi.py"), run_name="__main__")
+    assert output.read_bytes() == contract.read_bytes()
 
 
 def test_browser_openapi_declares_shared_error_shapes():

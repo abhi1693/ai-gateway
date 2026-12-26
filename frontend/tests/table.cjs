@@ -3,6 +3,27 @@ const assert = require("node:assert/strict");
 // Use the same checks in account and workspace flows, including detail drawers.
 module.exports = async function checkTables(page, screen) {
   const problems = await page.locator("table:visible").evaluateAll((tables) => {
+    function checkRows(table, label) {
+      const scroll = table.parentElement;
+      if (scroll.scrollWidth > scroll.clientWidth + 1)
+        errors.push(
+          label +
+            " overflows by " +
+            (scroll.scrollWidth - scroll.clientWidth) +
+            "px",
+        );
+      const headers = [...table.tHead.rows[0].cells].map(
+        (cell) => cell.textContent,
+      );
+      for (const row of table.tBodies[0].rows) {
+        if (
+          [...row.cells].some((cell, i) => cell.dataset.label !== headers[i])
+        ) {
+          errors.push(label + " has inconsistent desktop and mobile labels");
+          break;
+        }
+      }
+    }
     const errors = [];
     for (const table of tables) {
       const label = table.getAttribute("aria-label");
@@ -22,27 +43,7 @@ module.exports = async function checkTables(page, screen) {
         errors.push(label + " does not use the shared table surface");
       if (frame.querySelectorAll(":scope > .pager").length > 1)
         errors.push(label + " has competing pagers");
-      if (table.closest(".data-table")) {
-        const scroll = table.parentElement;
-        if (scroll.scrollWidth > scroll.clientWidth + 1)
-          errors.push(
-            label +
-              " overflows by " +
-              (scroll.scrollWidth - scroll.clientWidth) +
-              "px",
-          );
-        const headers = [...table.tHead.rows[0].cells].map(
-          (cell) => cell.textContent,
-        );
-        for (const row of table.tBodies[0].rows) {
-          if (
-            [...row.cells].some((cell, i) => cell.dataset.label !== headers[i])
-          ) {
-            errors.push(label + " has inconsistent desktop and mobile labels");
-            break;
-          }
-        }
-      }
+      if (table.closest(".data-table")) checkRows(table, label);
     }
     return errors;
   });
