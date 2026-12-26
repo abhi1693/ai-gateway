@@ -203,6 +203,8 @@ test("stop aborts an in-flight request and subsequent preflights can recover fro
   const check = app.button("Check requests");
   await check.click();
   await expect.poll(() => calls).toBe(1);
+  // A second submit event can arrive before the first fetch settles.
+  await app.button("Stop").evaluate((button) => button.form.requestSubmit());
   await app.button("Stop").click();
   try {
     await expect(app.error("Stopped. In-flight")).toBeVisible();

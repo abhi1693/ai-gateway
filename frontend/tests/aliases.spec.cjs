@@ -1,5 +1,6 @@
 const { test, expect } = require("./screen.cjs");
 const { models } = require("./catalog-data.ts");
+const { error } = require("./app-data.ts");
 const { configureAlias, primary, secondary } = require("./alias-data.ts");
 const { choose } = require("./combobox.cjs");
 
@@ -351,4 +352,158 @@ test("removing a preceding field check preserves the remaining JSON literal and 
   await app.button("Remove schema").click();
   await app.button("Remove check").click();
   await expect(app.button("Add field check")).toHaveCount(0);
+});
+
+test("a single direct target offers the default search provider without failover settings", async ({
+  page,
+  app,
+}) => {
+  const facts = await policy(
+    { page, app },
+    { strategy: "direct", targets: [secondary] },
+  );
+  await expect(
+    facts.and(page.getByText("Gateway default", { exact: true })),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("term").filter({ hasText: "Failover" }),
+  ).toHaveCount(0);
+  await expect(page.getByText("personal/astra", { exact: true })).toBeVisible();
+});
+
+test("nested targets can filter the child catalog and retain links when the alias is disabled", async ({
+  page,
+  app,
+}) => {
+  app.data.aliases.child = { targets: [secondary], enabled: false };
+  app.data.aliases.other = { targets: [{ ...primary, weight: 1 }] };
+  await edit(
+    { app, page },
+    { strategy: "direct", targets: [{ alias: "child" }] },
+  );
+  const target = combo(page, "Target account or alias");
+  const filter = combo(page, "Target model filter");
+  await expect(page.getByRole("link", { name: "View child" })).toHaveAttribute(
+    "href",
+    /aliases\/child$/,
+  );
+  await expect(page.getByText(/· Disabled/)).toBeVisible();
+  await choose(filter, "astra");
+  await expect(filter).toHaveValue("astra");
+  await choose(filter, "");
+  await expect(filter).toHaveValue("Use alias selection");
+  await choose(target, "alias:other");
+  await expect(page.getByText(/· Direct/)).toBeVisible();
+  await choose(target, "account:main");
+  await expect(combo(page, "Target model")).toHaveValue("Choose a model");
+  await expect(page.getByRole("link", { name: "View other" })).toHaveCount(0);
+});
+
+test("stale accounts and hidden models stay visible while a replacement is selected", async ({
+  page,
+  app,
+}) => {
+  const catalog = models();
+  catalog[1].models = {};
+  catalog[1].error = "Unavailable";
+  await edit(
+    { app, page },
+    {
+      strategy: "round_robin",
+      targets: [
+        { connection: "missing", model: "old" },
+        { connection: "main", model: "archived" },
+      ],
+    },
+    catalog,
+  );
+  await expect(combo(page, "Target 1 account or alias")).toHaveValue(
+    "missing · Unavailable",
+  );
+  await expect(combo(page, "Target 2 model")).toHaveValue(
+    "archived · Unavailable",
+  );
+  await expect(
+    page.getByText("This model is unavailable", { exact: false }),
+  ).toHaveCount(2);
+  await choose(combo(page, "Target 1 account or alias"), "account:personal");
+  await expect(combo(page, "Target 1 model")).toHaveValue("No enabled models");
+  await expect(
+    page.getByText("This account’s catalog could not load.", { exact: false }),
+  ).toBeVisible();
+  await choose(combo(page, "Target 2 model"), "vendor/chat");
+  await expect(
+    page.getByText("This model is unavailable", { exact: false }),
+  ).toHaveCount(0);
+});
+
+test("field checks reject containers and preserve an explicit false when submission fails", async ({
+  page,
+  app,
+}) => {
+  await edit(
+    { app, page },
+    { checks: [{ path: "/accepted", operator: "equals" }] },
+  );
+  const payloads = [];
+  await page.route("**/api/workspace/aliases/route", (route) => {
+    payloads.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: error("Updated elsewhere") });
+  });
+  await app.button("Responses").click();
+  const literal = page.getByLabel("Value as JSON");
+  await literal.fill('{"accepted":false}');
+  await app.button("Save alias").click();
+  await expect(
+    page.getByText("Use a short JSON string,", { exact: false }),
+  ).toBeVisible();
+  expect(payloads).toHaveLength(0);
+  await literal.fill("false");
+  await app.button("Save alias").click();
+  await expect(app.error("Updated elsewhere")).toBeVisible();
+  expect(payloads[0].alias.checks).toEqual([
+    { path: "/accepted", operator: "equals", value: false },
+  ]);
+  await expect(literal).toHaveValue("false");
+});
+
+test("required search limits and evaluator credentials guide the user to the first invalid panel", async ({
+  page,
+  app,
+}) => {
+  app.data.searxng_configured = true;
+  await edit({ app, page });
+  await app.button("Responses").click();
+  await choose(combo(page, "Search provider"), "searxng");
+  await choose(combo(page, "Search query"), "custom");
+  await page
+    .getByRole("checkbox", { name: /Require a completed web search/ })
+    .check();
+  await app.button("Limits").click();
+  const limit = page.getByLabel("Web searches", { exact: true });
+  await limit.fill("0");
+  await app.button("Responses").click();
+  await app.button("Save alias").click();
+  await expect(limit).toBeFocused();
+  await limit.clear();
+  await app.button("Responses").click();
+  const review = page.getByRole("checkbox", { name: /Review each answer/ });
+  await review.check();
+  const save = app.button("Save alias");
+  await save.click();
+  await expect(
+    page.getByText("Choose an evaluator provider account."),
+  ).toBeVisible();
+  await choose(combo(page, "Evaluator provider account"), "main");
+  await save.click();
+  await expect(
+    page.getByText("Choose an available evaluator model."),
+  ).toBeVisible();
+  await choose(combo(page, "Evaluator model"), "vendor/chat");
+  await save.click();
+  const criteria = page.getByLabel("Acceptance criteria");
+  await expect(criteria).toBeFocused();
+  await criteria.fill("Keep each quote short.");
+  await review.uncheck();
+  await expect(criteria).toHaveCount(0);
 });
