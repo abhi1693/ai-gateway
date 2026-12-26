@@ -75,9 +75,17 @@ def is_response(job: Job) -> bool:
     return job.group_id == "resp_bg_" + job.id
 
 
+def parse_result(raw: bytes) -> dict[str, Any]:
+    body = json.loads(raw)
+    if not isinstance(body, dict):
+        raise TypeError("Expected a stored response object")
+    return body
+
+
 def result_bytes(job: Job, encrypted: bytes) -> bytes:
     """Join the visible transcript at read time without duplicating sensitive input."""
     raw = decrypt(job, "response", encrypted)
+    result = parse_result(raw)
     if not job.request or is_response(job):
         return raw
     try:
@@ -85,7 +93,6 @@ def result_bytes(job: Job, encrypted: bytes) -> bytes:
     except InvalidToken:
         # Previously completed results may outlive readable restart input.
         return raw
-    result = json.loads(raw)
     result["job_id"] = job.id
     result["requested_output"] = body.get("output_file", {}).get("format") or next(
         (kind for kind in body.get("modalities", []) if kind != "text"),

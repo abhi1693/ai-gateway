@@ -88,6 +88,16 @@ def test_browser_transport_endpoints_are_in_generated_contract():
                     "schema"
                 ] == {"$ref": "#/components/schemas/ErrorDetail"}
     assert not mutations
+    job = "/api/workspace/jobs/{job_id}"
+    for action, method, codes in (
+        ("/result", "get", (404, 409, 410, 503)),
+        ("/restart", "post", (400, 403, 404, 409, 410, 413, 429, 503)),
+    ):
+        responses = paths[job + action][method]["responses"]
+        for code in codes:
+            assert responses[str(code)]["content"]["application/json"]["schema"] == {
+                "$ref": "#/components/schemas/ErrorDetail"
+            }
     chat = paths["/api/workspace/playground/chat"]["post"]
     assert "text/event-stream" in chat["responses"]["200"]["content"]
     for path in ("/api/workspace/costs/export", "/api/account/costs/export"):

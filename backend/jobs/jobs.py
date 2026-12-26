@@ -105,7 +105,14 @@ async def read_result(
             data = await compute(
                 videos.mp4 if video else store.result_bytes, job, encrypted
             )
-        except (InvalidToken, ValueError, KeyError, TypeError, IndexError):
+        except (
+            InvalidToken,
+            ValueError,
+            KeyError,
+            TypeError,
+            IndexError,
+            RecursionError,
+        ):
             return failure(503, "job_result_unavailable")
         if job.expires is None or time.time() >= job.expires:
             return failure(410, "job_expired")

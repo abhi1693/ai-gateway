@@ -19,10 +19,7 @@ if TYPE_CHECKING:
 
 
 def _saved_response(job: InferenceJob, encrypted: bytes) -> Payload:
-    body = json.loads(job_store.decrypt(job, "response", encrypted))
-    if not isinstance(body, dict):
-        raise TypeError("Expected a stored response object")
-    return body
+    return job_store.parse_result(job_store.decrypt(job, "response", encrypted))
 
 
 def encode(
@@ -86,7 +83,7 @@ async def previous(meter: "Meter", key: str) -> tuple[Payload, list[Payload]]:
         raise HTTPException(409, "response_not_completed")
     try:
         saved = await compute(unpack_previous, job, encrypted)
-    except (InvalidToken, ValueError, KeyError, TypeError):
+    except (InvalidToken, ValueError, KeyError, TypeError, RecursionError):
         raise HTTPException(503, "response_unavailable") from None
     current, _, _ = await job_store.lookup(meter, identifier, background=True)
     if current["status"] != "succeeded":
@@ -125,7 +122,7 @@ async def resource(request: Request, key: str) -> Response:
         data = await compute(
             encode, job, view, encrypted, request.query_params if inputs else None
         )
-    except (InvalidToken, ValueError, KeyError, TypeError):
+    except (InvalidToken, ValueError, KeyError, TypeError, RecursionError):
         return failure(503, "response_unavailable")
     if inputs or encrypted is not None:
         current, _, _ = await job_store.lookup(meter, identifier, background=True)

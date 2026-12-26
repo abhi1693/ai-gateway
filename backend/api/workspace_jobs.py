@@ -155,6 +155,75 @@ async def one(
     return row
 
 
+async def _change(
+    engine: AsyncEngine,
+    router: "Router | None",
+    job_id: str,
+    user: dict[str, Any],
+    *,
+    erase: bool,
+) -> WorkspaceJob:
+    async with AsyncSession(engine) as s, s.begin():
+        job, label, input_available = await one(s, user, job_id, lock=True)
+        now = time.time()
+        # A stale cancel confirmation must never delete a newly finished answer.
+        allowed = ("succeeded",) if erase else store.PENDING
+        if job.status not in allowed:
+            raise HTTPException(
+                409, "Job status changed. Refresh and try again.", headers=PRIVATE
+            )
+        store.cancel_or_erase(job, now)
+        item = summary(job, label, input_available, now)
+    if item.status == "cancelling" and router:
+        router.jobs.cancel(job_id)
+    return item
+
+
+async def _result(
+    engine: AsyncEngine,
+    require: "SessionDependency",
+    request: Request,
+    job_id: str,
+    user: dict[str, Any],
+) -> Response:
+    async with AsyncSession(engine) as s:
+        job = (
+            await s.exec(
+                select(Job).where(*owned(user, time.time()), col(Job.id) == job_id)
+            )
+        ).first()
+    if not job:
+        raise HTTPException(404, "Job not found", headers=PRIVATE)
+    if (
+        job.status != "succeeded"
+        or not job.response
+        or job.expires is None
+        or job.expires <= time.time()
+    ):
+        raise HTTPException(
+            410 if job.finished else 409, "No result is available.", headers=PRIVATE
+        )
+    try:
+        body = await compute(store.result_bytes, job, job.response)
+    except (InvalidToken, ValueError, TypeError, KeyError, IndexError, RecursionError):
+        raise HTTPException(503, "Job result unavailable.", headers=PRIVATE) from None
+    # Reauthorize after decryption and check for concurrent erasure.
+    current = await require(request)
+    async with AsyncSession(engine) as s:
+        latest, _, _ = await one(s, current, job_id)
+        if (
+            latest.status != "succeeded"
+            or latest.expires is None
+            or latest.expires <= time.time()
+        ):
+            raise HTTPException(410, "The result has expired.", headers=PRIVATE)
+    return Response(
+        body,
+        media_type="application/json",
+        headers={**PRIVATE, "X-Content-Type-Options": "nosniff"},
+    )
+
+
 def install(
     api: FastAPI,
     session: params.Depends,
@@ -242,25 +311,23 @@ def install(
             job, label, available = await one(s, user, job_id)
             return summary(job, label, available, time.time())
 
-    async def change(job_id: str, user: dict[str, Any], *, erase: bool) -> WorkspaceJob:
-        async with AsyncSession(engine) as s, s.begin():
-            job, label, input_available = await one(s, user, job_id, lock=True)
-            now = time.time()
-            # A stale cancel confirmation must never delete a newly finished answer.
-            allowed = ("succeeded",) if erase else store.PENDING
-            if job.status not in allowed:
-                raise HTTPException(
-                    409, "Job status changed. Refresh and try again.", headers=PRIVATE
-                )
-            store.cancel_or_erase(job, now)
-            item = summary(job, label, input_available, now)
-        if item.status == "cancelling" and router:
-            router.jobs.cancel(job_id)
-        return item
-
     @api.post(
         path + "/{job_id}/restart",
         operation_id="restartWorkspaceJob",
+        responses={
+            400: error_response("The stored request or processing mode is invalid."),
+            403: error_response(
+                "Choose an active token with access to this job's target."
+            ),
+            404: error_response("The job or its target was not found."),
+            409: error_response(
+                "The job is active, the workspace changed or the submission conflicts."
+            ),
+            410: error_response("The original request is no longer available."),
+            413: error_response("The stored request is too large."),
+            429: error_response("The workspace queue or token limit was reached."),
+            503: error_response("The queue or the stored request is unavailable."),
+        },
         status_code=202,
         max_body_size=4096,
     )
@@ -291,7 +358,7 @@ def install(
         response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]
     ) -> WorkspaceJob:
         response.headers.update(PRIVATE)
-        return await change(job_id, user, erase=False)
+        return await _change(engine, router, job_id, user, erase=False)
 
     @api.delete(
         path + "/{job_id}/result",
@@ -305,7 +372,7 @@ def install(
         response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]
     ) -> WorkspaceJob:
         response.headers.update(PRIVATE)
-        return await change(job_id, user, erase=True)
+        return await _change(engine, router, job_id, user, erase=True)
 
     @api.get(
         path + "/{job_id}/result",
@@ -313,6 +380,7 @@ def install(
         response_model=dict,
         responses={
             404: missing_job,
+            409: error_response("The job has not finished."),
             503: error_response("The job result is unavailable."),
             410: error_response("The job result expired."),
         },
@@ -320,41 +388,4 @@ def install(
     async def result(
         request: Request, job_id: JobId, user: Annotated[dict[str, Any], session]
     ) -> Response:
-        async with AsyncSession(engine) as s:
-            job = (
-                await s.exec(
-                    select(Job).where(*owned(user, time.time()), col(Job.id) == job_id)
-                )
-            ).first()
-        if not job:
-            raise HTTPException(404, "Job not found", headers=PRIVATE)
-        if (
-            job.status != "succeeded"
-            or not job.response
-            or job.expires is None
-            or job.expires <= time.time()
-        ):
-            raise HTTPException(
-                410 if job.finished else 409, "No result is available.", headers=PRIVATE
-            )
-        try:
-            body = await compute(store.result_bytes, job, job.response)
-        except InvalidToken:
-            raise HTTPException(
-                503, "Job result unavailable.", headers=PRIVATE
-            ) from None
-        # Reauthorize after decryption and check for concurrent erasure.
-        current = await require(request)
-        async with AsyncSession(engine) as s:
-            latest, _, _ = await one(s, current, job_id)
-            if (
-                latest.status != "succeeded"
-                or latest.expires is None
-                or latest.expires <= time.time()
-            ):
-                raise HTTPException(410, "The result has expired.", headers=PRIVATE)
-        return Response(
-            body,
-            media_type="application/json",
-            headers={**PRIVATE, "X-Content-Type-Options": "nosniff"},
-        )
+        return await _result(engine, require, request, job_id, user)
