@@ -50,7 +50,7 @@ if TYPE_CHECKING:
             /,
             *,
             dimensions: Sequence[tuple[int, int]],
-        ) -> Candidate | list[Candidate] | None: ...
+        ) -> Candidate | None: ...
 
 
 @dataclass(frozen=True, slots=True)
