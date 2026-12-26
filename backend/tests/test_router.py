@@ -379,7 +379,9 @@ async def test_device_login_requires_home_before_connecting(monkeypatch):
     assert not challenge.done()
 
 
-@pytest.mark.parametrize("invalid", [None, "login", "account"])
+@pytest.mark.parametrize(
+    "invalid", [None, "login", "account", "refused", "missing_file", "wrong_kind"]
+)
 async def test_device_login_worker_replies(tmp_path, monkeypatch, invalid):
     from api import subscriptions
 
@@ -398,26 +400,39 @@ async def test_device_login_worker_replies(tmp_path, monkeypatch, invalid):
         for message in (
             {"id": 1, "result": {}},
             {"id": 2, "result": [] if invalid == "login" else login},
+            {"method": "account/updated"},
             {
                 "method": "account/login/completed",
                 "params": {"loginId": "other", "success": False},
             },
             {
                 "method": "account/login/completed",
-                "params": {"loginId": "current", "success": True},
+                "params": {"loginId": "current", "success": invalid != "refused"},
             },
             {
                 "id": 3,
                 "result": {
-                    "account": [] if invalid == "account" else {"type": "chatgpt"}
+                    "account": (
+                        []
+                        if invalid == "account"
+                        else {
+                            "type": "apiKey" if invalid == "wrong_kind" else "chatgpt"
+                        }
+                    )
                 },
             },
         )
     ]
-    (tmp_path / "auth.json").write_text("{}")
+    if invalid != "missing_file":
+        (tmp_path / "auth.json").write_text("{}")
     account = Account("a", "ws://local", home=tmp_path)
     challenge = asyncio.get_running_loop().create_future()
-    if invalid:
+    if invalid in ("refused", "wrong_kind", "missing_file"):
+        with pytest.raises(
+            ValueError, match="refused" if invalid == "refused" else "incomplete"
+        ):
+            await subscriptions.authorize(account, challenge)
+    elif invalid:
         with pytest.raises(TypeError, match="Invalid"):
             await subscriptions.authorize(account, challenge)
     else:
