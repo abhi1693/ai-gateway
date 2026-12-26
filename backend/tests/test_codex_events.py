@@ -246,3 +246,218 @@ def test_malformed_worker_fragments_do_not_become_answer_text():
     assert turn.fragment("item/agentMessage/delta", {"delta": "unknown"}, 0) is None
     with pytest.raises(TypeError):
         turn.fragment(codex_chat.ITEM_COMPLETED, {"item": {**item, "text": 42}}, 0)
+
+
+@pytest.mark.parametrize(
+    ("role", "content", "error"),
+    [
+        ("user", [{"type": "audio"}], ValueError),
+        ("user", 42, TypeError),
+        ("tool", "secret", ValueError),
+        ("assistant", "no user question", ValueError),
+        ("user", " ", ValueError),
+    ],
+)
+def test_reject_unsupported_history_before_starting_a_turn(role, content, error):
+    with pytest.raises(error):
+        codex_chat.translate(
+            {"messages": [{"role": role, "content": content}]}, "model"
+        )
+
+
+def test_instructions_remain_separate_and_boolean_schemas_survive():
+    data = {
+        "messages": [
+            {"role": "system", "content": "system"},
+            {"role": "developer", "content": "developer"},
+            {"role": "user", "content": "ask"},
+        ]
+    }
+    thread, turn = codex_chat.translate(data, "model")
+    assert thread["developerInstructions"] == "system\n\ndeveloper"
+    assert turn["input"] == [{"type": "text", "text": "ask"}]
+    schema = {"anyOf": [False, {"type": "string", "format": "uri"}]}
+    assert codex_chat.output_schema(schema) == {"anyOf": [False, {"type": "string"}]}
+
+
+async def test_worker_interactive_requests_receive_only_a_denial():
+    ws = AsyncMock()
+    ws.recv.return_value = json.dumps(
+        {"id": 7, "method": "item/permissions/requestApproval"}
+    )
+    with pytest.raises(ValueError):
+        await codex_chat.receive(ws)
+    ws.send.assert_awaited_once()
+    assert json.loads(ws.send.await_args.args[0]) == {
+        "id": 7,
+        "error": {"code": -32601, "message": "Disabled"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("response", "exc"),
+    [
+        ({"error": {"message": "private"}}, codex_chat.Rejection),
+        ({"result": []}, TypeError),
+    ],
+)
+async def test_worker_rpc_requires_a_successful_object_response(response, exc):
+    ws = AsyncMock()
+    ws.recv.return_value = json.dumps({"id": 2, **response})
+    with pytest.raises(exc) as error:
+        await codex_chat.rpc(ws, 2, "thread/start", {})
+    assert "private" not in str(error.value)
+
+
+def test_search_operations_stop_at_either_limit_and_skip_unidentified_results():
+    searches = set()
+    codex_chat._record_web_item({}, True, searches, None)
+    assert not searches
+    job = SimpleNamespace(
+        alias=SimpleNamespace(max_searches=0, max_web_operations=None),
+        operations=0,
+        search_attempts=0,
+    )
+    meter = SimpleNamespace(run=job, operations={})
+    item = {"id": "too-many", "action": {"type": "search"}}
+    with pytest.raises(codex_chat.Rejection) as error:
+        codex_chat._record_web_item(item, True, searches, meter)
+    assert (error.value.status, error.value.code) == (429, "search_limit")
+    assert job.search_attempts == 1
+    meter.operations = {str(i): "search" for i in range(4096)}
+    with pytest.raises(codex_chat.Rejection) as error:
+        codex_chat._record_web_item(item, True, searches, meter)
+    assert (error.value.status, error.value.code) == (429, "web_operation_limit")
+    assert len(meter.operations) == 4096
+    assert not searches
+
+
+async def test_budget_delay_is_returned_without_reserving_a_turn():
+    pool = SimpleNamespace(before_turn=AsyncMock())
+    account = SimpleNamespace(budget_delay=AsyncMock(return_value=120))
+    meter = SimpleNamespace()
+    with pytest.raises(codex_chat.Rejection) as denied:
+        await codex_chat._admit_turn(pool, account, "a", meter, {"weekly": 75})
+    assert (denied.value.status, denied.value.code) == (429, "subscription_quota_limit")
+    assert meter.retry_after == 120
+    pool.before_turn.assert_not_awaited()
+
+
+async def test_start_rejection_is_not_accounted_as_sent():
+    ws = AsyncMock()
+    ws.recv.return_value = json.dumps(
+        {"id": 3, "error": {"code": "rate_limit_exceeded"}}
+    )
+    meter = SimpleNamespace(sent=True)
+    events = codex_chat._TurnEvents(ws, "t", None)
+    with pytest.raises(codex_chat.Rejection) as error:
+        await events.wait_for_start(meter)
+    assert error.value.code == "codex_rate_limited"
+    assert not meter.sent
+
+
+async def test_failed_turn_uses_last_non_retrying_error_and_ignores_unrelated_items():
+    ws = AsyncMock()
+    ws.recv.side_effect = [
+        started(),
+        json.dumps({"id": 100, "result": {}}),
+        event("item/completed", item={"type": "reasoning", "text": "private"}),
+        event("error", error={"code": "rate_limit_exceeded"}),
+        event("turn/completed", turn={"id": "u", "status": "failed"}),
+    ]
+    events = codex_chat._TurnEvents(ws, "t", None)
+    with pytest.raises(codex_chat.Rejection) as error:
+        await anext(
+            codex_chat._turn_output(
+                events, SimpleNamespace(home=None), {}, set(), None, None
+            )
+        )
+    assert error.value.code == "codex_rate_limited"
+    ws.send.assert_not_awaited()
+
+
+async def test_invalid_delta_interrupts_an_active_text_turn():
+    ws = AsyncMock()
+    ws.recv.side_effect = [
+        started(),
+        event(
+            "item/started",
+            item={"type": "agentMessage", "phase": "final_answer", "id": "a"},
+        ),
+        event("item/agentMessage/delta", itemId="a", delta=42),
+    ]
+    events = codex_chat._TurnEvents(ws, "t", None)
+    with pytest.raises(TypeError):
+        await anext(
+            codex_chat._turn_output(
+                events, SimpleNamespace(home=None), {}, set(), None, None
+            )
+        )
+    assert json.loads(ws.send.await_args.args[0])["method"] == "turn/interrupt"
+
+
+@pytest.mark.parametrize("image", [True, False])
+async def test_oversize_disconnect_is_only_an_image_error_for_an_image_turn(image):
+    from websockets.exceptions import ConnectionClosed
+    from websockets.frames import Close, CloseCode
+
+    ws = AsyncMock()
+    item = {"type": "imageGeneration" if image else "reasoning"}
+    ws.recv.side_effect = [
+        started(),
+        event("item/started", item=item),
+        ConnectionClosed(None, Close(CloseCode.MESSAGE_TOO_BIG, "too large")),
+    ]
+    meter = SimpleNamespace(operation="chat")
+    events = codex_chat._TurnEvents(ws, "t", None)
+    with pytest.raises(codex_chat.Rejection if image else ConnectionClosed) as error:
+        await anext(
+            codex_chat._turn_output(
+                events, SimpleNamespace(home=None), {}, set(), meter, None
+            )
+        )
+    if image:
+        assert error.value.code == "codex_image_unavailable"
+        assert meter.operation == "image"
+    else:
+        assert meter.operation == "chat"
+    assert json.loads(ws.send.await_args.args[0])["method"] == "turn/interrupt"
+
+
+@pytest.mark.parametrize(
+    ("exc", "code", "status"),
+    [
+        (
+            codex_chat.Rejection(429, "codex_rate_limited", "rate_limit"),
+            "codex_rate_limited",
+            429,
+        ),
+        (TimeoutError("private"), "provider_timeout", 504),
+        (OSError("private"), "upstream_error", 502),
+    ],
+)
+async def test_stream_interruption_after_image_never_sends_done(exc, code, status):
+    from observability.measurements import Observation
+    from test_image_inputs import SOURCE
+
+    async def source():
+        yield {"type": "image_url", "image_url": {"url": SOURCE}}
+        raise exc
+
+    meter = SimpleNamespace(observation=Observation(), run=None)
+    frames = [
+        frame
+        async for frame in codex_chat.stream(
+            "hello", source(), {}, {}, False, set(), meter
+        )
+    ]
+    assert (
+        json.loads(frames[1][6:])["choices"][0]["delta"]["images"][0]["image_url"][
+            "url"
+        ]
+        == SOURCE
+    )
+    assert json.loads(frames[-1][6:])["error"]["code"] == code
+    assert "private" not in "".join(frames)
+    assert "[DONE]" not in "".join(frames)
+    assert meter.observation.status == status
