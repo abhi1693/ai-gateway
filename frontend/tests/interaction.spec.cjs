@@ -46,7 +46,8 @@ test("typing filters by accent, group and label without committing an invalid ch
   await expect(box).toHaveValue("Montreal");
   const disabled = page.getByRole("option", { name: "Montréal" });
   await expect(disabled).toBeDisabled();
-  await disabled.click({ force: true });
+  await disabled.hover();
+  await expect(disabled).not.toHaveAttribute("aria-selected", "true");
   await box.press("Enter");
   await expect(field).toHaveValue("Pick a city");
   await box.fill("missing");

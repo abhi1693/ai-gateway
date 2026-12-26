@@ -236,3 +236,44 @@ test("settings and attachments preserve format and reject mismatched downloads",
     ["mp4", "wav", "pdf"],
   );
 });
+
+test("only playable inline formats, named files and plain transcripts become artifacts", () => {
+  assert.deepEqual(artifacts("empty", null), []);
+  const items = artifacts("reply", {
+    images: [
+      null,
+      {},
+      { type: "image_url", image_url: {} },
+      { type: "image_url", image_url: { url: "data:image/gif;base64,R0lGOD" } },
+    ],
+    videos: [
+      null,
+      {},
+      { type: "video_url", video_url: { url: 123 } },
+      { type: "video_url", video_url: { url: "https://example.org/" } },
+    ],
+    audio: { format: "mp3", data: "AA", transcript: "  local script  " },
+    files: [
+      null,
+      {},
+      { file: { filename: "reply.txt" } },
+      {
+        file: {
+          filename: "reply.TXT",
+          file_data: "data:text/plain;base64,QQ==",
+        },
+      },
+    ],
+  });
+  assert.deepEqual(
+    items.map((item) => item.filename),
+    ["ai-gateway-reply-4.gif", "ai-gateway-reply-1.mp3", "reply.TXT"],
+  );
+  assert.equal(items[1].transcript, "local script");
+  assert.equal(items[1].url, "data:audio/mpeg;base64,AA");
+  assert.deepEqual(artifacts("reply", { audio: { format: "wav" } }), []);
+  const [audio] = artifacts("reply", {
+    audio: { format: "wav", data: "AA", transcript: {} },
+  });
+  assert.equal(audio.transcript, undefined);
+});

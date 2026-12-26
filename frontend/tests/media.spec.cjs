@@ -77,6 +77,26 @@ test("video captions remain local and follow the same result after reordering", 
     .toBe(false);
 });
 
+test("an audio result without a script accepts local captions and shows readable cues", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Another result" }).click();
+  const input = page.getByLabel("Add captions (.vtt)");
+  await expect(input).toBeVisible({ timeout: 2000 });
+  await input.setInputFiles({
+    name: "speech.vtt",
+    mimeType: "text/vtt",
+    buffer: Buffer.from(
+      "WEBVTT\n\n00:00:00.000 --> 00:00:00.500\nHello\n\n00:00:00.500 --> 00:00:01.000\nWorld\n\n",
+    ),
+  });
+  await page.getByText("Transcript", { exact: true }).click();
+  await expect(page.getByText("Hello World", { exact: true })).toBeVisible();
+  await input.setInputFiles([]);
+  await expect(page.getByText("Transcript", { exact: true })).toHaveCount(0);
+  await expect(page.locator("audio track")).toHaveCount(0);
+});
+
 test("multiple images edit the selected file", async ({ page }) => {
   await page.getByRole("button", { name: "Edit image 2" }).click();
   await expect(page.getByRole("status")).toHaveText("ai-gateway-photos-2.png");

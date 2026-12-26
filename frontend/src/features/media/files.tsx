@@ -1,8 +1,8 @@
 "use client";
 
 import { Download, FileText } from "lucide-react";
-import { Button, Icon, Image, Link, AudioPlayer } from "@/ui/atoms";
-import { VideoResult } from "./video-result";
+import { Button, Icon, Image, Link } from "@/ui/atoms";
+import { MediaResult } from "./media-result";
 import type { Artifact } from "./result";
 
 export function Files({
@@ -21,22 +21,9 @@ export function Files({
           {kind === "image" && (
             <Image src={url} alt={"Generated image " + (i + 1)} />
           )}
-          {kind === "audio" && (
-            <>
-              <AudioPlayer
-                src={url}
-                aria-label="Generated audio"
-                transcript={transcript}
-              />
-              {transcript && (
-                <details>
-                  <summary>Transcript</summary>
-                  <p>{transcript}</p>
-                </details>
-              )}
-            </>
+          {(kind === "audio" || kind === "video") && (
+            <MediaResult kind={kind} src={url} transcript={transcript} />
           )}
-          {kind === "video" && <VideoResult src={url} />}
           <figcaption>
             {kind === "document" && (
               <span>

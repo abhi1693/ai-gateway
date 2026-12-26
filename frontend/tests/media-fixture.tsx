@@ -21,7 +21,7 @@ function recording() {
   wave.set(text.encode("data"), 36);
   header.setUint32(40, wave.length - 44, true);
   wave.fill(128, 44);
-  return btoa(String.fromCharCode(...wave));
+  return btoa(String.fromCodePoint(...wave));
 }
 
 const data = recording();

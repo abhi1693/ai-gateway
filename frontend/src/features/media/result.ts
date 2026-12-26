@@ -94,7 +94,7 @@ export function artifacts(id: string, message: ResultMessage | null) {
       const filename: unknown = item?.file?.filename;
       const url: unknown = item?.file?.file_data;
       if (typeof filename !== "string" || typeof url !== "string") return;
-      const ext = filename.split(".").pop()?.toLowerCase() ?? "";
+      const ext = filename.slice(filename.lastIndexOf(".") + 1).toLowerCase();
       if (
         Object.hasOwn(downloads, ext) &&
         url.startsWith("data:" + downloads[ext] + ";base64,")

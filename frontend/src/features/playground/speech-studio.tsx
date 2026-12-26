@@ -1,7 +1,7 @@
 import { notifyError } from "@/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, AudioLines, Download } from "lucide-react";
-import { AudioPlayer, Button, Icon, Input, Textarea } from "@/ui/atoms";
+import { MediaPlayer, Button, Icon, Input, Textarea } from "@/ui/atoms";
 import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import { sendPlaygroundSpeech, type SpeechInput } from "@/lib/api/generated";
@@ -142,7 +142,7 @@ function SpeechForm({
     speed: string;
   }>();
 
-  const player = useRef<HTMLAudioElement>(null);
+  const player = useRef<HTMLMediaElement>(null);
   const [manualPlay, setManualPlay] = useState(false);
   const recording = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -333,12 +333,15 @@ function SpeechForm({
               {audio.speed ? " · " + audio.speed + "×" : ""}
             </small>
           </output>
-          <AudioPlayer
-            ref={player}
+          <MediaPlayer
+            kind="audio"
+            ref={(element) => {
+              player.current = element;
+            }}
             onPlay={() => setManualPlay(false)}
-            aria-label="Generated speech"
+            label="Generated speech"
             src={audio.url}
-            transcript={audio.script}
+            captions={{ script: audio.script }}
           />
           <a href={audio.url} download={"speech." + audio.format}>
             <Icon icon={Download} />
