@@ -59,6 +59,23 @@ function rawPayload(raw: string, target: string): Payload {
   return { ...data, model: target.trim() };
 }
 
+function numericSettingsError(opts: Options, maxTokens: number) {
+  if (
+    opts.tokens &&
+    (!Number.isSafeInteger(+opts.tokens) ||
+      +opts.tokens < 1 ||
+      +opts.tokens > maxTokens)
+  )
+    return "Check the output limit in Settings.";
+  if (opts.seed && !Number.isSafeInteger(+opts.seed))
+    return "Seed must be an integer.";
+  if (opts.temperature && !(+opts.temperature >= 0 && +opts.temperature <= 2))
+    return "Temperature must be between 0 and 2.";
+  if (opts.topP && !(+opts.topP >= 0 && +opts.topP <= 1))
+    return "Top P must be between 0 and 1.";
+  return "";
+}
+
 // Image inputs and modalities are checked together by the media controls.
 const envelope = new Set([
   "model",
@@ -69,19 +86,11 @@ const envelope = new Set([
 ]);
 function settingsError(targets: Targets, req: Payload, opts: Options) {
   const { variants, capabilities } = targets;
-  if (
-    opts.tokens &&
-    (!Number.isSafeInteger(+opts.tokens) ||
-      +opts.tokens < 1 ||
-      +opts.tokens > (capabilities?.max_output_tokens ?? Infinity))
-  )
-    return "Check the output limit in Settings.";
-  if (opts.seed && !Number.isSafeInteger(+opts.seed))
-    return "Seed must be an integer.";
-  if (opts.temperature && !(+opts.temperature >= 0 && +opts.temperature <= 2))
-    return "Temperature must be between 0 and 2.";
-  if (opts.topP && !(+opts.topP >= 0 && +opts.topP <= 1))
-    return "Top P must be between 0 and 1.";
+  const error = numericSettingsError(
+    opts,
+    capabilities?.max_output_tokens ?? Infinity,
+  );
+  if (error) return error;
   if (req.stream && req.include_input)
     return "Turn off streaming to include input messages in the response.";
   if (!variants.length) return "";
