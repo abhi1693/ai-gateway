@@ -176,6 +176,7 @@ class Definition(
     ) -> dict[str, str]:
         """List models through an authenticated client bound to this connection."""
         discovered: CapabilityMap = {}
+        pending_facts: FactMap | None = {} if facts is not None else None
         collect = capabilities is not None or facts is not None
 
         async def fetch(cursor: str | None) -> Page:
@@ -190,11 +191,17 @@ class Definition(
                     b"".join([part async for part in bounded(response)])
                 )
             return await compute(
-                self._index_page, data, provider, discovered if collect else None, facts
+                self._index_page,
+                data,
+                provider,
+                discovered if collect else None,
+                pending_facts,
             )
 
         models = await collect_pages(fetch)
-        await self.enrich_catalog(client, provider, models, discovered, facts)
+        await self.enrich_catalog(client, provider, models, discovered, pending_facts)
+        if facts is not None and pending_facts:
+            facts.update(pending_facts)
         if capabilities is not None:
             capabilities.clear()
             capabilities.update(discovered)
