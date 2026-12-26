@@ -449,6 +449,161 @@ class GatewayResponse(Response):
         return saved and status == "completed" and not recorder.error
 
 
+@dataclass(frozen=True, slots=True)
+class _Conversation:
+    engine: AsyncEngine
+    router: "Router | None"
+    user: dict[str, Any]
+
+    async def read(
+        self,
+        chat_id: str,
+        number: int | None = None,
+        *,
+        cancel_turn: str | None = None,
+    ) -> bytes:
+        try:
+            return await store.detail(
+                self.engine,
+                self.user["owner"],
+                chat_id,
+                number,
+                refresh=lambda turn, response: self.background(
+                    turn, response, cancel_turn
+                ),
+            )
+        except InvalidToken:
+            raise HTTPException(
+                503, "Conversation is unavailable.", headers=PRIVATE
+            ) from None
+
+    async def background(
+        self,
+        turn: store.Turn,
+        response: dict[str, Any],
+        cancel_turn: str | None = None,
+    ) -> dict[str, Any]:
+        if cancel_turn and turn.id != cancel_turn:
+            raise HTTPException(409, "This turn is no longer active.")
+        status, result = await WorkspaceInference(
+            self.engine, self.router, self.user, turn.token_id
+        ).background(
+            background_id=response["id"],
+            cancel=bool(cancel_turn),
+        )
+        if status >= 500 or status == 429:
+            raise HTTPException(503, "Could not refresh the background response.")
+        turn.status = turn_status(result) if status == 200 else "failed"
+        if turn.status != "running":
+            turn.duration_ms = await store.job_duration(
+                self.engine, self.user["owner"], turn.token_id, response["id"]
+            )
+            turn.http_status = status
+            await store.finish(
+                self.engine,
+                self.user["owner"],
+                turn.chat,
+                turn,
+                turn.request_id,
+                result,
+                status=turn.status,
+                http_status=status,
+                duration_ms=turn.duration_ms,
+            )
+        return result
+
+
+def _install_history(
+    api: FastAPI,
+    session: params.Depends,
+    engine: AsyncEngine,
+    router: "Router | None",
+    require: "SessionDependency",
+) -> None:
+    @api.get(
+        ROOT + "/chats",
+        operation_id="listPlaygroundChats",
+        responses={503: error_response("Chat history is unavailable.")},
+    )
+    async def listing(
+        response: Response,
+        user: Annotated[dict[str, Any], session],
+        offset: int = Query(0, ge=0),
+        limit: int = Query(40, ge=1, le=100),
+    ) -> store.ChatHistory:
+        response.headers.update(PRIVATE)
+        try:
+            return await store.history(engine, user["owner"], offset, limit)
+        except InvalidToken:
+            raise HTTPException(
+                503, "Chat history is unavailable.", headers=PRIVATE
+            ) from None
+
+    chat_errors: dict[int | str, dict[str, object]] = {
+        404: error_response("Conversation or turn not found."),
+        503: error_response("The conversation is unavailable."),
+    }
+
+    @api.post(
+        ROOT + "/chats/{chat_id}/turns/{turn_id}/cancel",
+        operation_id="cancelPlaygroundTurn",
+        status_code=204,
+        responses={
+            **chat_errors,
+            409: error_response("This turn is no longer active."),
+        },
+    )
+    async def cancel(
+        chat_id: store.Identifier,
+        turn_id: store.Identifier,
+        user: Annotated[dict[str, Any], session],
+    ) -> None:
+        await _Conversation(engine, router, user).read(chat_id, cancel_turn=turn_id)
+
+    @api.get(
+        ROOT + "/chats/{chat_id}",
+        operation_id="getPlaygroundChat",
+        response_model=store.ChatDetail,
+        responses=chat_errors,
+    )
+    async def detail(
+        request: Request,
+        chat_id: store.Identifier,
+        number: int | None = Query(None, ge=1),
+        *,
+        user: Annotated[dict[str, Any], session],
+    ) -> Response:
+        data = await _Conversation(engine, router, user).read(chat_id, number)
+        # Check the current browser binding and concurrent deletion after decryption.
+        current = await require(request)
+        async with AsyncSession(engine) as s:
+            await store.get_chat(s, current["owner"], chat_id)
+        return Response(data, media_type="application/json", headers=PRIVATE)
+
+    @api.patch(
+        ROOT + "/chats/{chat_id}",
+        operation_id="renamePlaygroundChat",
+        status_code=204,
+        max_body_size=2048,
+    )
+    async def rename(
+        chat_id: store.Identifier,
+        body: store.RenameChat,
+        user: Annotated[dict[str, Any], session],
+    ) -> None:
+        await store.rename(engine, user["owner"], chat_id, body.title)
+
+    @api.delete(
+        ROOT + "/chats/{chat_id}", operation_id="deletePlaygroundChat", status_code=204
+    )
+    async def erase(
+        chat_id: store.Identifier, user: Annotated[dict[str, Any], session]
+    ) -> None:
+        await store.remove(engine, user["owner"], chat_id)
+        if router:
+            await router.cache.purge(user["owner"], "chat", chat_id)
+
+
 def install(
     api: FastAPI,
     session: params.Depends,
@@ -647,127 +802,4 @@ def install(
             return chat_protocol.failure(400, "invalid_request")
         return GatewayResponse(engine, router, credential, body, wire)
 
-    @api.get(
-        ROOT + "/chats",
-        operation_id="listPlaygroundChats",
-        responses={503: error_response("Chat history is unavailable.")},
-    )
-    async def listing(
-        response: Response,
-        user: Annotated[dict[str, Any], session],
-        offset: int = Query(0, ge=0),
-        limit: int = Query(40, ge=1, le=100),
-    ) -> store.ChatHistory:
-        response.headers.update(PRIVATE)
-        try:
-            return await store.history(engine, user["owner"], offset, limit)
-        except InvalidToken:
-            raise HTTPException(
-                503, "Chat history is unavailable.", headers=PRIVATE
-            ) from None
-
-    async def background(
-        user: dict[str, Any],
-        turn: store.Turn,
-        response: dict[str, Any],
-        cancel_turn: str | None = None,
-    ) -> dict[str, Any]:
-        if cancel_turn and turn.id != cancel_turn:
-            raise HTTPException(409, "This turn is no longer active.")
-        status, result = await WorkspaceInference(
-            engine, router, user, turn.token_id
-        ).background(
-            background_id=response["id"],
-            cancel=bool(cancel_turn),
-        )
-        if status >= 500 or status == 429:
-            raise HTTPException(503, "Could not refresh the background response.")
-        turn.status = turn_status(result) if status == 200 else "failed"
-        if turn.status != "running":
-            turn.duration_ms = await store.job_duration(
-                engine, user["owner"], turn.token_id, response["id"]
-            )
-            turn.http_status = status
-            await store.finish(
-                engine,
-                user["owner"],
-                turn.chat,
-                turn,
-                turn.request_id,
-                result,
-                status=turn.status,
-                http_status=status,
-                duration_ms=turn.duration_ms,
-            )
-        return result
-
-    @api.post(
-        ROOT + "/chats/{chat_id}/turns/{turn_id}/cancel",
-        operation_id="cancelPlaygroundTurn",
-        status_code=204,
-    )
-    async def cancel(
-        chat_id: store.Identifier,
-        turn_id: store.Identifier,
-        user: Annotated[dict[str, Any], session],
-    ) -> None:
-        await store.detail(
-            engine,
-            user["owner"],
-            chat_id,
-            refresh=lambda turn, response: background(user, turn, response, turn_id),
-        )
-
-    @api.get(
-        ROOT + "/chats/{chat_id}",
-        operation_id="getPlaygroundChat",
-        response_model=store.ChatDetail,
-        responses={503: error_response("The conversation is unavailable.")},
-    )
-    async def detail(
-        request: Request,
-        chat_id: store.Identifier,
-        number: int | None = Query(None, ge=1),
-        *,
-        user: Annotated[dict[str, Any], session],
-    ) -> Response:
-        try:
-            data = await store.detail(
-                engine,
-                user["owner"],
-                chat_id,
-                number,
-                refresh=lambda turn, response: background(user, turn, response),
-            )
-        except InvalidToken:
-            raise HTTPException(
-                503, "Conversation is unavailable.", headers=PRIVATE
-            ) from None
-        # Check the current browser binding and concurrent deletion after decryption.
-        current = await require(request)
-        async with AsyncSession(engine) as s:
-            await store.get_chat(s, current["owner"], chat_id)
-        return Response(data, media_type="application/json", headers=PRIVATE)
-
-    @api.patch(
-        ROOT + "/chats/{chat_id}",
-        operation_id="renamePlaygroundChat",
-        status_code=204,
-        max_body_size=2048,
-    )
-    async def rename(
-        chat_id: store.Identifier,
-        body: store.RenameChat,
-        user: Annotated[dict[str, Any], session],
-    ) -> None:
-        await store.rename(engine, user["owner"], chat_id, body.title)
-
-    @api.delete(
-        ROOT + "/chats/{chat_id}", operation_id="deletePlaygroundChat", status_code=204
-    )
-    async def erase(
-        chat_id: store.Identifier, user: Annotated[dict[str, Any], session]
-    ) -> None:
-        await store.remove(engine, user["owner"], chat_id)
-        if router:
-            await router.cache.purge(user["owner"], "chat", chat_id)
+    _install_history(api, session, engine, router, require)

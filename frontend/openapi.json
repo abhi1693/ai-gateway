@@ -20197,6 +20197,16 @@
             },
             "description": "Sign in required."
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Conversation or turn not found."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -20311,6 +20321,26 @@
             },
             "description": "Sign in required."
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Conversation or turn not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "This turn is no longer active."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -20320,6 +20350,16 @@
               }
             },
             "description": "Invalid input."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The conversation is unavailable."
           }
         },
         "summary": "Cancel"
