@@ -59,6 +59,62 @@ def image_facts(info: dict[str, object], caps: Capabilities) -> None:
     ).model_dump()
 
 
+@dataclass(frozen=True, slots=True)
+class _Operations:
+    """Specialist endpoints advertised for a single catalog row."""
+
+    moderation: tuple[str, ...]
+    rerank: bool
+    translation: bool
+    transcription: bool
+    synthesis: bool
+    vector: bool
+
+    @property
+    def audio(self) -> bool:
+        return self.translation or self.transcription or self.synthesis
+
+    @property
+    def specialized(self) -> bool:
+        return bool(self.moderation or self.rerank or self.audio or self.vector)
+
+    def with_chat(
+        self, chat: Capabilities, speech: Capabilities | None, embeddings: bool
+    ) -> Capabilities:
+        if not self.specialized:
+            return chat
+        return replace(
+            chat,
+            rerank=self.rerank or chat.rerank,
+            moderation=self.moderation or chat.moderation,
+            transcription=self.transcription or chat.transcription,
+            translation=self.translation or chat.translation,
+            speech=speech or chat.speech,
+            embeddings=embeddings or chat.embeddings,
+        )
+
+    def dedicated(
+        self, speech: Capabilities | None, embeddings: bool
+    ) -> Capabilities | None:
+        if self.rerank:
+            return Capabilities.reranker()
+        if self.moderation:
+            return Capabilities.moderator(self.moderation)
+        if self.audio:
+            if not (speech or self.transcription or self.translation):
+                return None
+            return replace(
+                speech or Capabilities.transcriber(),
+                transcription=self.transcription,
+                translation=self.translation,
+            )
+        if embeddings:
+            return Capabilities(
+                protocol="embeddings", inputs=("text",), outputs=("embedding",)
+            )
+        return None
+
+
 class AccessCheck(Protocol):
     async def check_access(self, response: httpx.Response) -> None: ...
 
@@ -260,6 +316,76 @@ class Definition(
     ) -> None:
         """Optionally add metadata or models from dedicated provider endpoints."""
 
+    def _operations(self, row: Payload) -> _Operations:
+        return _Operations(
+            moderation=() if self.decision_only else self.moderation_inputs(row),
+            rerank=not self.decision_only and self.is_reranker(row),
+            translation=not self.decision_only and self.is_translation(row),
+            transcription=not self.decision_only and self.is_transcription(row),
+            synthesis=not self.decision_only and self.is_speech(row),
+            vector=self.is_embedding(row),
+        )
+
+    def _catalog_facts(
+        self, row: Payload, caps: Capabilities, chat: bool
+    ) -> dict[str, object]:
+        info = self.model_facts(row)
+        if chat:
+            if (levels := reasoning_levels(row)) is not None:
+                info["reasoning_efforts"] = list(levels)
+            image_facts(info, caps)
+            if caps.video:
+                info["output_video"] = True
+        else:
+            if caps.transcription or caps.translation:
+                info.update(input_audio=True, output_text=True)
+            if caps.protocol == "speech":
+                info.update(input_text=True, output_audio=True)
+        return info
+
+    def _catalog_capabilities(
+        self, row: Payload, provider: Provider, operations: _Operations, chat: bool
+    ) -> Capabilities | None:
+        speech = self.speech_capabilities(row) if operations.synthesis else None
+        if speech and not speech.speech_formats:
+            speech = None
+        vector = operations.vector and self.embeddings and not self.decision_only
+        return (
+            operations.with_chat(
+                self.capabilities(row, provider=provider), speech, vector
+            )
+            if chat
+            else operations.dedicated(speech, vector)
+        )
+
+    def _catalog_row(
+        self,
+        row: Payload,
+        provider: Provider,
+        discovered: CapabilityMap | None,
+        facts: FactMap | None,
+    ) -> str | None:
+        operations = self._operations(row)
+        if operations.specialized and row.get("active") is False:
+            return None
+        chat = (
+            not operations.specialized or self.also_chat(row)
+        ) and self.supports_chat(row)
+        if chat and discovered is None:
+            return model_id(row["id"])
+        caps = self._catalog_capabilities(row, provider, operations, chat)
+        if caps is None:
+            return None
+        name = model_id(row["id"])
+        if discovered is not None:
+            discovered[name] = caps
+        if facts is not None:
+            facts[name] = self._catalog_facts(row, caps, chat)
+        # Vector-only listings belong in inventory, not in the chat model selector.
+        if caps.protocol == "embeddings" and facts is None:
+            return None
+        return name
+
     def parse_page(
         self,
         data: Payload | list[Payload],
@@ -278,92 +404,9 @@ class Definition(
             data["last_id"] = rows[-1]["id"]
         supported = []
         for row in rows:
-            moderation = () if self.decision_only else self.moderation_inputs(row)
-            rerank = not self.decision_only and self.is_reranker(row)
-            if moderation or rerank:
-                if row.get("active") is False:
-                    continue
-                if not (self.also_chat(row) and self.supports_chat(row)):
-                    name = model_id(row["id"])
-                    supported.append({"id": name})
-                    if discovered is not None:
-                        discovered[name] = (
-                            Capabilities.reranker()
-                            if rerank
-                            else Capabilities.moderator(moderation)
-                        )
-                    if facts is not None:
-                        facts[name] = self.model_facts(row)
-                    continue
-            translation = not self.decision_only and self.is_translation(row)
-            transcription = not self.decision_only and self.is_transcription(row)
-            synthesis = not self.decision_only and self.is_speech(row)
-            speech = None
-            if transcription or translation or synthesis:
-                if row.get("active") is False:
-                    continue
-                if synthesis:
-                    speech = self.speech_capabilities(row)
-                    if not speech.speech_formats:
-                        speech = None
-                if not (self.also_chat(row) and self.supports_chat(row)):
-                    if not (speech or transcription or translation):
-                        continue
-                    name = model_id(row["id"])
-                    supported.append({"id": name})
-                    if discovered is not None:
-                        discovered[name] = replace(
-                            speech or Capabilities.transcriber(),
-                            transcription=transcription,
-                            translation=translation,
-                        )
-                    if facts is not None:
-                        info = facts[name] = self.model_facts(row)
-                        if transcription or translation:
-                            info.update(input_audio=True, output_text=True)
-                        if speech:
-                            info.update(input_text=True, output_audio=True)
-                    continue
-            vector = self.is_embedding(row)
-            if vector and row.get("active") is False:
-                continue
-            chat = (not vector or self.also_chat(row)) and self.supports_chat(row)
-            vector = vector and self.embeddings and not self.decision_only
-            if not chat and not vector:
-                continue
-            name = model_id(row["id"])
-            if chat or facts is not None:
+            name = self._catalog_row(row, provider, discovered, facts)
+            if name is not None:
                 supported.append({"id": name})
-            if discovered is None:
-                continue
-            if not chat:
-                discovered[name] = Capabilities(
-                    protocol="embeddings", inputs=("text",), outputs=("embedding",)
-                )
-                if facts is not None:
-                    facts[name] = self.model_facts(row)
-                continue
-            caps = self.capabilities(row, provider=provider)
-            if transcription or translation:
-                caps = replace(
-                    caps, transcription=transcription, translation=translation
-                )
-            if rerank:
-                caps = replace(caps, rerank=True)
-            if moderation:
-                caps = replace(caps, moderation=moderation)
-            if speech:
-                caps = replace(caps, speech=speech)
-            if vector:
-                caps = replace(caps, embeddings=True)
-            discovered[name] = caps
-            if facts is not None:
-                info = facts[name] = self.model_facts(row)
-                if (levels := reasoning_levels(row)) is not None:
-                    info["reasoning_efforts"] = list(levels)
-                image_facts(info, caps)
-                if caps.video:
-                    info["output_video"] = True
         return {**data, "data": supported}
 
 
