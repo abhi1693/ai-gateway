@@ -59,6 +59,37 @@ def inventory_modes(info: Mapping[str, object], direction: str) -> list[str] | N
     return None
 
 
+def _permitted_image(
+    info: Mapping[str, Any], flags: Mapping[str, bool]
+) -> ImageProfile | None:
+    if (
+        not flags["image_generation"]
+        or not info.get("output_image")
+        or not info.get("image_profile")
+    ):
+        return None
+    image = ImageProfile.model_validate(info["image_profile"])
+    image.image_editing &= flags["image_editing"]
+    image.image_references &= flags["image_references"]
+    image.image_mask &= image.image_editing and flags["image_mask"]
+    image.image_preserve_unmasked &= image.image_mask
+    if not image.image_references:
+        image.image_max_inputs = int(image.image_editing)
+    return image if image.image_min_inputs <= image.image_max_inputs else None
+
+
+def _account_modes(
+    row: Workspace, link: Contract, name: str, model: str, info: Mapping[str, Any]
+) -> tuple[list[str] | None, list[str] | None]:
+    inputs = inventory_modes(info, "input")
+    outputs = inventory_modes(info, "output")
+    if link.operation == "chat" and (service := builtin(link.provider)):
+        channel = "subscription" if name in row.config["accounts"] else "api"
+        if listing := service.listing(model, channel):
+            inputs, outputs = listing.inventory_modes(info, inputs, outputs)
+    return inputs, outputs
+
+
 def private_access(
     row: Workspace,
     link: Contract,
@@ -75,12 +106,7 @@ def private_access(
     """
     flags = policy.effective(model)
     video = row.config["providers"].get(name, {}).get("video_generation", False)
-    inputs = inventory_modes(info, "input")
-    outputs = inventory_modes(info, "output")
-    if link.operation == "chat" and (service := builtin(link.provider)):
-        channel = "subscription" if name in row.config["accounts"] else "api"
-        if listing := service.listing(model, channel):
-            inputs, outputs = listing.inventory_modes(info, inputs, outputs)
+    inputs, outputs = _account_modes(row, link, name, model, info)
     image = None
     operations: list[Operation] = []
     if row.rules.get(name, {}).get(model, True):
@@ -88,22 +114,9 @@ def private_access(
             operations.append(link.operation)
         if video and info.get("output_video"):
             operations.append("video")
-        if (
-            flags["image_generation"]
-            and info.get("output_image")
-            and info.get("image_profile")
-        ):
-            image = ImageProfile.model_validate(info["image_profile"])
-            image.image_editing &= flags["image_editing"]
-            image.image_references &= flags["image_references"]
-            image.image_mask &= image.image_editing and flags["image_mask"]
-            image.image_preserve_unmasked &= image.image_mask
-            if not image.image_references:
-                image.image_max_inputs = int(image.image_editing)
-            if image.image_min_inputs <= image.image_max_inputs:
-                operations.append("image")
-            else:
-                image = None
+        image = _permitted_image(info, flags)
+        if image:
+            operations.append("image")
     return AccountModel(
         name=name,
         model=model,

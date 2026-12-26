@@ -164,6 +164,13 @@ class Facts(Strict):
         for stamp in (self.released, self.knowledge):
             if stamp:
                 date.fromisoformat(stamp + "-01" * (2 - stamp.count("-")))
+        self._check_capabilities()
+        if len({v.selector() for v in self.prices}) != len(self.prices):
+            raise ValueError("Duplicate unit price")
+        self._check_operation()
+        return self
+
+    def _check_capabilities(self) -> None:
         for values in (
             self.inputs,
             self.outputs,
@@ -195,8 +202,8 @@ class Facts(Strict):
             raise ValueError("Aspect ratios require video or image generation")
         if self.efforts and self.reasoning is False:
             raise ValueError("Reasoning efforts require reasoning")
-        if len({v.selector() for v in self.prices}) != len(self.prices):
-            raise ValueError("Duplicate unit price")
+
+    def _check_operation(self) -> None:
         expected = {
             "chat": "text",
             "decision": "decision",
@@ -226,7 +233,6 @@ class Facts(Strict):
             self.operation != "image" or "image" not in kinds(self.inputs)
         ):
             raise ValueError("Image operation required")
-        return self
 
 
 class Offering(Strict):
