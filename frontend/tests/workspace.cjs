@@ -315,6 +315,7 @@ function staticPath(s) {
     )
   )
     return s.slice(1) + ".html";
+  if (s === "/caching/defaults") return "caching/defaults.html";
   if (s === "/providers/connections") return "providers/connections.html";
   const profile =
     /^\/(account\/(?:providers|models)|providers|models\/catalog)\/[\w-]+$/.exec(
@@ -325,7 +326,7 @@ function staticPath(s) {
     return s.slice(1) + ".html";
   if (/^\/logs\/[a-f0-9]{32}$/.test(s)) return "logs/record.html";
   const match =
-    /^\/(providers\/connections|models|aliases|tokens|jobs)(?:\/([\w-]+)(\/edit)?)?$/.exec(
+    /^\/(providers\/connections|models|aliases|tokens|jobs|caching)(?:\/([\w-]+)(\/edit)?)?$/.exec(
       s,
     );
   if (!match) return null;

@@ -507,3 +507,44 @@ test("required search limits and evaluator credentials guide the user to the fir
   await review.uncheck();
   await expect(criteria).toHaveCount(0);
 });
+
+test("alias caching shows account restrictions and releases saved connections when requested", async ({
+  app,
+  page,
+}) => {
+  const { config, secondaryId } = require("./cache-data.ts");
+  const settings = config({ account: { response: "off" } });
+  await page.route("**/api/workspace/caching", (route) =>
+    route.fulfill({ json: settings }),
+  );
+  await edit(
+    { app, page },
+    {
+      cache: {
+        response: { policy: "on", connection_id: secondaryId },
+        prompt: { allow_explicit_writes: false },
+      },
+    },
+  );
+  await app.button("Caching").click();
+  await expect(
+    page.getByText(
+      "Disabled by account. The saved override takes effect when allowed.",
+    ),
+  ).toBeVisible();
+  const writes = combo(page, "Paid prompt cache writes");
+  await expect(writes).toHaveValue("Block");
+  await choose(writes, "allow");
+  await expect(writes).toHaveValue("Allow");
+  await choose(writes, "inherit");
+  await expect(writes).toHaveValue("Default");
+  await choose(combo(page, "Reuse mode"), "deduplicate");
+  const release = page.getByText(/release this saved reference/);
+  await expect(release).toBeVisible();
+  const connection = combo(page, "Cache connection");
+  await expect(connection).toHaveValue("Docs");
+  await choose(connection, "inherit");
+  await expect(release).toHaveCount(0);
+  await expect(connection).toHaveCount(0);
+  await expect(page.getByText(/Disabled by account/)).toBeVisible();
+});

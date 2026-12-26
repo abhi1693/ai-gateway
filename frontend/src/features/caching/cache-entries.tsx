@@ -59,17 +59,23 @@ function AnswerDialog({
       ) : (
         <ErrorToast message="Could not open the cached answer. Close and try again." />
       );
-    return result.data ? (
+    if (!result.data)
+      return <output className="status-block">Loading answer…</output>;
+    // The choices in a saved trace are immutable. Their text may repeat
+    // and must not be retained in the React keys.
+    const choices = result.data.answers.map((answer, index) => ({
+      label: "Choice " + (index + 1),
+      answer,
+    }));
+    return (
       <div className="cache-answer-body">
-        {result.data.answers.map((answer, index, all) => (
-          <div key={index}>
-            {all.length > 1 && <strong>Choice {index + 1}</strong>}
+        {choices.map(({ label, answer }) => (
+          <div key={entry.trace_id + ":" + label}>
+            {choices.length > 1 && <strong>{label}</strong>}
             <pre dir="auto">{answer}</pre>
           </div>
         ))}
       </div>
-    ) : (
-      <output className="status-block">Loading answer…</output>
     );
   };
   return (
