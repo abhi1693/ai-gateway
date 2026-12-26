@@ -28,7 +28,13 @@ def clean(choices: list[dict[str, Any]], stream: bool) -> list[dict[str, Any]]:
     for item in choices:
         value = item[part]
         if (
-            value.get("refusal")
+            type(item["index"]) is not int
+            or item["index"] < 0
+            or (
+                value.get("content") is not None
+                and not isinstance(value["content"], str)
+            )
+            or value.get("refusal")
             or value.get("annotations")
             or value.keys() - {"role", "content", "refusal", "annotations"}
         ):
@@ -108,28 +114,28 @@ class Capture:
             self.rejected = True
             self.frames.clear()
 
+    def _stream_choices(self) -> list[dict[str, Any]]:
+        parts: dict[int, list[str]] = {}
+        finished = set()
+        for frame in self.frames:
+            for item in frame:
+                i = item["index"]
+                if i in finished or item["finish_reason"] not in (None, "stop"):
+                    return []
+                parts.setdefault(i, []).append(item["delta"].get("content") or "")
+                if item["finish_reason"] == "stop":
+                    finished.add(i)
+        if finished != parts.keys():
+            return []
+        return [
+            {"message": {"content": "".join(values)}, "finish_reason": "stop"}
+            for values in parts.values()
+        ]
+
     def valid(self, run: execution.Execution, schema: dict[str, Any] | None) -> bool:
         if self.rejected or not self.done or not self.frames:
             return False
-        if self.stream:
-            parts: dict[int, list[str]] = {}
-            finished = set()
-            for frame in self.frames:
-                for item in frame:
-                    i = item["index"]
-                    if i in finished or item["finish_reason"] not in (None, "stop"):
-                        return False
-                    parts.setdefault(i, []).append(item["delta"].get("content") or "")
-                    if item["finish_reason"] == "stop":
-                        finished.add(i)
-            if finished != parts.keys():
-                return False
-            choices = [
-                {"message": {"content": "".join(values)}, "finish_reason": "stop"}
-                for values in parts.values()
-            ]
-        else:
-            choices = self.frames[0]
+        choices = self._stream_choices() if self.stream else self.frames[0]
         schemas = list(run.schemas)
         if schema is not None:
             schemas.append(policies.validator(run.alias, schema))
