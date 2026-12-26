@@ -111,3 +111,12 @@ def test_conflicting_reasoning_constraints_preserve_the_eligible_sibling(policy)
     cfg = SimpleNamespace(aliases={"workers": alias(reasoning_effort="high")})
     result = graph.leaves(cfg, alias(ROOT, B, **policy))
     assert [(t.connection, t.positions) for t in result] == [("b", (1,))]
+
+
+def test_missing_connection_on_a_stale_target_is_a_graph_error():
+    root = alias()
+    target = root.targets[0].model_copy(update={"connection": None})
+    broken = root.model_copy(update={"targets": [target]})
+    cfg = SimpleNamespace(aliases={})
+    with pytest.raises(graph.GraphError, match="connection"):
+        graph.leaves(cfg, broken)

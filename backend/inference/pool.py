@@ -344,9 +344,9 @@ class Pool:
         # Recheck membership after I/O and reserve without suspending.
         current = set(self._eligible(pin))
 
-        def priority(account: Account) -> tuple[bool, bool, int, float]:
-            assert account.limits is not None
-            exhausted = account.limits.exhausted
+        def priority(item: tuple[Account, Limits]) -> tuple[bool, bool, int, float]:
+            account, limits = item
+            exhausted = limits.exhausted
             return (
                 exhausted,
                 exhausted and account not in resettable,
@@ -354,14 +354,12 @@ class Pool:
                 account.last,
             )
 
-        account = min(
-            (a for a in eligible if a in current and a.limits is not None),
+        selected = min(
+            ((a, a.limits) for a in eligible if a in current and a.limits is not None),
             key=priority,
             default=None,
         )
-        if account is None:
-            return None
-        return self._reserve(account)
+        return self._reserve(selected[0]) if selected else None
 
     @staticmethod
     def _reserve(account: Account) -> Account:

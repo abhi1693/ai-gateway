@@ -84,9 +84,11 @@ async def test_lru_classifier_cache_does_not_recharge_tokens_on_a_hit():
     classify = AsyncMock(return_value=assessment)
     for i in range(512):
         fresh, status = await cache.get(str(i).encode(), 60, classify)
-        assert status == "miss" and fresh.usage == {"total_tokens": 7}
+        assert status == "miss"
+        assert fresh.usage == {"total_tokens": 7}
     hit, status = await cache.get(b"0", 60, classify)
-    assert status == "hit" and hit.usage is None
+    assert status == "hit"
+    assert hit.usage is None
     await cache.get(b"new", 60, classify)
     assert cache.lookup(b"0") is not None
     assert cache.lookup(b"1") is None
@@ -159,7 +161,8 @@ async def test_canary_uses_only_session_pins_scoped_to_its_variant(storage):
     initial = execution.Execution(req, rule, DATA, None, None)
     original = initial.pin_key
     await initial.assign(DATA)
-    assert initial.pin_key and initial.pin_key != original
+    assert initial.pin_key
+    assert initial.pin_key != original
     async with db.AsyncSession(storage) as session, session.begin():
         session.add(
             db.SessionPin(
@@ -176,9 +179,10 @@ async def test_canary_uses_only_session_pins_scoped_to_its_variant(storage):
 
 async def test_expired_branch_cannot_extend_the_initial_deadline():
     timer = asyncio.timeout(0)
+    signal = asyncio.Event()
     with pytest.raises(TimeoutError):
         async with timer:
-            await asyncio.Event().wait()
+            await signal.wait()
     assert timer.expired()
     scope = {
         "execution_start": time.monotonic(),
@@ -243,3 +247,48 @@ async def test_cancellation_during_settlement_releases_the_lease_and_records_499
         assert lease.expires == 0
         assert log.data["status"] == 499
         assert log.data["outcome"] == "cancelled"
+
+
+async def test_classifier_must_never_cache_unkeyed_results():
+    cache = execution.DecisionCache()
+    classify = AsyncMock()
+    with pytest.raises(ValueError, match="cache key"):
+        await cache.get(None, 60, classify)
+    classify.assert_not_awaited()
+
+
+def test_direct_runs_reject_alias_operations_without_a_bound_policy():
+    run = execution.Execution(request(), None, DATA, None, None)
+    cache = execution.DecisionCache()
+    with pytest.raises(HTTPException) as failure:
+        run.plan(cache)
+    assert failure.value.status_code == 503
+    assert failure.value.detail == "configuration_unavailable"
+    assert run.report["attempts"] == []
+
+
+async def test_missing_classification_model_never_selects_an_implicit_provider():
+    cfg = config()
+    run = execution.Execution(request(), cfg.aliases["test"], DATA, None, None)
+    cache = execution.DecisionCache()
+    run.plan(cache)
+    classify = AsyncMock()
+    with pytest.raises(HTTPException) as failure:
+        await run.assess(cache, classify, cfg, "test")
+    assert failure.value.status_code == 503
+    assert failure.value.detail == "decision_model_unavailable"
+    classify.assert_not_awaited()
+
+
+async def test_branch_requires_the_authorized_project_before_mutating_request_limits():
+    cfg = config(max_output_tokens=5)
+    root = cfg.aliases["test"]
+    run = execution.Execution(request(), root, DATA, None, None)
+    model = routing.Candidate(
+        connection="a", target="a", model="m", alias_path=["test"]
+    )
+    data = dict(DATA)
+    with pytest.raises(HTTPException) as failure:
+        await run.apply_branch(cfg, root, model, data)
+    assert failure.value.status_code == 503
+    assert data == DATA

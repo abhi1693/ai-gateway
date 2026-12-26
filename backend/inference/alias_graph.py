@@ -249,7 +249,8 @@ class _Expansion:
             if self.include_disabled or child.enabled:
                 self.walk(child, branch.child(target.alias, child))
             return
-        assert target.connection is not None
+        if target.connection is None:
+            raise GraphError("Alias target missing a provider connection")
         self.found.append(branch.leaf(target.connection))
         if len(self.found) > MAX_LEAVES:
             raise GraphError("Too many expanded alias targets")

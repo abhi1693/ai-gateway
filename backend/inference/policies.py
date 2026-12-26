@@ -441,8 +441,8 @@ def matches(check: Check, output: object, evidence: object) -> bool:
         return isinstance(v, list) and any(
             canonical(item) == canonical(check.value) for item in v
         )
-    # Check validates that every remaining operator has a source pointer.
-    assert check.source is not None
+    if check.source is None:
+        return False
     if op == "equals_field":
         return canonical(v) == canonical(resolve(output, check.source))
     source = resolve(evidence, check.source)

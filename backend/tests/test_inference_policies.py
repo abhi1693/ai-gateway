@@ -95,3 +95,9 @@ def test_subset_requires_two_arrays_even_for_matching_values():
     assert not policies.check_fields(
         '"same"', [check], [{"role": "user", "content": '"same"'}]
     )
+
+
+def test_field_reference_without_a_source_cannot_authorize_output():
+    check = Check(path="/approved", operator="equals_field", source="/flag")
+    stale = check.model_copy(update={"source": None})
+    assert not policies.check_fields('{"approved":true,"flag":true}', [stale], [])

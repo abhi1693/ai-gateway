@@ -111,7 +111,8 @@ class DecisionCache:
     ) -> "tuple[Assessment, str]":
         if not ttl:
             return await classify(), "off"
-        assert digest is not None
+        if digest is None:
+            raise ValueError("Decision caching requires a cache key")
         async with self.locks.setdefault(digest, asyncio.Lock()):
             if result := self.lookup(digest):
                 self.items.move_to_end(digest)
@@ -214,6 +215,19 @@ def timeout_seconds(alias: "Alias | None", *, batch: bool | None) -> float:
     if alias and alias.deadline_ms:
         return alias.deadline_ms / 1000
     return BATCH_TIMEOUT if batch else 3600
+
+
+def require_alias(alias: Alias | None) -> Alias:
+    """An alias-only operation cannot fall back to direct routing."""
+    if alias is None:
+        raise HTTPException(503, "configuration_unavailable")
+    return alias
+
+
+def require_project(project: "Project | None") -> "Project":
+    if project is None:
+        raise HTTPException(503, "configuration_unavailable")
+    return project
 
 
 class Execution:
@@ -360,8 +374,8 @@ class Execution:
     async def assign(
         self, data: "dict[str, Any]", *, assignment_input: object = None
     ) -> None:
-        assert self.alias is not None
-        if self.alias.strategy != "canary":
+        alias = require_alias(self.alias)
+        if alias.strategy != "canary":
             await affinity.load(self)
             return
         # Sticky for identical input within this policy and credential. Never
@@ -382,12 +396,12 @@ class Execution:
             % 100
         )
         variant = "control"
-        if bucket < self.alias.trial_percent:
+        if bucket < alias.trial_percent:
             held = await hold_candidate(
                 self.meter, data["model"], self.report["policy_id"]
             )
             variant = "held" if held else "candidate"
-        self.alias = self.alias.rollout(variant == "candidate")
+        self.alias = alias.rollout(variant == "candidate")
         self.report["variant"] = variant
         if self.pin_key:
             self.pin_key = hashlib.sha256((self.pin_key + variant).encode()).hexdigest()
@@ -401,15 +415,15 @@ class Execution:
 
     def plan(self, cache: DecisionCache) -> None:
         """Count mandatory calls, including cache misses, before spending anything."""
-        assert self.alias is not None
-        self.answer_calls = 1 + int(self.alias.evaluator is not None)
-        self.classifier_required = self.alias.decision is not None
+        alias = require_alias(self.alias)
+        self.answer_calls = 1 + int(alias.evaluator is not None)
+        self.classifier_required = alias.decision is not None
         self.cache_key: bytes | None = None
         if self.cache and self.classifier_required:
             self.cache_key = self.decision_key()
             self.classifier_required = cache.lookup(self.cache_key) is None
         minimum = self.answer_calls + int(self.classifier_required)
-        if self.alias.max_calls and minimum > self.alias.max_calls:
+        if alias.max_calls and minimum > alias.max_calls:
             raise HTTPException(400, "insufficient_call_limit")
 
     def decision_key(self) -> bytes:
@@ -437,11 +451,13 @@ class Execution:
             # A hit observed at admission can expire while discovering catalogs.
             if error := self.budget_error(calls_needed=self.answer_calls + 1):
                 raise HTTPException(429, error)
-            assert self.alias and self.alias.decision
+            decision = require_alias(self.alias).decision
+            if decision is None:
+                raise HTTPException(503, "decision_model_unavailable")
             text = self.task or prompt
             if not text:
                 raise HTTPException(400, "decision_prompt_required")
-            return await fn(cfg, self.alias.decision, text, self)
+            return await fn(cfg, decision, text, self)
 
         try:
             self.assessment, status = await cache.get(
@@ -494,11 +510,10 @@ class Execution:
         self.alias = root
         for name in self.alias_path[1:]:
             self.alias = alias_graph.combine(self.alias, cfg.aliases[name])
-        assert self.project is not None
         policies.apply(
             self.alias,
             data,
-            self.project,
+            require_project(self.project),
             task=self.task,
             search_provider=self.search_provider,
         )
@@ -517,19 +532,19 @@ class Execution:
     def branch_budget_error(
         self, choice: "Candidate", data: dict[str, Any]
     ) -> str | None:
-        assert self.alias is not None
+        alias = require_alias(self.alias)
         if error := self.budget_error(calls_needed=self.answer_calls):
             return error
-        limit = self.alias.max_cost_usd
+        limit = alias.max_cost_usd
         if limit is not None and self.cost() + choice.metrics.get("cost", 0) > limit:
             return "alias_cost_limit"
         return self.search_budget_error(data)
 
     def retry_provider(self, choice: "Candidate", code: str) -> bool:
-        assert self.alias is not None
+        alias = require_alias(self.alias)
         attempt = self.report["attempts"][-1]
         attempt.update(success=False, error=code)
-        if not failover.retry(self.alias, self.meter, code, self.failover_count):
+        if not failover.retry(alias, self.meter, code, self.failover_count):
             return False
         observation = self.meter.observation
         if observation.dispatched is not None:
@@ -539,19 +554,19 @@ class Execution:
         return True
 
     def escalate(self, choice: "Candidate", error: str) -> bool:
-        assert self.alias is not None
+        alias = require_alias(self.alias)
         self.validation_attempts += 1
         if choice.step is not None:
             self.next_step = choice.step + 1
         console.annotate(validation=error)
         return (
-            self.validation_attempts < self.alias.max_attempts
+            self.validation_attempts < alias.max_attempts
             and error not in {"refused", "validation_limit"}
-            and (self.alias.escalate_on is None or error in self.alias.escalate_on)
+            and (alias.escalate_on is None or error in alias.escalate_on)
         )
 
     async def validate_answer(self, result: dict[str, Any]) -> str | None:
-        assert self.alias is not None
+        alias = require_alias(self.alias)
         observation = self.meter.observation
         check_start = time.monotonic()
         error = (
@@ -559,9 +574,9 @@ class Execution:
                 invalid,
                 result,
                 self.schemas,
-                self.alias.require_search,
+                alias.require_search,
                 self.json_object,
-                self.alias.checks,
+                alias.checks,
                 self.messages,
             )
             if self.verify
