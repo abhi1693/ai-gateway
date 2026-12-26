@@ -1,5 +1,6 @@
 import type {
   ChatDetail,
+  SpeechVariant,
   WorkspaceJob,
   ChatHistory,
   GetWorkspaceJobResult200,
@@ -152,3 +153,68 @@ export const voiceRoute: PlaygroundTarget = {
 export function transcription(text: string): SendPlaygroundTranscription200 {
   return { text };
 }
+
+export const imageTarget = variant({
+  image_backend: "openai_images",
+  image_editing: true,
+  image_references: true,
+  image_mask: true,
+  input_modalities: ["text", "image"],
+  output_modalities: ["image"],
+  image_sizes: ["1024x1024"],
+  image_qualities: ["high"],
+});
+
+export function imageResult(...urls: string[]) {
+  return result({
+    requested_output: "image",
+    choices: [
+      {
+        message: {
+          role: "assistant",
+          content: "Rendered",
+          images: urls.map((url) => ({
+            type: "image_url",
+            image_url: { url },
+          })),
+        },
+      },
+    ],
+  });
+}
+
+export const videoTarget = variant({
+  output_modalities: ["video"],
+  video_aspect_ratios: ["16:9", "1:1"],
+  video_durations: [4, 8],
+  video_backend: "openrouter",
+  parameters: ["video"],
+});
+export const hostedVideo = variant({
+  output_modalities: ["video"],
+  video_backend: "openai_hosted",
+  parameters: ["video"],
+  video_aspect_ratios: ["9:16"],
+  video_durations: [4],
+});
+export const audioTarget = variant({
+  output_modalities: ["audio"],
+  audio_formats: ["wav", "mp3"],
+  parameters: ["audio"],
+});
+
+export const speechFormats: SpeechVariant[] = [
+  {
+    audio_formats: ["wav"],
+    voices: ["alpha", "beta"],
+    speed_range: [0.5, 1.5],
+    supported_parameters: ["speed", "instructions"],
+  },
+  {
+    audio_formats: ["wav"],
+    voices: ["beta", "gamma"],
+    speed_range: [1, 2],
+    supported_parameters: ["speed"],
+  },
+  { audio_formats: ["mp3"], voices: [], supported_parameters: [] },
+];
