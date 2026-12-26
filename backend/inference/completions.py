@@ -539,9 +539,6 @@ class _Inference:
             )
         else:
             await run.assign(data)
-        selected = execution.require_alias(run.alias)
-        if run.batch and (selected.decision or selected.evaluator):
-            raise HTTPException(400, "batch_unsupported")
         run.plan(self.selector.decision_cache)
 
     async def _run_alias(
@@ -649,15 +646,15 @@ class _Inference:
         ):
             return None
         provider = cfg.providers.get(target)
-        if provider and native.matches(provider):
-            return native
-        if (
-            native.protocol != "responses"
-            or native.count_only
-            or (target not in cfg.providers and target not in cfg.accounts)
-        ):
-            return None
-        return replace(native, translated=True)
+        if not provider or not native.matches(provider):
+            if (
+                native.protocol != "responses"
+                or native.count_only
+                or (target not in cfg.providers and target not in cfg.accounts)
+            ):
+                return None
+            native = replace(native, translated=True)
+        return native
 
     def _embedding_target(
         self, target: str, model: str, plan: embeddings.EmbeddingPlan

@@ -66,9 +66,11 @@ async def _ready(accounts: Collection[Account], engine: AsyncEngine) -> bool:
     if not accounts:
         # Local readiness never makes a billable call or depends on an external model.
         return True
-    async with httpx.AsyncClient(timeout=2, trust_env=False, verify=TLS) as client:
-        async with asyncio.timeout(2.5):
-            return any(await asyncio.gather(*(_probe(client, a) for a in accounts)))
+    async with (
+        httpx.AsyncClient(timeout=2, trust_env=False, verify=TLS) as client,
+        asyncio.timeout(2.5),
+    ):
+        return any(await asyncio.gather(*(_probe(client, a) for a in accounts)))
 
 
 async def _wait_for_readiness(

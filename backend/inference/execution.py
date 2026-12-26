@@ -416,6 +416,8 @@ class Execution:
     def plan(self, cache: DecisionCache) -> None:
         """Count mandatory calls, including cache misses, before spending anything."""
         alias = require_alias(self.alias)
+        if self.batch and (alias.decision or alias.evaluator):
+            raise HTTPException(400, "batch_unsupported")
         self.answer_calls = 1 + int(alias.evaluator is not None)
         self.classifier_required = alias.decision is not None
         self.cache_key: bytes | None = None
