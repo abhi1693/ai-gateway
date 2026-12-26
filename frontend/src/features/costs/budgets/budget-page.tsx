@@ -30,11 +30,8 @@ import {
   unitName,
   resetDate,
 } from "./policy";
-import {
-  useSubscriptions,
-  changeWindow,
-  type WindowBudget,
-} from "./subscription-budgets";
+import { useSubscriptions, changeWindow } from "./subscription-budgets";
+import type { WindowBudget } from "./subscription-limits";
 import { duration } from "@/lib/quota";
 import { BudgetMeter, UsageMeter } from "./budget-meter";
 import { BudgetEditor } from "./budget-editor";
