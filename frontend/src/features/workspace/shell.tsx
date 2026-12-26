@@ -10,6 +10,8 @@ import {
   useGetAccount,
   useGetWorkspace,
   getListModelsQueryKey,
+  type AccountInfo,
+  type WorkspaceInfo,
 } from "@/lib/api/generated";
 import { useQueryClient } from "@tanstack/react-query";
 import { poll } from "@/lib/api/polling";
@@ -36,12 +38,63 @@ function sectionHref(title: AccountProps["title"] | WorkspaceProps["title"]) {
     : links.find(([section]) => section === title)?.[1];
 }
 
+// The static export has no active account or workspace. Only expose scoped
+// data, including the tab title, once both responses match the current URL.
+function activeWorkspace(account?: AccountInfo, data?: WorkspaceInfo) {
+  if (!account || !data || account.csrf_token !== data.csrf_token) return;
+  if (data.owner !== workspaceId()) return;
+  return account.workspaces.find((item) => item.id === data.owner);
+}
+
+function pageHeading(
+  { page, title }: WorkspaceProps | AccountProps,
+  data?: WorkspaceInfo,
+) {
+  if (typeof page === "function") return data ? page(data) : title;
+  return page ?? title;
+}
+
+function Opening({
+  scoped,
+  error,
+  mismatch,
+}: Readonly<{
+  scoped: boolean;
+  error: string;
+  mismatch: boolean;
+}>) {
+  const area = scoped ? "workspace" : "account";
+  if (!error && !mismatch) {
+    return (
+      <main className="opening">
+        <p>Opening {area}…</p>
+      </main>
+    );
+  }
+  return (
+    <main className="opening">
+      {error ? (
+        <>
+          <ErrorToast message={error} />
+          <p>Unable to open {area}.</p>
+        </>
+      ) : (
+        <p role="alert">
+          Your workspace or session changed. Refresh to continue.
+        </p>
+      )}
+      <Button onClick={() => location.reload()}>Try again</Button>
+      <Link href="/account/workspaces">Workspaces</Link>
+    </main>
+  );
+}
+
 export function Shell(
   props:
     | (AccountProps & { scope: "account" })
     | (WorkspaceProps & { scope: "workspace" }),
 ) {
-  const { title, page, action, description } = props;
+  const { title, action, description } = props;
   const client = useQueryClient();
   const account = useGetAccount({ query: poll(60_000) });
   const scoped = props.scope === "workspace";
@@ -53,23 +106,22 @@ export function Shell(
         : {}),
     },
   });
-  const data = workspace.data;
   const active = scoped
-    ? account.data?.workspaces.find(
-        (w) => w.id === data?.owner && w.id === workspaceId(),
-      )
+    ? activeWorkspace(account.data, workspace.data)
     : undefined;
+  const data = active ? workspace.data : undefined;
   const destinations = scoped ? links : sections;
-  let resolved;
-  if (typeof page === "function") {
-    if (data) resolved = page(data);
-    else resolved = title;
-  } else resolved = page ?? title;
+  const resolved = pageHeading(props, data);
   const heading = typeof resolved === "string" ? resolved : resolved.title;
   const [busy, setBusy] = useState(false);
 
   const failure = account.error ?? workspace.error;
   const error = failure ? describe(failure) : "";
+  const loaded = !!account.data && (!scoped || !!workspace.data);
+  const tabTitle =
+    loaded || error
+      ? [heading, active?.name, "AI Gateway"].filter(Boolean).join(" · ")
+      : "AI Gateway";
   function fail(e: unknown) {
     if (e instanceof ApiError && e.status === 401) {
       client.clear();
@@ -81,15 +133,13 @@ export function Shell(
     return message;
   }
   useEffect(() => {
-    document.title = [heading, active?.name, "AI Gateway"]
-      .filter(Boolean)
-      .join(" · ");
+    document.title = tabTitle;
     function restore(e: PageTransitionEvent) {
       if (e.persisted) location.reload();
     }
     window.addEventListener("pageshow", restore);
     return () => window.removeEventListener("pageshow", restore);
-  }, [heading, active?.name]);
+  }, [tabTitle]);
   useEffect(() => {
     if (failure instanceof ApiError && failure.status === 401) {
       client.clear();
@@ -123,39 +173,8 @@ export function Shell(
       setBusy(false);
     }
   }
-  // The export has no session or workspace path at build time. Render scoped
-  // links only once both responses are bound to the current signed-in account.
-  if (
-    !account.data ||
-    (scoped &&
-      (!data || !active || data.csrf_token !== account.data.csrf_token))
-  ) {
-    return (
-      <main className="opening">
-        {error || (account.data && data) ? (
-          <>
-            {error ? (
-              <>
-                <ErrorToast message={error} />
-                <p>
-                  {scoped
-                    ? "Unable to open workspace."
-                    : "Unable to open account."}
-                </p>
-              </>
-            ) : (
-              <p role="alert">
-                Your workspace or session changed. Refresh to continue.
-              </p>
-            )}
-            <Button onClick={() => location.reload()}>Try again</Button>
-            <Link href="/account/workspaces">Workspaces</Link>
-          </>
-        ) : (
-          <p>{scoped ? "Opening workspace…" : "Opening account…"}</p>
-        )}
-      </main>
-    );
+  if (!account.data || (scoped && !data)) {
+    return <Opening scoped={scoped} error={error} mismatch={loaded} />;
   }
   const section = sectionHref(title);
   const shared = { account: account.data, options, busy, run };
