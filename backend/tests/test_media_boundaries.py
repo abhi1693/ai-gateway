@@ -216,7 +216,7 @@ def test_native_image_prompt_and_generation_limits(prompt, budget, reason):
     )
 
 
-@pytest.mark.parametrize("payload", ["", "====", "AA==="])
+@pytest.mark.parametrize("payload", [None, "café", "", "====", "AA==="])
 def test_empty_or_invalid_base64_is_not_a_file(payload):
     with pytest.raises(content_files.FileProblem, match="invalid_attachment"):
         content_files.size_of(payload)
