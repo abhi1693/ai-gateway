@@ -100,7 +100,15 @@ async def test_hosted_video_retrieves_only_bound_output_and_cleans_up(status):
     ]
 
 
-async def test_hosted_rejects_wrong_network_policy_before_inference():
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"network_policy": {"type": "enabled"}},
+        {"network_policy": None},
+        {"memory_limit": "4g"},
+    ],
+)
+async def test_hosted_rejects_unsafe_container_before_inference(settings):
     calls = []
 
     def respond(request):
@@ -113,7 +121,7 @@ async def test_hosted_rejects_wrong_network_policy_before_inference():
             json={
                 "name": body["name"],
                 "id": CONTAINER,
-                "network_policy": {"type": "enabled"},
+                **settings,
             },
         )
 
@@ -162,6 +170,17 @@ async def test_invalid_file_listing_stops_before_download(listing, code):
             "hosted_video_refused",
         ),
         ({"status": "incomplete", "output": []}, "hosted_video_incomplete"),
+        (
+            {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [
+                    {"type": "shell_call"},
+                    {"type": "message", "content": [{"type": "refusal"}]},
+                ],
+            },
+            "hosted_video_refused",
+        ),
         (
             {
                 "status": "incomplete",

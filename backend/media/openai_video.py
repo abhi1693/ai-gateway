@@ -165,14 +165,7 @@ async def download(
     return await checked_clip(encoded, hosted=True, options=options)
 
 
-def check_response(response: dict[str, Any]) -> None:
-    """Only a token cutoff after a successful shell run may leave a finished file."""
-    status = response.get("status")
-    outputs = response.get("output")
-    if status not in ("completed", "incomplete") or response.get("error"):
-        raise VideoError("video_generation_failed")
-    if not isinstance(outputs, list) or not all(isinstance(v, dict) for v in outputs):
-        raise VideoError("invalid_provider_response")
+def check_messages(outputs: list[dict[str, Any]]) -> None:
     for item in outputs:
         if item.get("type") != "message":
             continue
@@ -183,6 +176,17 @@ def check_response(response: dict[str, Any]) -> None:
             raise VideoError("invalid_provider_response")
         if any(part.get("type") == "refusal" for part in content):
             raise VideoError("hosted_video_refused")
+
+
+def check_response(response: dict[str, Any]) -> None:
+    """Only a token cutoff after a successful shell run may leave a finished file."""
+    status = response.get("status")
+    outputs = response.get("output")
+    if status not in ("completed", "incomplete") or response.get("error"):
+        raise VideoError("video_generation_failed")
+    if not isinstance(outputs, list) or not all(isinstance(v, dict) for v in outputs):
+        raise VideoError("invalid_provider_response")
+    check_messages(outputs)
     if status == "completed":
         return
     details = response.get("incomplete_details")
@@ -211,6 +215,16 @@ def check_response(response: dict[str, Any]) -> None:
     ):
         raise VideoError("hosted_video_token_limit")
     console.event(logging.INFO, event="hosted_video", stage="check_after_token_limit")
+
+
+def check_container_limits(container: dict[str, Any]) -> None:
+    policy = container.get("network_policy", {"type": "disabled"})
+    if (
+        container.get("memory_limit", "1g") != "1g"
+        or not isinstance(policy, dict)
+        or policy.get("type") != "disabled"
+    ):
+        raise VideoError("invalid_provider_response")
 
 
 async def generate(
@@ -248,13 +262,7 @@ async def generate(
         container_id = identifier
         if pricing := getattr(meter, "pricing", None):
             pricing.count("containers", 1)
-        policy = container.get("network_policy", {"type": "disabled"})
-        if (
-            container.get("memory_limit", "1g") != "1g"
-            or not isinstance(policy, dict)
-            or policy.get("type") != "disabled"
-        ):
-            raise VideoError("invalid_provider_response")
+        check_container_limits(container)
 
     if not headers.get("Authorization"):
         raise VideoError("provider_credentials_unavailable")
