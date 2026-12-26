@@ -172,7 +172,8 @@ class LocalValidator:
 
     def is_valid(self, value: JsonValue) -> bool:
         schema = self.validator.schema
-        assert not isinstance(schema, bool)
+        if isinstance(schema, bool):
+            raise Issue("schema", (), "invalid_schema")
         _work(schema, value, MAX_WORK)
         return bool(self.validator.is_valid(value))
 

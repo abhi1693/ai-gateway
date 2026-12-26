@@ -351,6 +351,19 @@ def image_payload(
     return validate_payload(view, size, decision=False, allow_tools=False)
 
 
+async def _transcription_upload(
+    request: "Request", stream: "AsyncGenerator[bytes, None]"
+) -> dict[str, Any]:
+    request.scope["audio_upload"], view = await uploads.multipart(
+        request.headers, stream, transcription.fields, max_files=1
+    )
+    if request.scope["transcription_request"] == "translation":
+        if "language" in view:
+            raise content_files.FileProblem("unsupported_translation_options")
+        view["_translation"] = True
+    return view
+
+
 async def _read_payload(
     request: "Request", decision: bool, allow_tools: bool
 ) -> object:
@@ -368,22 +381,20 @@ async def _read_payload(
     edit = None
     async with asyncio.timeout(15):
         if request.scope.get("transcription_request"):
-            request.scope["audio_upload"], view = await uploads.multipart(
-                request.headers, stream, transcription.fields, max_files=1
-            )
-            if request.scope["transcription_request"] == "translation":
-                if "language" in view:
-                    raise content_files.FileProblem("unsupported_translation_options")
-                view["_translation"] = True
-            return view
+            return await _transcription_upload(request, stream)
         if is_edit_upload(request):
             edit = await uploads.multipart(request.headers, stream, image_edits.fields)
         else:
             async for chunk in stream:
                 body.extend(chunk)
     if edit is not None:
-        assert endpoint is not None
-        return await compute(image_payload, edit, endpoint)
+        return await compute(image_payload, edit, request.scope["image_endpoint"])
+    return await _decode_payload(request, body, decision, allow_tools)
+
+
+async def _decode_payload(
+    request: "Request", body: bytearray, decision: bool, allow_tools: bool
+) -> object:
     if request.scope.get("compact_request"):
         from inference import compaction
 
@@ -394,7 +405,7 @@ async def _read_payload(
         return await compute(moderation.parse, body)
     if request.scope.get("speech_request"):
         return await compute(speech.parse, body)
-    if endpoint:
+    if endpoint := request.scope.get("image_endpoint"):
         return await compute(image_payload, body, endpoint)
     if request.scope.get("embedding_request"):
         from protocols.embeddings import parse as parse_embedding
@@ -402,78 +413,7 @@ async def _read_payload(
         request.scope["embedding_body"], view = await compute(parse_embedding, body)
         return view
     if protocol := request.scope.get("native_protocol"):
-        try:
-            size = len(body)
-            conversation = None
-            previous_id = request.scope.get("job_previous_id")
-            native_body: bytearray | dict[str, Any] = body
-            if protocol in ("responses", "responses/input_tokens"):
-                from inference.compaction import decode_input
-                from storage.conversations import load
-
-                native_body = await sized_compute(
-                    size, decode_input, body, request.scope.get("token_meter")
-                )
-                if protocol == "responses":
-                    if "context_management" in native_body:
-                        from inference.auto_compaction import options
-
-                        options(native_body, request.scope)
-                    background = native_body.pop("background", False)
-                    if type(background) is not bool:
-                        raise ValueError
-                    if background:
-                        if (
-                            native_body.get("stream")
-                            or "conversation" in native_body
-                            or native_body.get("store", True) is not True
-                        ):
-                            return failure(400, "invalid_background_request")
-                        request.scope["background_response"] = True
-                if "previous_response_id" in native_body:
-                    from storage.response_store import expand_previous
-
-                    previous_id = native_body.pop("previous_response_id")
-                    if previous_id is not None:
-                        size = await expand_previous(
-                            request.scope["token_meter"], previous_id, native_body
-                        )
-                if "conversation" in native_body:
-                    key = native_body.pop("conversation")
-                    if isinstance(key, dict) and set(key) == {"id"}:
-                        key = key["id"]
-                    conversation = await load(request.scope["token_meter"], key)
-            # Conversation expansion can add a full history to a tiny wire request.
-            native, view = await sized_compute(
-                None if conversation else size,
-                _native_payload,
-                native_body,
-                protocol,
-                request.headers.get("anthropic-version"),
-                conversation,
-                size,
-                previous_id,
-            )
-        except HTTPException as exc:
-            return failure(exc.status_code, exc.detail)
-        except content_files.FileProblem:
-            raise
-        except (
-            KeyError,
-            AttributeError,
-            IndexError,
-            ValueError,
-            TypeError,
-            RecursionError,
-        ):
-            code = (
-                "invalid_token_count_request"
-                if protocol in registry.COUNT_PATHS.values()
-                else "invalid_native_request"
-            )
-            return failure(400, code)
-        request.scope["native_request"] = native
-        return view
+        return await _read_native(request, body, protocol)
     meter = (
         request.scope.get("token_meter")
         if request.scope.get("path")
@@ -485,6 +425,96 @@ async def _read_payload(
             parse, body, decision, allow_tools, meter=meter, scope=request.scope
         )
     return parse(body, decision, allow_tools, meter=meter, scope=request.scope)
+
+
+def _response_options(native_body: dict[str, Any], scope: "Scope") -> None:
+    if "context_management" in native_body:
+        from inference.auto_compaction import options
+
+        options(native_body, scope)
+    background = native_body.pop("background", False)
+    if type(background) is not bool:
+        raise ValueError
+    if background:
+        if (
+            native_body.get("stream")
+            or "conversation" in native_body
+            or native_body.get("store", True) is not True
+        ):
+            raise HTTPException(400, "invalid_background_request")
+        scope["background_response"] = True
+
+
+async def _expand_input(
+    scope: "Scope", native_body: dict[str, Any], size: int, previous_id: str | None
+) -> "tuple[int, str|None, Conversation|None]":
+    from storage.conversations import load
+
+    conversation = None
+    if "previous_response_id" in native_body:
+        from storage.response_store import expand_previous
+
+        previous_id = native_body.pop("previous_response_id")
+        if previous_id is not None:
+            size = await expand_previous(scope["token_meter"], previous_id, native_body)
+    if "conversation" in native_body:
+        key = native_body.pop("conversation")
+        if isinstance(key, dict) and set(key) == {"id"}:
+            key = key["id"]
+        conversation = await load(scope["token_meter"], key)
+    return size, previous_id, conversation
+
+
+async def _read_native(
+    request: "Request", body: bytearray, protocol: str
+) -> dict[str, Any] | JSONResponse:
+    try:
+        size = len(body)
+        conversation = None
+        previous_id = request.scope.get("job_previous_id")
+        native_body: bytearray | dict[str, Any] = body
+        if protocol in ("responses", "responses/input_tokens"):
+            from inference.compaction import decode_input
+
+            native_body = await sized_compute(
+                size, decode_input, body, request.scope.get("token_meter")
+            )
+            if protocol == "responses":
+                _response_options(native_body, request.scope)
+            size, previous_id, conversation = await _expand_input(
+                request.scope, native_body, size, previous_id
+            )
+        # Conversation expansion can add a full history to a tiny wire request.
+        native, view = await sized_compute(
+            None if conversation else size,
+            _native_payload,
+            native_body,
+            protocol,
+            request.headers.get("anthropic-version"),
+            conversation,
+            size,
+            previous_id,
+        )
+    except HTTPException as exc:
+        return failure(exc.status_code, exc.detail)
+    except content_files.FileProblem:
+        raise
+    except (
+        KeyError,
+        AttributeError,
+        IndexError,
+        ValueError,
+        TypeError,
+        RecursionError,
+    ):
+        code = (
+            "invalid_token_count_request"
+            if protocol in registry.COUNT_PATHS.values()
+            else "invalid_native_request"
+        )
+        return failure(400, code)
+    request.scope["native_request"] = native
+    return view
 
 
 def _native_payload(
@@ -537,23 +567,116 @@ def parse(
     ):
         raise OverflowError
     if meter and isinstance(data, dict):
-        from inference.compaction import restore
-
-        restore(data.get("messages"), meter)
-        if scope is not None and "context_management" in data:
-            from inference.auto_compaction import options
-
-            options(data, scope)
-        save = data.pop("store", False)
-        if type(save) is not bool:
-            raise ValueError
-        if save:
-            if scope is None:
-                raise ValueError
-            from storage.stored_chats import capture
-
-            scope["chat_snapshot"] = capture(data)
+        _restore_chat(data, meter, scope)
     return validate_payload(data, len(body), decision, allow_tools)
+
+
+def _restore_chat(data: dict[str, Any], meter: "Meter", scope: "Scope|None") -> None:
+    from inference.compaction import restore
+
+    restore(data.get("messages"), meter)
+    if scope is not None and "context_management" in data:
+        from inference.auto_compaction import options
+
+        options(data, scope)
+    save = data.pop("store", False)
+    if type(save) is not bool:
+        raise ValueError
+    if save:
+        if scope is None:
+            raise ValueError
+        from storage.stored_chats import capture
+
+        scope["chat_snapshot"] = capture(data)
+
+
+def _validate_decision(data: dict[str, Any]) -> None:
+    questions = data.get("questions")
+    if (
+        not isinstance(data.get("state"), (str, dict, list))
+        or not isinstance(questions, dict)
+        or not questions
+        or any(
+            not isinstance(q, dict) or q.get("type") not in QUESTION_TYPES
+            for q in questions.values()
+        )
+    ):
+        raise ValueError
+
+
+def _validate_routing(data: dict[str, Any]) -> None:
+    if "task_id" in data and (
+        not isinstance(data["task_id"], str)
+        or not re.fullmatch(r"[A-Za-z0-9_.-]{1,96}", data["task_id"])
+    ):
+        raise ValueError
+    if "routing_task" in data:
+        task = data["routing_task"]
+        if not isinstance(task, str) or not task.strip() or len(task) > TASK_LIMIT:
+            raise ValueError
+    if "reasoning_effort" in data and (
+        not isinstance(data["reasoning_effort"], str)
+        or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", data["reasoning_effort"])
+    ):
+        raise ValueError
+
+
+def _validate_sampling(data: dict[str, Any]) -> None:
+    for key in ("temperature", "top_p", "frequency_penalty", "presence_penalty"):
+        if key in data and type(data[key]) not in (int, float):
+            raise ValueError
+    if "seed" in data and type(data["seed"]) is not int:
+        raise ValueError
+    if "stop" in data:
+        stop = data["stop"]
+        if not isinstance(stop, str) and (
+            not isinstance(stop, list)
+            or not stop
+            or not all(isinstance(s, str) for s in stop)
+        ):
+            raise ValueError
+    if type(data.get("stream", False)) is not bool:
+        raise ValueError
+
+
+def _tool_message(message: dict[str, Any]) -> bool:
+    if message.get("role") == "tool":
+        if set(message) != {"role", "content", "tool_call_id"} or not all(
+            isinstance(v, str) for v in message.values()
+        ):
+            raise ValueError
+        return True
+    if message.get("role") == "assistant" and "tool_calls" in message:
+        calls = message["tool_calls"]
+        if message.get("content") is None:
+            message["content"] = ""
+        if (
+            not isinstance(calls, list)
+            or not calls
+            or not isinstance(message["content"], str)
+            or message.keys() - {"role", "content", "tool_calls"}
+        ):
+            raise ValueError
+        return True
+    return False
+
+
+def _validate_messages(messages: object, *, allow_tools: bool) -> None:
+    if not isinstance(messages, list) or not messages or len(messages) > MAX_MESSAGES:
+        raise ValueError
+    for message in messages:
+        if allow_tools and isinstance(message, dict) and _tool_message(message):
+            continue
+        if not isinstance(message, dict) or message.get("role") not in ROLES:
+            raise ValueError
+        if "name" in message and not isinstance(message["name"], str):
+            raise ValueError
+        if not isinstance(message.get("content"), (str, list)) or message.keys() - {
+            "role",
+            "content",
+            "name",
+        }:
+            raise ValueError
 
 
 def validate_payload(
@@ -575,84 +698,16 @@ def validate_payload(
     if tools and (not isinstance(data["tools"], list) or not data["tools"]):
         raise ValueError
     if decision:
-        questions = data.get("questions")
-        if (
-            not isinstance(data.get("state"), (str, dict, list))
-            or not isinstance(questions, dict)
-            or not questions
-            or any(
-                not isinstance(q, dict) or q.get("type") not in QUESTION_TYPES
-                for q in questions.values()
-            )
+        _validate_decision(data)
+    else:
+        _validate_routing(data)
+        _validate_sampling(data)
+        _validate_messages(data.get("messages"), allow_tools=tools or tool_history)
+        content_files.validate(data, size)
+        if "web_search_options" in data and not searxng.valid(
+            data["web_search_options"]
         ):
             raise ValueError
-        json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
-        return data
-    if "task_id" in data and (
-        not isinstance(data["task_id"], str)
-        or not re.fullmatch(r"[A-Za-z0-9_.-]{1,96}", data["task_id"])
-    ):
-        raise ValueError
-    if "routing_task" in data:
-        task = data["routing_task"]
-        if not isinstance(task, str) or not task.strip() or len(task) > TASK_LIMIT:
-            raise ValueError
-    if "reasoning_effort" in data and (
-        not isinstance(data["reasoning_effort"], str)
-        or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", data["reasoning_effort"])
-    ):
-        raise ValueError
-    for key in ("temperature", "top_p", "frequency_penalty", "presence_penalty"):
-        if key in data and type(data[key]) not in (int, float):
-            raise ValueError
-    if "seed" in data and type(data["seed"]) is not int:
-        raise ValueError
-    if "stop" in data:
-        stop = data["stop"]
-        if not isinstance(stop, str) and (
-            not isinstance(stop, list)
-            or not stop
-            or not all(isinstance(s, str) for s in stop)
-        ):
-            raise ValueError
-    if type(data.get("stream", False)) is not bool:
-        raise ValueError
-    messages = data.get("messages")
-    if not isinstance(messages, list) or not messages or len(messages) > MAX_MESSAGES:
-        raise ValueError
-    for message in messages:
-        if (tools or tool_history) and isinstance(message, dict):
-            if message.get("role") == "tool":
-                if set(message) != {"role", "content", "tool_call_id"} or not all(
-                    isinstance(v, str) for v in message.values()
-                ):
-                    raise ValueError
-                continue
-            if message.get("role") == "assistant" and "tool_calls" in message:
-                calls = message["tool_calls"]
-                if message.get("content") is None:
-                    message["content"] = ""
-                if (
-                    not isinstance(calls, list)
-                    or not calls
-                    or not isinstance(message["content"], str)
-                    or message.keys() - {"role", "content", "tool_calls"}
-                ):
-                    raise ValueError
-                continue
-        if not isinstance(message, dict) or message.get("role") not in ROLES:
-            raise ValueError
-        if "name" in message and not isinstance(message["name"], str):
-            raise ValueError
-        if not isinstance(message.get("content"), (str, list)) or message.keys() - {
-            "role",
-            "content",
-            "name",
-        }:
-            raise ValueError
-    content_files.validate(data, size)
-    if "web_search_options" in data and not searxng.valid(data["web_search_options"]):
-        raise ValueError
     json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
     return data
 
