@@ -67,7 +67,8 @@ async def test_restricted_socket_is_closed_before_opening_a_worker(authorized):
         {"type": "websocket", "headers": [], "path": "/"}, AsyncMock(), send, token, row
     )
     assert len(sent) == 1
-    assert sent[0]["type"] == "websocket.close" and sent[0]["code"] == 1008
+    assert sent[0]["type"] == "websocket.close"
+    assert sent[0]["code"] == 1008
     assert not router.apps
 
 
@@ -75,11 +76,13 @@ async def test_idle_admission_state_is_retired_after_the_last_response(authorize
     router, token, row = authorized
     response = await router.internal_post(token, row, PATH, {})
     assert response.status_code == 400
-    assert row.id in router.admissions and row.id not in router.active
+    assert row.id in router.admissions
+    assert row.id not in router.active
     timer = router.expiry[row.id]
     timer.cancel()
     router.expire(row.id)
-    assert row.id not in router.admissions and row.id not in router.expiry
+    assert row.id not in router.admissions
+    assert row.id not in router.expiry
 
 
 async def test_gateway_eviction_retains_recently_active_workspaces(

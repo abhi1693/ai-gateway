@@ -32,13 +32,14 @@ async def test_workspace_trial_rechecks_ownership_and_rejects_unavailable_routin
         (router, "another", "test", 401),
         (router, "owner", "retired", 404),
     ]:
+        targeted = case.model_copy(update={"target": name})
         with pytest.raises(HTTPException) as failure:
             await evaluation.trial(
                 storage,
                 engine,
                 {**user, "identity": identity},
                 name,
-                case.model_copy(update={"target": name}),
+                targeted,
                 request,
             )
         assert failure.value.status_code == status
@@ -50,7 +51,8 @@ async def test_workspace_trial_rechecks_ownership_and_rejects_unavailable_routin
         case.model_copy(update={"bypass_cache": True}),
         request,
     )
-    assert result.accepted and result.status == 200
+    assert result.accepted
+    assert result.status == 200
     assert not result.executed
     assert calls == []
 
@@ -87,13 +89,10 @@ def test_blank_classifier_input_is_rejected_before_choosing_an_adapter():
     "value", [{"accepted": 1}, {"accepted": True, "reason": "ok"}, ["yes"]]
 )
 def test_invalid_reviewer_response_cannot_authorize_an_answer(value):
+    content = json.dumps(value)
     with pytest.raises(HTTPException) as failure:
         intent.verdict(
-            {
-                "choices": [
-                    {"finish_reason": "stop", "message": {"content": json.dumps(value)}}
-                ]
-            }
+            {"choices": [{"finish_reason": "stop", "message": {"content": content}}]}
         )
     assert failure.value.status_code == 502
     assert failure.value.detail == "invalid_evaluator_response"

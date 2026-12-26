@@ -133,7 +133,8 @@ async def test_missing_worker_result_cannot_admit_a_budgeted_request(close):
         port = server.sockets[0].getsockname()[1]
         account = Account("a", f"ws://127.0.0.1:{port}")
         assert await account.budget_delay({"60": 90}) == 20
-        assert account.limits is None and account.usage_report is None
+        assert account.limits is None
+        assert account.usage_report is None
 
 
 async def test_recovery_while_reading_reset_credits_invalidates_the_spend(ledger):
