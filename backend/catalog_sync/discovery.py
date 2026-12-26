@@ -93,6 +93,7 @@ SPECIALISTS = (
 )
 
 
+MODELS_PATH = "/v1/models"
 MODEL_PURPOSES = ("chat", "decision", "image", "video", *SPECIALISTS)
 
 
@@ -454,7 +455,7 @@ def validation(
 def _chat_contract(project: "Project") -> "Facts":
     return {
         "required": ["model", "messages"],
-        "models": "/v1/models",
+        "models": MODELS_PATH,
         "preflight": "/v1/chat/completions/validate",
         **content_files.contract(),
         "project_max_tokens": project.max_tokens,
@@ -1153,8 +1154,8 @@ def install(
     routes = _Discovery(
         cfg, disabled, selection, discover, support_for, snapshots, registered
     )
-    api.options("/v1/models")(routes.model_options)
+    api.options(MODELS_PATH)(routes.model_options)
     api.options("/v1/systemone")(routes.decision_options)
     api.options("/v1/chat/completions")(routes.chat_options)
     api.get("/v1/models/{model_id:path}")(routes.models)
-    api.get("/v1/models")(routes.models)
+    api.get(MODELS_PATH)(routes.models)

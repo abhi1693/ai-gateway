@@ -33,8 +33,10 @@ def test_conflicting_alias_policies_are_rejected_before_routing():
             "validation requirements",
         ),
     ):
+        outer = alias(ROOT, **parent)
+        inner = alias(**child)
         with pytest.raises(graph.GraphError, match=reason):
-            graph.combine(alias(ROOT, **parent), alias(**child))
+            graph.combine(outer, inner)
 
 
 @pytest.mark.parametrize("parent_denies", [True, False])
@@ -66,8 +68,9 @@ def test_nested_schema_is_enforced_and_child_retry_causes_can_only_narrow():
 
 def test_rollouts_must_be_on_the_root_even_when_the_child_is_cached():
     workers = alias(A, B, strategy="canary", trial_percent=10)
+    aliases = {"workers": workers, "entry": alias(ROOT)}
     with pytest.raises(graph.GraphError, match="entry alias"):
-        graph.validate({"workers": workers, "entry": alias(ROOT)})
+        graph.validate(aliases)
 
 
 def test_previously_counted_subtrees_still_contribute_to_maximum_depth():
