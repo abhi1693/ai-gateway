@@ -262,6 +262,16 @@ BACKGROUND_CONNECTIONS = 4
 PING_INTERVAL = 0.1
 
 
+def _socket_pending(fileno: Callable[[], int]) -> bool:
+    # Pending input may be a server shutdown, EOF or a harmless notice.
+    # Let the driver inspect it without consuming any data here.
+    try:
+        return bool(socket_select.select([fileno()], [], [], 0)[0])
+    except (ValueError, OSError):
+        # A descriptor outside select's range still needs a full ping.
+        return True
+
+
 def check_connections(engine: AsyncEngine) -> None:
     """Probe idle or suspect psycopg connections before handing them to callers."""
     dialect = engine.dialect
@@ -278,15 +288,8 @@ def check_connections(engine: AsyncEngine) -> None:
         now = time.monotonic()
         # SQLAlchemy clears info when replacing the physical connection.
         last = record.info.setdefault("last_ping", now)
-        if now - last < PING_INTERVAL:
-            # Pending input can be a server shutdown or EOF. Never consume it
-            # here, let the driver distinguish those from harmless notices.
-            try:
-                if not socket_select.select([driver.fileno()], [], [], 0)[0]:
-                    return
-            except (ValueError, OSError):
-                # select() cannot inspect high-numbered file descriptors.
-                pass
+        if now - last < PING_INTERVAL and not _socket_pending(driver.fileno):
+            return
         try:
             if not dialect.do_ping(connection):
                 raise InvalidatePoolError()
