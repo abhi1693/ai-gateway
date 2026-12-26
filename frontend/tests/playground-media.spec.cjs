@@ -323,3 +323,205 @@ for (const [requested, format, playing] of [
     },
   );
 }
+
+test("automatic suggestions require an explicit choice before a video request can be sent", async ({
+  page,
+  app,
+}) => {
+  await prepare({ app, page });
+  await app.open(ready);
+  const promptField = prompt(page);
+  const send = app.button("Send message");
+  await promptField.fill("Make a video about rivers");
+  await expect(
+    page.getByText(/Choose a different target for this file/),
+  ).toBeVisible();
+  await expect(app.button("Use Video (.mp4)")).toHaveCount(0);
+  await expect(send).toBeDisabled();
+  await app.button("Text only").click();
+  await expect(output(page)).toHaveAttribute("data-value", "text");
+  await expect(promptField).toHaveValue("Make a video about rivers");
+  await expect(send).toBeEnabled();
+});
+
+for (const [draft, format, action] of [
+  ["Draw a picture of a bridge", "image", "Use Image"],
+  ["Export a PDF with the summary", "pdf", "Use PDF document"],
+  ["Make a video about rivers", "video", "Use Video (.mp4)"],
+]) {
+  test(
+    "the " + format + " suggestion keeps automatic output until accepted",
+    async ({ page, app }) => {
+      await media({ app, page }, videoTarget);
+      await app.open(ready);
+      await prompt(page).fill(draft);
+      await expect(
+        page.getByText(/Choose a format to require a file/),
+      ).toBeVisible();
+      await expect(output(page)).toHaveAttribute("data-value", "auto");
+      await app.button(action).click();
+      await expect(output(page)).toHaveAttribute("data-value", format);
+      await expect(prompt(page)).toHaveValue(draft);
+    },
+  );
+}
+
+test("opening an image link for a text target keeps the format visible and explains the incompatibility", async ({
+  page,
+  app,
+}) => {
+  await prepare({ app, page });
+  await app.open(path + "?imageTarget=" + encodeURIComponent(target.id));
+  await expect(
+    page.getByText(/Select an image model to see sizes/),
+  ).toBeVisible();
+  await prompt(page).fill("Draw the horizon");
+  await expect(app.button("Send message")).toBeDisabled();
+  await choose(output(page), "text");
+  await expect(app.button("Send message")).toBeEnabled();
+});
+
+test("the saved mask and protected pixels are disclosed when editing an image request as JSON", async ({
+  app,
+  page,
+}) => {
+  await media({ page, app });
+  const source = await png(page);
+  const request = {
+    ...chat().request,
+    modalities: ["image"],
+    image: { action: "edit", mask: source, preserve_unmasked: true },
+  };
+  const entry = chat({ request, response: imageResult(source) });
+  await page.route(base + "/chats/" + chatId, (route) =>
+    route.fulfill({ json: entry }),
+  );
+  await app.open(path + "?chat=" + chatId);
+  await expect(page.getByText("Unmasked pixels preserved")).toBeVisible();
+  await app.button("Edit user message").click();
+  const editor = page.getByRole("textbox", { name: "Request JSON" });
+  await expect(editor).toBeVisible();
+  expect(JSON.parse(await editor.inputValue())).toEqual(request);
+});
+
+test("a file removed on disk after selection reports a read error and keeps the previous attachment", async ({
+  page,
+  app,
+}, testInfo) => {
+  const { writeFile, unlink } = require("node:fs/promises");
+  const filename = testInfo.outputPath("missing.txt");
+  await writeFile(filename, "temporary text");
+  await prepare({ app, page });
+  await app.open(ready);
+  const files = page.getByLabel("Attachments", { exact: true });
+  await files.setInputFiles({
+    name: "keep.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("keep this note"),
+  });
+  await expect(page.getByText("keep.txt", { exact: true })).toBeVisible();
+  // Keep a real browser File while its disk contents disappear before the
+  // picker delivers it. FileReader still performs the normal asynchronous read.
+  const picker = await page.evaluateHandle(() =>
+    document.createElement("input"),
+  );
+  await picker.evaluate((input) => {
+    input.type = "file";
+  });
+  await picker.setInputFiles(filename);
+  const selection = await picker.evaluateHandle((input) => input.files);
+  expect(await selection.evaluate((files) => files[0].size)).toBeGreaterThan(0);
+  await unlink(filename);
+  await files.evaluate((input, selected) => {
+    input.files = selected;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, selection);
+  await expect(page.getByText(/Could not read missing.txt/)).toBeVisible();
+  await expect(page.getByText("keep.txt", { exact: true })).toBeVisible();
+  await expect(app.button("Send message")).toBeDisabled();
+});
+
+test("unavailable reasoning levels remain visible and block new work until replaced", async ({
+  app,
+  page,
+}) => {
+  await prepare({ app, page });
+  const current = chat();
+  current.request.reasoning_effort = "high";
+  await page.route(base + "/chats/" + chatId, (route) =>
+    route.fulfill({ json: current }),
+  );
+  await page.route(base + "/capabilities?*", (route) =>
+    route.fulfill({
+      json: capabilities(
+        variant({
+          reasoning_efforts: ["low"],
+          parameters: ["reasoning_effort", "stream"],
+        }),
+      ),
+    }),
+  );
+  await app.open(path + "?chat=" + chatId);
+  await prompt(page).fill("Next question");
+  await app.button("Generation settings").click();
+  const effort = select(page, "Reasoning effort");
+  await expect(effort).toHaveValue("high · Unavailable");
+  await expect(app.button("Send message")).toBeDisabled();
+  await expect(
+    page.getByText("Select a supported reasoning effort in Settings."),
+  ).toBeVisible();
+  await choose(effort, "low");
+  await expect(app.button("Send message")).toBeEnabled();
+  await choose(effort, "");
+  await expect(effort).toHaveValue("Default");
+});
+
+for (const [provider, warning] of [
+  ["searxng", "The selected search service is unavailable."],
+  ["provider", "Web search is unavailable for this target."],
+]) {
+  test(
+    "saved " +
+      provider +
+      " search cannot silently fall back to an unsearched request",
+    async ({ app, page }) => {
+      await prepare({ app, page });
+      const current = chat();
+      current.request.web_search_options =
+        provider === "searxng" ? { provider } : {};
+      await page.route(base + "/chats/" + chatId, (route) =>
+        route.fulfill({ json: current }),
+      );
+      await app.open(path + "?chat=" + chatId);
+      await prompt(page).fill("Next question");
+      await expect(page.getByText(warning, { exact: false })).toBeVisible();
+      await expect(app.button("Send message")).toBeDisabled();
+      await app.button("Web search").click();
+      await expect(app.button("Send message")).toBeEnabled();
+    },
+  );
+}
+
+test("a route with a mandatory SearXNG query blocks plain prompts before sending data", async ({
+  app,
+  page,
+}) => {
+  await prepare({ app, page });
+  const searchOnly = variant({
+    parameters: ["web_search_options", "stream"],
+    web_search: true,
+    search_providers: ["searxng"],
+    automatic_search: true,
+    require_search_query: true,
+  });
+  await page.route(base + "/capabilities?*", (route) =>
+    route.fulfill({ json: { ...capabilities(searchOnly), is_alias: true } }),
+  );
+  await app.open(ready);
+  await prompt(page).fill("Check the release.");
+  await expect(
+    page.getByText(/requires an explicit search query in the JSON request/),
+  ).toBeVisible();
+  await expect(app.button("Web search")).toHaveCount(0);
+  await expect(app.button("Send message")).toBeDisabled();
+});

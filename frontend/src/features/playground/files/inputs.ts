@@ -49,7 +49,9 @@ export function useInputs(targets: Targets, opts: Options, initial?: Photo) {
       (!v.search_providers?.length || v.search_providers.includes("provider")),
   );
   const useSearxng =
-    automatic || (search && (opts.searchEngine === "searxng" || !nativeSearch));
+    automatic ||
+    (search &&
+      (opts.searchEngine === "searxng" || (hasSearch && !nativeSearch)));
   const needsQuery =
     useSearxng &&
     external.length > 0 &&
