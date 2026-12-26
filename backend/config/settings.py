@@ -436,8 +436,7 @@ class Alias(RequestLimits):
 
         return compile_schema(self.output_schema)
 
-    @model_validator(mode="after")
-    def valid(self) -> Self:
+    def _validate_targets(self) -> None:
         if self.retry_on and len(set(self.retry_on)) != len(self.retry_on):
             raise ValueError("Choose each failover condition once")
         if self.strategy == "direct" and len(self.targets) != 1:
@@ -446,6 +445,8 @@ class Alias(RequestLimits):
             raise ValueError("Choose at least two targets")
         if self.enabled and not any(t.enabled for t in self.targets):
             raise ValueError("Enable at least one target")
+
+    def _validate_failover(self) -> None:
         if self.require_primary and self.strategy != "failover":
             raise ValueError("Requiring the primary needs failover")
         if self.weighted_fallbacks and self.strategy != "failover":
@@ -459,6 +460,8 @@ class Alias(RequestLimits):
                 raise ValueError("Use weights with round-robin or failover fallbacks")
         if self.weighted_fallbacks and self.require_primary:
             raise ValueError("Choose weighted fallbacks or require the primary")
+
+    def _validate_rollout(self) -> None:
         if self.strategy in SEQUENTIAL and any(t.catalog for t in self.targets):
             raise ValueError("Select a specific model for each account")
         if self.strategy == "canary":
@@ -468,6 +471,8 @@ class Alias(RequestLimits):
                 )
         elif self.trial_percent:
             raise ValueError("Traffic splitting requires a controlled rollout")
+
+    def _validate_reasoning(self) -> None:
         if any(t.reasoning_effort for t in self.targets) and self.reasoning_effort:
             raise ValueError(
                 "Set reasoning effort on the alias or on individual targets"
@@ -481,6 +486,8 @@ class Alias(RequestLimits):
         ]
         if len(keys) != len(set(keys)):
             raise ValueError("Duplicate target and effort")
+
+    def _validate_output(self) -> None:
         if (self.task_only or self.decision_cache_seconds) and not self.decision:
             raise ValueError("Task classification requires intent")
         if self.output_schema is not None:
@@ -491,6 +498,8 @@ class Alias(RequestLimits):
             self.output_schema is not None or self.checks
         ):
             raise ValueError("Allow structured output to enable JSON checks")
+
+    def _validate_search_and_evaluator(self) -> None:
         if (self.web_search == "deny" and self.require_search) or (
             (self.max_web_operations == 0 or self.max_searches == 0)
             and (self.require_search or self.web_search == "enable")
@@ -501,6 +510,8 @@ class Alias(RequestLimits):
             or not self.evaluator.criteria.strip()
         ):
             raise ValueError("Invalid evaluator")
+
+    def _validate_task_rules(self) -> None:
         for task, order in self.task_rules.items():
             if (
                 not task.strip()
@@ -516,6 +527,8 @@ class Alias(RequestLimits):
             ):
                 raise ValueError("Invalid task rule or model order")
             self.for_task(task)
+
+    def _validate_selection(self) -> None:
         if self.max_attempts > 1 and not (
             self.validate_output
             or self.structured_output == "require"
@@ -545,6 +558,17 @@ class Alias(RequestLimits):
             )
         if (self.strategy == "custom") != (self.weights is not None):
             raise ValueError("Only custom scoring requires metric weights")
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        self._validate_targets()
+        self._validate_failover()
+        self._validate_rollout()
+        self._validate_reasoning()
+        self._validate_output()
+        self._validate_search_and_evaluator()
+        self._validate_task_rules()
+        self._validate_selection()
         return self
 
     @property
@@ -621,49 +645,45 @@ class Settings(Strict):
         item = self.aliases.get(name)
         return item if item and item.enabled and item.published else None
 
-    @model_validator(mode="after")
-    def validate_aliases(self) -> Self:
-        from inference.alias_graph import GraphError, leaves, validate
+    def _validate_children(self, alias_name: str, alias: Alias) -> None:
+        from inference.alias_graph import GraphError, leaves
+
+        if not any(t.alias for t in alias.targets):
+            return
+        if not leaves(self, alias, alias_name, include_disabled=True):
+            raise GraphError("No child target matches the model and reasoning settings")
+        for task in alias.task_rules:
+            if not leaves(
+                self, alias.for_task(task), alias_name, include_disabled=True
+            ):
+                raise GraphError("No target matches the task's model order")
+
+    def _is_chat_connection(self, name: str) -> bool:
         from providers import definition
 
-        if set(self.accounts).intersection(self.providers) or "codex" in self.accounts:
-            raise ValueError("Connection names must be unique and cannot use codex")
-        if "codex" in self.providers:
-            raise ValueError("codex is reserved for subscription accounts")
-        validate(self.aliases)
-        for alias_name, alias in self.aliases.items():
-            if any(t.alias for t in alias.targets):
-                if not leaves(self, alias, alias_name, include_disabled=True):
-                    raise GraphError(
-                        "No child target matches the model and reasoning settings"
-                    )
-                for task in alias.task_rules:
-                    if not leaves(
-                        self, alias.for_task(task), alias_name, include_disabled=True
-                    ):
-                        raise GraphError("No target matches the task's model order")
-            if alias.evaluator:
-                name = alias.evaluator.connection
-                provider = self.providers.get(name)
-                if name not in self.accounts and (
-                    not provider
-                    or definition(provider.base_url, provider.provider_id).decision_only
-                ):
-                    raise ValueError("Choose a chat model for evaluation")
-            if alias.decision and alias.decision.connection not in {
-                *self.providers,
-                *self.accounts,
-            }:
-                raise ValueError("Unknown decision connection")
-            if alias_name == "add":
-                raise ValueError("Reserved alias name")
-            for target in alias.targets:
-                connection = target.connection
-                if not connection or connection in self.accounts:
-                    continue
-                p = self.providers.get(connection)
-                if not p or definition(p.base_url, p.provider_id).decision_only:
-                    raise ValueError("Aliases require chat connections")
+        if name in self.accounts:
+            return True
+        provider = self.providers.get(name)
+        return (
+            provider is not None
+            and not definition(provider.base_url, provider.provider_id).decision_only
+        )
+
+    def _validate_connections(self, alias_name: str, alias: Alias) -> None:
+        if alias.evaluator and not self._is_chat_connection(alias.evaluator.connection):
+            raise ValueError("Choose a chat model for evaluation")
+        if alias.decision and alias.decision.connection not in {
+            *self.providers,
+            *self.accounts,
+        }:
+            raise ValueError("Unknown decision connection")
+        if alias_name == "add":
+            raise ValueError("Reserved alias name")
+        for target in alias.targets:
+            if target.connection and not self._is_chat_connection(target.connection):
+                raise ValueError("Aliases require chat connections")
+
+    def _validate_projects(self) -> None:
         for project in self.projects.values():
             uses_codex = project.codex or "codex" in project.providers
             if project.pin and (not uses_codex or project.pin not in self.accounts):
@@ -674,6 +694,20 @@ class Settings(Strict):
                 raise ValueError("Unknown provider")
             if len(set(project.providers)) != len(project.providers):
                 raise ValueError("Duplicate provider")
+
+    @model_validator(mode="after")
+    def validate_aliases(self) -> Self:
+        from inference.alias_graph import validate
+
+        if set(self.accounts).intersection(self.providers) or "codex" in self.accounts:
+            raise ValueError("Connection names must be unique and cannot use codex")
+        if "codex" in self.providers:
+            raise ValueError("codex is reserved for subscription accounts")
+        validate(self.aliases)
+        for alias_name, alias in self.aliases.items():
+            self._validate_children(alias_name, alias)
+            self._validate_connections(alias_name, alias)
+        self._validate_projects()
         return self
 
 
