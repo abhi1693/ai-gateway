@@ -275,7 +275,7 @@ export function TokenEditor({
                 onChange={() =>
                   setConnections(
                     (current) =>
-                      current && current.filter((value) => value !== id),
+                      current?.filter((value) => value !== id) ?? null,
                   )
                 }
               >
