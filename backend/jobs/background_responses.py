@@ -18,6 +18,13 @@ if TYPE_CHECKING:
     from identity.token_policy import Meter
 
 
+def _saved_response(job: InferenceJob, encrypted: bytes) -> Payload:
+    body = json.loads(job_store.decrypt(job, "response", encrypted))
+    if not isinstance(body, dict):
+        raise TypeError("Expected a stored response object")
+    return body
+
+
 def encode(
     job: InferenceJob,
     view: Payload,
@@ -29,7 +36,7 @@ def encode(
         items = response_store.snapshot(json.loads(raw)["input"], response_id=job.id)
         return response_store.input_page(items, params)
     if encrypted is not None:
-        body = json.loads(job_store.decrypt(job, "response", encrypted))
+        body = _saved_response(job, encrypted)
     else:
         status = {
             "queued": "queued",
@@ -64,7 +71,7 @@ def unpack_previous(
     job: InferenceJob, encrypted: bytes
 ) -> tuple[Payload, list[Payload]]:
     _, raw = job_store.unpack(job)
-    body = json.loads(job_store.decrypt(job, "response", encrypted))
+    body = _saved_response(job, encrypted)
     return body, response_store.snapshot(json.loads(raw)["input"], response_id=job.id)
 
 
