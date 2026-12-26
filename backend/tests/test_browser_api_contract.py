@@ -1,11 +1,30 @@
 """The exported browser contract must match common JSON error bodies."""
 
+import runpy
+from pathlib import Path
+
 from api.accounts import AccountInfo
 from api.errors import ErrorDetail
 from api.workspace import workspace_app
 from identity.auth import Login
 from sqlalchemy.ext.asyncio import create_async_engine
 from test_workspace import ORIGIN, IdP, app
+
+
+def test_exported_browser_schema_matches_committed_contract(monkeypatch, tmp_path):
+    backend = Path(__file__).resolve().parents[1]
+    contract = backend.parent / "frontend/openapi.json"
+    output = tmp_path / contract.name
+    write_text = Path.write_text
+
+    def capture_export(path, data):
+        assert path == contract
+        return write_text(output, data)
+
+    with monkeypatch.context() as context:
+        context.setattr(Path, "write_text", capture_export)
+        runpy.run_path(str(backend / "export_openapi.py"), run_name="__main__")
+    assert output.read_bytes() == contract.read_bytes()
 
 
 def test_browser_openapi_declares_shared_error_shapes():
@@ -44,6 +63,44 @@ def test_browser_transport_endpoints_are_in_generated_contract():
         ),
     )
     paths = app.openapi()["paths"]
+    mutations = {
+        "setVideoGeneration",
+        "setSubscriptionBudget",
+        "createAlias",
+        "updateAlias",
+        "deleteAlias",
+        "saveFeatures",
+        "createProvider",
+        "updateProvider",
+        "deleteProvider",
+        "saveModelRule",
+        "deleteModelRule",
+        "renameToken",
+        "revokeToken",
+    }
+    for methods in paths.values():
+        for operation in methods.values():
+            if operation.get("operationId") not in mutations:
+                continue
+            mutations.remove(operation["operationId"])
+            for status in ("400", "404", "409", "503"):
+                assert operation["responses"][status]["content"]["application/json"][
+                    "schema"
+                ] == {"$ref": "#/components/schemas/ErrorDetail"}
+    assert not mutations
+    job = "/api/workspace/jobs/{job_id}"
+    conversation = "/api/workspace/playground/chats/{chat_id}"
+    for path, method, codes in (
+        (job + "/result", "get", (404, 409, 410, 503)),
+        (job + "/restart", "post", (400, 403, 404, 409, 410, 413, 429, 503)),
+        (conversation, "get", (404, 503)),
+        (conversation + "/turns/{turn_id}/cancel", "post", (404, 409, 503)),
+    ):
+        responses = paths[path][method]["responses"]
+        for code in codes:
+            assert responses[str(code)]["content"]["application/json"]["schema"] == {
+                "$ref": "#/components/schemas/ErrorDetail"
+            }
     chat = paths["/api/workspace/playground/chat"]["post"]
     assert "text/event-stream" in chat["responses"]["200"]["content"]
     for path in ("/api/workspace/costs/export", "/api/account/costs/export"):

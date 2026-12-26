@@ -28,6 +28,24 @@ type Props = Destinations & {
   setDragging: (index?: number) => void;
 };
 
+function destination(
+  target: AliasTarget,
+  connections: string[],
+  aliases: string[],
+) {
+  if (target.alias)
+    return {
+      selected: "alias:" + target.alias,
+      unavailable: !aliases.includes(target.alias),
+    };
+  if (target.connection)
+    return {
+      selected: "account:" + target.connection,
+      unavailable: !connections.includes(target.connection),
+    };
+  return { selected: "", unavailable: false };
+}
+
 export function TargetRow({
   graph,
   connections,
@@ -49,10 +67,7 @@ export function TargetRow({
   setDragging,
 }: Props) {
   const child = !!t.alias;
-  let selected;
-  if (child) selected = "alias:" + t.alias;
-  else if (t.connection) selected = "account:" + t.connection;
-  else selected = "";
+  const { selected, unavailable } = destination(t, connections, aliases);
   const models = modelsFor([{ ...t, model: null }], graph, catalog);
   const pin =
     t.catalog && allowsCatalog(strategy) ? allModels : (t.model ?? "");
@@ -62,9 +77,6 @@ export function TargetRow({
   const account = catalog.find((c) => c.source.split("/")[1] === t.connection);
   const stale = !!t.model && !loading && !models.includes(t.model);
   const catalogAllowed = allowsCatalog(strategy) && !child;
-  const unavailable = child
-    ? !!t.alias && !aliases.includes(t.alias)
-    : !!t.connection && !connections.includes(t.connection);
   const renderAvailability = () => {
     if (stale)
       return (
@@ -132,16 +144,14 @@ export function TargetRow({
             {percentage && <span className="alias-share">{percentage}</span>}
           </div>
           <div className="alias-actions">
-            {(strategy !== "direct" || !active || count > 1) && (
-              <Checkbox
-                id={"enabled-" + i}
-                checked={active}
-                onChange={(e) => update({ enabled: e.target.checked })}
-              >
-                {" "}
-                Enabled
-              </Checkbox>
-            )}
+            <Checkbox
+              id={"enabled-" + i}
+              checked={active}
+              onChange={(e) => update({ enabled: e.target.checked })}
+            >
+              {" "}
+              Enabled
+            </Checkbox>
             {count > 1 && (
               <>
                 <IconButton

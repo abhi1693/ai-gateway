@@ -285,10 +285,7 @@ class OperationCatalog:
             Cache(minutes) if self.adapter.dedicated_embeddings(provider) else None
         )
 
-    async def refresh(self) -> Listing:
-        models = await http_models(
-            self.provider, self.transport, self.credentials, self.capabilities
-        )
+    def _vector_ids(self, models: Listing) -> set[str]:
         ids = {
             m for m, caps in self.capabilities.items() if caps.protocol == "embeddings"
         }
@@ -297,6 +294,13 @@ class OperationCatalog:
                 contract = self.binding.resolve(name)
                 if contract and contract.operation == "embedding":
                     ids.add(name)
+        return ids
+
+    async def refresh(self) -> Listing:
+        models = await http_models(
+            self.provider, self.transport, self.credentials, self.capabilities
+        )
+        ids = self._vector_ids(models)
         self.dual = {m for m, caps in self.capabilities.items() if caps.embeddings}
         self.vectors = ids | self.dual
         self.rerankers = {
@@ -338,23 +342,27 @@ class OperationCatalog:
             purpose="speech",
         )
 
+    def _dedicated(
+        self, purpose: str
+    ) -> tuple[Cache, Callable[[], Awaitable[Listing]]] | None:
+        if purpose == "rerank" and self.rerank_catalog:
+            return self.rerank_catalog, self._rerank_models
+        if purpose == "translation" and self.translation_catalog:
+            return self.translation_catalog, self._translation_models
+        if purpose == "transcription" and self.transcription_catalog:
+            return self.transcription_catalog, self._transcription_models
+        if purpose == "speech" and self.speech_catalog:
+            return self.speech_catalog, self._speech_models
+        if purpose == "embedding" and self.embedding_catalog:
+            return self.embedding_catalog, self._embedding_models
+        return None
+
     async def get(
         self, *, purpose: str = "chat", model: str | None = None
     ) -> set[str] | None:
-        if purpose == "rerank" and self.rerank_catalog:
-            return await self.rerank_catalog.get(self._rerank_models, model=model)
-        if purpose == "translation" and self.translation_catalog:
-            return await self.translation_catalog.get(
-                self._translation_models, model=model
-            )
-        if purpose == "transcription" and self.transcription_catalog:
-            return await self.transcription_catalog.get(
-                self._transcription_models, model=model
-            )
-        if purpose == "speech" and self.speech_catalog:
-            return await self.speech_catalog.get(self._speech_models, model=model)
-        if purpose == "embedding" and self.embedding_catalog:
-            return await self.embedding_catalog.get(self._embedding_models, model=model)
+        if dedicated := self._dedicated(purpose):
+            cache, lookup = dedicated
+            return await cache.get(lookup, model=model)
         group = {
             "speech": "speech_ids",
             "moderation": "moderators",
@@ -371,6 +379,9 @@ class OperationCatalog:
         if group:
             members: set[str] = getattr(self, group)
             return members
+        return self._chat_models(chat)
+
+    def _chat_models(self, chat: set[str]) -> set[str]:
         # A dedicated single-purpose vLLM schema can be the only operation hint.
         if self.adapter.local:
             for catalog, explicit in (

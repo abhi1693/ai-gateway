@@ -1,8 +1,7 @@
-import { captionSource } from "./captions";
 import { notifyError } from "@/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, AudioLines, Download } from "lucide-react";
-import { Button, Icon, Input, Textarea } from "@/ui/atoms";
+import { MediaPlayer, Button, Icon, Input, Textarea } from "@/ui/atoms";
 import { Select } from "@/ui/molecules";
 import { Field } from "@/ui/molecules/fields";
 import { sendPlaygroundSpeech, type SpeechInput } from "@/lib/api/generated";
@@ -143,7 +142,7 @@ function SpeechForm({
     speed: string;
   }>();
 
-  const player = useRef<HTMLAudioElement>(null);
+  const player = useRef<HTMLMediaElement>(null);
   const [manualPlay, setManualPlay] = useState(false);
   const recording = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -334,23 +333,16 @@ function SpeechForm({
               {audio.speed ? " · " + audio.speed + "×" : ""}
             </small>
           </output>
-          <audio
-            ref={player}
-            onPlay={() => setManualPlay(false)}
-            aria-label="Generated speech"
-            controls
-            src={audio.url}
-            onLoadedMetadata={({ currentTarget }) => {
-              const track = currentTarget.querySelector("track");
-              const duration = currentTarget.duration;
-              if (!track || !Number.isFinite(duration) || duration <= 0) return;
-              // Providers return the recording without word timings.
-              track.src = captionSource(audio.script, duration);
-              track.track.mode = "hidden";
+          <MediaPlayer
+            kind="audio"
+            ref={(element) => {
+              player.current = element;
             }}
-          >
-            <track key={audio.url} kind="captions" label="Recording script" />
-          </audio>
+            onPlay={() => setManualPlay(false)}
+            label="Generated speech"
+            src={audio.url}
+            captions={{ script: audio.script }}
+          />
           <a href={audio.url} download={"speech." + audio.format}>
             <Icon icon={Download} />
             Download {audio.format.toUpperCase()}

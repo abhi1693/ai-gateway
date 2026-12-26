@@ -1869,9 +1869,21 @@ async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
             assert json.loads(request.content) == {"model": "demo"}
             return httpx.Response(200, json={"capabilities": ["completion"]})
         assert request.method == "GET"
+        if request.url.host == "generativelanguage.googleapis.com":
+            return httpx.Response(
+                403,
+                json={
+                    "error": {
+                        "details": [{"reason": "SERVICE_DISABLED"}],
+                        "message": "private-detail",
+                    }
+                },
+            )
         assert request.url.path == "/v1/models"
         key = request.headers.get("authorization")
         calls.append((request.url.host, key))
+        if key == "Bearer throttled":
+            return httpx.Response(429, json={"message": "private-detail"})
         if key == "Bearer expired":
             return httpx.Response(401, json={"message": "private-detail"})
         if key == "Bearer timeout":
@@ -1914,6 +1926,14 @@ async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
         assert check().status_code == 422
         assert check(account="missing").status_code == 404
         assert check({**hosted, "api_key": None}).status_code == 400
+        for key in ("two words", "a\nb", "non-ascii-ø"):
+            invalid = check({**hosted, "api_key": key})
+            assert invalid.status_code == 422
+            assert key not in invalid.text
+        disabled = check({**hosted, "provider_id": "gemini"})
+        assert disabled.status_code == 422
+        assert "Enable the Generative Language API" in disabled.text
+        assert "private-detail" not in disabled.text
         assert (
             check({**hosted, "base_url": "https://other.example/v1"}).status_code == 422
         )
@@ -1941,12 +1961,15 @@ async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
         assert check({**hosted, "api_key": "empty"}).json()["models"] == 0
         for key, code in (
             ("expired", 502),
+            ("throttled", 502),
             ("timeout", 504),
             ("invalid", 502),
             ("redirect", 502),
         ):
             failed = check({**hosted, "api_key": key})
             assert failed.status_code == code
+            if key == "throttled":
+                assert "Rate limit reached" in failed.text
             assert "private-detail" not in failed.text
             assert key not in failed.text
             assert calls[-1] == ("api.openai.com", "Bearer " + key)

@@ -274,3 +274,95 @@ async def test_batch_failure_and_cleanup(case, monkeypatch):
             assert calls[-1] == "/v1/files/file-in"
         assert calls.count("/v1/batches") == int(case != "revoked")
         assert meter.dispatch.call_count == int(case != "revoked")
+
+
+@pytest.mark.parametrize(
+    "upload,start,poll,exception,cleanup",
+    [
+        (["not an object"], None, None, openai_batch.BatchError, []),
+        ({"id": "file-../bad"}, None, None, openai_batch.BatchError, []),
+        ({"id": "file-in"}, 500, None, httpx.HTTPStatusError, []),
+        (
+            {"id": "file-in"},
+            {"id": "batch_1", "status": "delayed"},
+            None,
+            openai_batch.BatchError,
+            ["cancel", "delete"],
+        ),
+        (
+            {"id": "file-in"},
+            {"id": "batch_1", "status": "completed"},
+            None,
+            openai_batch.BatchError,
+            ["delete"],
+        ),
+        (
+            {"id": "file-in"},
+            {"id": "batch_1", "status": "in_progress"},
+            [404],
+            httpx.HTTPStatusError,
+            ["cancel", "delete"],
+        ),
+        (
+            {"id": "file-in"},
+            {"id": "batch_1", "status": "validating"},
+            [
+                429,
+                "reset",
+                503,
+                {
+                    "id": "batch_2",
+                    "status": "completed",
+                    "output_file_id": "file-other",
+                },
+            ],
+            openai_batch.BatchError,
+            ["cancel", "delete"],
+        ),
+    ],
+)
+async def test_batch_protocol_errors_never_replay_writes_or_follow_other_results(
+    upload, start, poll, exception, cleanup, monkeypatch
+):
+    monkeypatch.setattr(openai_batch, "POLL_SECONDS", 0)
+    replies = iter(poll or ())
+    meter = Mock(recheck=AsyncMock(return_value=None))
+    calls = []
+    cleaned = []
+
+    def respond(value):
+        return (
+            httpx.Response(value)
+            if isinstance(value, int)
+            else httpx.Response(200, json=value)
+        )
+
+    def send(request):
+        key = request.method, request.url.path
+        calls.append(key)
+        match key:
+            case ("POST", "/v1/files"):
+                return respond(upload)
+            case ("POST", "/v1/batches"):
+                return respond(start)
+            case ("GET", "/v1/batches/batch_1"):
+                value = next(replies)
+                if value == "reset":
+                    raise httpx.ReadError("connection reset")
+                return respond(value)
+            case ("POST", "/v1/batches/batch_1/cancel"):
+                cleaned.append("cancel")
+                return respond({"status": "cancelled"})
+            case ("DELETE", "/v1/files/file-in"):
+                cleaned.append("delete")
+                return respond({"deleted": True})
+            case _:
+                pytest.fail(f"unexpected request {key}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        with pytest.raises(exception):
+            await openai_batch.generate(client, {}, meter, {})
+    assert calls.count(("POST", "/v1/files")) == 1
+    assert calls.count(("POST", "/v1/batches")) == int(start is not None)
+    assert calls.count(("GET", "/v1/batches/batch_1")) == len(poll or ())
+    assert cleaned == cleanup

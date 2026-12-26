@@ -377,10 +377,11 @@ async def serve(engine: AsyncEngine) -> None:
 
 
 async def main() -> None:
-    engine = db.engine()
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
-    assert task is not None
+    if task is None:
+        raise RuntimeError("Metadata worker requires a cancellable task")
+    engine = db.engine()
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
         await serve(engine)

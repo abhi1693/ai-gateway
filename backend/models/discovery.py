@@ -38,11 +38,7 @@ class RequestFields(ABC):
         params.update(
             ("output_file", "include_input", "store", "metadata", "context_management")
         )
-        if caps.outputs is not None:
-            if "audio" not in caps.outputs:
-                params.discard("audio")
-            if not set(caps.outputs) & {"image", "audio", "video"}:
-                params.discard("modalities")
+        self._restrict_outputs(params)
         self.select(params)
         if caps.protocol == "messages":
             params -= claude_messages.UNSUPPORTED
@@ -61,6 +57,15 @@ class RequestFields(ABC):
         if alias and alias.decision:
             params.add("routing_task")
         return params
+
+    def _restrict_outputs(self, params: set[str]) -> None:
+        outputs = self.caps.outputs
+        if outputs is None:
+            return
+        if "audio" not in outputs:
+            params.discard("audio")
+        if not set(outputs) & {"image", "audio", "video"}:
+            params.discard("modalities")
 
 
 class ChatFields(RequestFields):
@@ -200,6 +205,27 @@ class RequestProfile(NamedTuple):
     speech_voices: tuple[str, ...] = ()
 
 
+def _apply_search_options(
+    params: set[str], unknown: list[str], engines: list[str]
+) -> None:
+    if "provider" not in engines and "web_search_options" in unknown:
+        unknown.remove("web_search_options")
+    if engines:
+        params.add("web_search_options")
+    else:
+        params.discard("web_search_options")
+
+
+def _advertised_efforts(
+    caps: Capabilities, alias: Alias | None, params: set[str]
+) -> tuple[str, ...] | None:
+    if "reasoning_effort" not in params:
+        return ()
+    if not alias or alias.reasoning_effort is None or caps.efforts is None:
+        return caps.efforts
+    return tuple(e for e in caps.efforts if e == alias.reasoning_effort)
+
+
 def _profile(
     flags: dict[str, bool],
     caps: Capabilities,
@@ -216,26 +242,16 @@ def _profile(
     engines, forced = _search_engines(
         params, flags, caps, alias, codex, search_provider
     )
-    if "provider" not in engines and "web_search_options" in unknown:
-        unknown.remove("web_search_options")
+    _apply_search_options(params, unknown, engines)
     if caps.search_only and not engines:
         return None
-    if engines:
-        params.add("web_search_options")
-    else:
-        params.discard("web_search_options")
     if "stream" not in params:
         params.discard("stream_options")
-    efforts = caps.efforts if "reasoning_effort" in params else ()
-    if alias:
-        if not _allows_alias(alias, caps, params, codex):
-            return None
-        # A provider may advertise more choices than a saved policy permits.
-        permitted = {alias.reasoning_effort}
-        if None not in permitted and efforts is not None:
-            efforts = tuple(e for e in efforts if e in permitted)
-            if not efforts:
-                return None
+    if alias and not _allows_alias(alias, caps, params, codex):
+        return None
+    efforts = _advertised_efforts(caps, alias, params)
+    if alias and alias.reasoning_effort is not None and efforts == ():
+        return None
     # Retain the whole image profile as one hashable unit. A union could
     # incorrectly offer a mask on the model that only accepts references.
     image_fields = tuple(
@@ -296,20 +312,9 @@ def _without_image(caps: Capabilities, media: str | None) -> Capabilities | None
     return replace(caps, outputs=outputs) if outputs else None
 
 
-def discover_profile(
-    caps: Capabilities,
-    features: FeaturePolicy,
-    model: str,
-    facts: Metadata,
-    *,
-    codex: bool,
-    policy: Policy | None,
-    alias: Alias | None,
-    media: str | None = None,
-    limit: int | None = None,
-    search_provider: str | None = None,
-) -> RequestProfile | None:
-    """Apply connection and alias restrictions before advertising a variant."""
+def _select_variant(
+    caps: Capabilities, alias: Alias | None, media: str | None, limit: int | None
+) -> Capabilities | None:
     if policies.requires_text(alias):
         filtered = _without_image(caps, media)
         if filtered is None:
@@ -325,6 +330,27 @@ def discover_profile(
             and limit < caps.media_min_tokens
         ):
             return None
+    return caps
+
+
+def discover_profile(
+    caps: Capabilities,
+    features: FeaturePolicy,
+    model: str,
+    facts: Metadata,
+    *,
+    codex: bool,
+    policy: Policy | None,
+    alias: Alias | None,
+    media: str | None = None,
+    limit: int | None = None,
+    search_provider: str | None = None,
+) -> RequestProfile | None:
+    """Apply connection and alias restrictions before advertising a variant."""
+    selected = _select_variant(caps, alias, media, limit)
+    if selected is None:
+        return None
+    caps = selected
     if caps.usage is False and (
         (policy and policy.budget)
         or (alias and (alias.max_tokens_per_call or alias.max_total_tokens))

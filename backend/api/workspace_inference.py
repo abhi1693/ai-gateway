@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, overload
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import httpx
@@ -16,6 +18,8 @@ from media.speech import PATH as SPEECH
 from media.transcription import PATH as TRANSCRIPTIONS
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from fastapi import Request
     from inference.service import ResolvedToken, Router
     from sqlalchemy.ext.asyncio import AsyncEngine
@@ -25,11 +29,9 @@ type Payload = dict[str, Any]
 
 
 async def active_credential(
-    engine: AsyncEngine, router: Router | None, user: Payload, token_id: str
+    engine: AsyncEngine, user: Payload, token_id: str
 ) -> ResolvedToken:
     """Bind a browser request to an active token in the selected workspace."""
-    if router is None:
-        raise HTTPException(503, "Inference unavailable")
     resolved = await resolve_workspace_token(engine, user["owner"], token_id)
     if not resolved:
         raise HTTPException(403, "Choose an active API token from this workspace.")
@@ -44,134 +46,64 @@ async def active_credential(
 
 async def workspace_credential(
     engine: AsyncEngine,
-    router: Router | None,
     user: Payload,
     token_id: str,
     revision: int,
 ) -> ResolvedToken:
-    token, workspace = await active_credential(engine, router, user, token_id)
+    token, workspace = await active_credential(engine, user, token_id)
     if workspace.revision != revision:
         raise HTTPException(409, "Workspace changed. Refresh before submitting.")
     return token, workspace
 
 
-@overload
-async def authorized_call(
-    engine: AsyncEngine,
-    router: Router | None,
-    user: Payload,
-    token_id: str,
-    revision: int,
-    *,
-    idempotency_key: str,
-    upload: Request,
-) -> Response: ...
+@dataclass(frozen=True)
+class WorkspaceInference:
+    """Use a signed-in workspace token without forwarding the browser's credentials."""
 
+    engine: AsyncEngine
+    router: Router | None
+    user: Payload
+    token_id: str
 
-@overload
-async def authorized_call(
-    engine: AsyncEngine,
-    router: Router | None,
-    user: Payload,
-    token_id: str,
-    revision: int,
-    *,
-    idempotency_key: str,
-    speech_body: Payload,
-) -> Response: ...
+    @asynccontextmanager
+    async def _client(
+        self,
+        revision: int | None,
+        *,
+        playground_search: bool = False,
+        restart: bool = False,
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        router = self.router
+        if router is None:
+            raise HTTPException(503, "Inference unavailable")
+        if revision is None:
+            # Existing background jobs are bound to the original revision in job_store.
+            token, workspace = await active_credential(
+                self.engine, self.user, self.token_id
+            )
+        else:
+            token, workspace = await workspace_credential(
+                self.engine, self.user, self.token_id, revision
+            )
 
+        async def dispatch(scope: Scope, receive: Receive, send: Send) -> None:
+            if playground_search:
+                scope["playground_search"] = True
+            if restart:
+                scope["workspace_job_owner"] = self.user["owner"]
+            await router.dispatch(scope, receive, send, token, workspace)
 
-@overload
-async def authorized_call(
-    engine: AsyncEngine,
-    router: Router | None,
-    user: Payload,
-    token_id: str,
-    revision: None,
-    *,
-    background_id: str,
-    cancel: bool = False,
-) -> tuple[int, Payload]: ...
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=dispatch),
+            base_url="http://internal",
+            trust_env=False,
+        ) as client:
+            yield client
 
-
-@overload
-async def authorized_call(
-    engine: AsyncEngine,
-    router: Router | None,
-    user: Payload,
-    token_id: str,
-    revision: int,
-    *,
-    idempotency_key: str,
-    restart_of: str,
-    batch: bool | None = None,
-) -> Payload: ...
-
-
-@overload
-async def authorized_call(
-    engine: AsyncEngine,
-    router: Router | None,
-    user: Payload,
-    token_id: str,
-    revision: int,
-    *,
-    target: str | None = None,
-    video: bool = False,
-    image: bool = False,
-    speech: bool = False,
-    transcription: bool = False,
-    source: str | None = None,
-) -> Payload: ...
-
-
-async def authorized_call(
-    engine: AsyncEngine,
-    router: Router | None,
-    user: Payload,
-    token_id: str,
-    revision: int | None,
-    *,
-    idempotency_key: str | None = None,
-    restart_of: str | None = None,
-    batch: bool | None = None,
-    target: str | None = None,
-    video: bool = False,
-    image: bool = False,
-    speech: bool = False,
-    speech_body: Payload | None = None,
-    transcription: bool = False,
-    upload: Request | None = None,
-    source: str | None = None,
-    background_id: str | None = None,
-    cancel: bool = False,
-) -> Response | Payload | tuple[int, Payload]:
-    """Run target discovery and restarts through the normal gateway without a browser secret."""
-    if router is None:
-        raise HTTPException(503, "Inference unavailable")
-    if background_id is not None:
-        # An existing job is bound to its original workspace revision by job_store.
-        token, workspace = await active_credential(engine, router, user, token_id)
-    else:
-        assert revision is not None
-        token, workspace = await workspace_credential(
-            engine, router, user, token_id, revision
-        )
-
-    async def dispatch(scope: Scope, receive: Receive, send: Send) -> None:
-        if target is not None and not speech:
-            scope["playground_search"] = True
-        if restart_of is not None:
-            # Only the authenticated session path supplies this ASGI scope.
-            scope["workspace_job_owner"] = user["owner"]
-        await router.dispatch(scope, receive, send, token, workspace)
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=dispatch),
-        base_url="http://internal",
-        trust_env=False,
-    ) as client:
-        if background_id is not None:
+    async def background(
+        self, background_id: str, *, cancel: bool
+    ) -> tuple[int, Payload]:
+        async with self._client(None) as client:
             path = "/v1/responses/" + quote(background_id, safe="")
             response = (
                 await client.post(path + "/cancel")
@@ -179,40 +111,60 @@ async def authorized_call(
                 else await client.get(path)
             )
             return response.status_code, await decode(response.content)
-        if speech_body is not None or upload is not None:
-            assert idempotency_key is not None
-            headers = {"Idempotency-Key": "playground-" + idempotency_key}
-            if upload is not None:
-                headers["Content-Type"] = upload.headers.get("content-type", "")
-                response = await client.post(
-                    TRANSCRIPTIONS, content=upload.stream(), headers=headers
-                )
-            else:
-                response = await client.post(SPEECH, json=speech_body, headers=headers)
-            return Response(
-                response.content,
-                status_code=response.status_code,
+
+    async def transcribe(
+        self, revision: int, idempotency_key: str, upload: Request
+    ) -> Response:
+        async with self._client(revision) as client:
+            response = await client.post(
+                TRANSCRIPTIONS,
+                content=upload.stream(),
                 headers={
-                    **PRIVATE,
-                    "X-Content-Type-Options": "nosniff",
-                    **{
-                        k: v
-                        for k, v in response.headers.items()
-                        if k in ("content-type", "x-ai-trace-id")
-                    },
+                    "Idempotency-Key": "playground-" + idempotency_key,
+                    "Content-Type": upload.headers.get("content-type", ""),
                 },
             )
-        if speech and target is not None:
-            if any(part in (".", "..") for part in target.split("/")):
-                raise HTTPException(400, "Invalid target.")
-            response = await client.get(
-                "/v1/models/" + quote(target, safe="/"), params={"purpose": "speech"}
+        return _media_response(response)
+
+    async def synthesize(
+        self, revision: int, idempotency_key: str, speech_body: Payload
+    ) -> Response:
+        async with self._client(revision) as client:
+            response = await client.post(
+                SPEECH,
+                json=speech_body,
+                headers={"Idempotency-Key": "playground-" + idempotency_key},
             )
-        elif target is not None:
-            response = await client.options(
-                "/v1/chat/completions", params={"model": target}
-            )
-        elif restart_of is None:
+        return _media_response(response)
+
+    async def capabilities(
+        self, revision: int, target: str, *, speech: bool = False
+    ) -> Payload:
+        async with self._client(revision, playground_search=not speech) as client:
+            if speech:
+                if any(part in (".", "..") for part in target.split("/")):
+                    raise HTTPException(400, "Invalid target.")
+                response = await client.get(
+                    "/v1/models/" + quote(target, safe="/"),
+                    params={"purpose": "speech"},
+                )
+            else:
+                response = await client.options(
+                    "/v1/chat/completions", params={"model": target}
+                )
+        return await _payload(response)
+
+    async def targets(
+        self,
+        revision: int,
+        *,
+        video: bool,
+        image: bool,
+        speech: bool,
+        transcription: bool,
+        source: str | None,
+    ) -> Payload:
+        async with self._client(revision) as client:
             purposes = [
                 name
                 for name, enabled in (
@@ -231,14 +183,43 @@ async def authorized_call(
                 params={"purpose": purpose} if purpose else None,
                 headers={"X-AI-Provider": source} if source else None,
             )
-        else:
-            assert idempotency_key is not None
+        return await _payload(response)
+
+    async def restart(
+        self,
+        revision: int,
+        restart_of: str,
+        idempotency_key: str,
+        *,
+        batch: bool | None,
+    ) -> Payload:
+        async with self._client(revision, restart=True) as client:
             restart_headers = {"Idempotency-Key": "workspace-" + idempotency_key}
             if batch is not None:
                 restart_headers["X-AI-Processing"] = "batch" if batch else "standard"
             response = await client.post(
                 f"/v1/jobs/{restart_of}/restart", headers=restart_headers
             )
+        return await _payload(response)
+
+
+def _media_response(response: httpx.Response) -> Response:
+    return Response(
+        response.content,
+        status_code=response.status_code,
+        headers={
+            **PRIVATE,
+            "X-Content-Type-Options": "nosniff",
+            **{
+                k: v
+                for k, v in response.headers.items()
+                if k in ("content-type", "x-ai-trace-id")
+            },
+        },
+    )
+
+
+async def _payload(response: httpx.Response) -> Payload:
     data: Payload = await decode(response.content)
     if not response.is_success:
         code = data.get("error", {}).get("code")

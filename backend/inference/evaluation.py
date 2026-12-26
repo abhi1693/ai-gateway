@@ -22,6 +22,7 @@ from storage import database as db
 
 if TYPE_CHECKING:
     from inference.service import Router
+    from protocols.contracts import LocalValidator
 
 
 class Trial(Strict):
@@ -56,91 +57,55 @@ class Result(Strict):
     web_operations: int = 0
 
 
-async def trial(
+async def _trial_target(
     engine: AsyncEngine,
-    router: "Router | None",
     user: dict[str, Any],
     name: str,
     case: Trial,
-    request: Request,
-) -> Result:
-    if not router:
-        raise HTTPException(503, "Inference unavailable")
-    if case.request.keys() & {
-        "model",
-        "provider",
-        "stream",
-        "stream_options",
-    } or not (case.target == name or "/" in case.target):
-        raise HTTPException(
-            400, "Choose this alias or a fully qualified direct baseline"
-        )
-
-    async def load() -> tuple[db.Workspace, db.ApiToken]:
-        async with AsyncSession(engine) as s:
-            row = await s.get(db.Workspace, user["owner"])
-            if not row or row.identity != user["identity"] or not row.registered_at:
-                raise HTTPException(401, "Sign in again")
-            if row.revision != case.revision:
-                raise HTTPException(409, "Workspace changed. Refresh and retry.")
-            cfg = db.configuration(row)
-            if name not in cfg.aliases:
-                raise HTTPException(404, "Unknown alias")
-            token = (
-                await s.exec(
-                    select(db.ApiToken).where(
-                        db.ApiToken.owner == row.id,
-                        db.ApiToken.id == case.token_id,
-                        db.ApiToken.issued_to == row.identity,
-                    )
+) -> tuple[db.Workspace, db.ApiToken]:
+    async with AsyncSession(engine) as s:
+        row = await s.get(db.Workspace, user["owner"])
+        if not row or row.identity != user["identity"] or not row.registered_at:
+            raise HTTPException(401, "Sign in again")
+        if row.revision != case.revision:
+            raise HTTPException(409, "Workspace changed. Refresh and retry.")
+        cfg = db.configuration(row)
+        if name not in cfg.aliases:
+            raise HTTPException(404, "Unknown alias")
+        token = (
+            await s.exec(
+                select(db.ApiToken).where(
+                    db.ApiToken.owner == row.id,
+                    db.ApiToken.id == case.token_id,
+                    db.ApiToken.issued_to == row.identity,
                 )
-            ).first()
-            if (
-                not token
-                or token.project not in cfg.projects
-                or not Policy.model_validate(token.policy).active()
-            ):
-                raise HTTPException(403, "Select an active token")
-            return row, token
+            )
+        ).first()
+        if (
+            not token
+            or token.project not in cfg.projects
+            or not Policy.model_validate(token.policy).active()
+        ):
+            raise HTTPException(403, "Select an active token")
+        return row, token
 
-    row, token = await load()
-    start = time.monotonic()
+
+def _trial_payload(name: str, case: Trial) -> dict[str, Any]:
     payload = {**case.request, "model": case.target}
     if case.target != name:
         if case.request.keys() & LIMIT_FIELDS:
             raise HTTPException(400, "A direct baseline cannot enforce alias limits")
         for key in ("validation_schema", "task_id", "routing_task"):
             payload.pop(key, None)
-    try:
-        checks = await compute(compile_checks, case.request)
-    except Issue as exc:
-        return Result(
-            executed=False,
-            status=400,
-            accepted=False,
-            elapsed_ms=0,
-            error="unsupported_evaluation_schema",
-            preflight={"issue": exc.detail},
-        )
+    return payload
 
-    async def direct(scope: Scope, receive: Receive, send: Send) -> None:
-        scope["benchmark"] = True
-        await router.dispatch(scope, receive, send, token, row)
 
-    headers = {"X-AI-Trace": "true", "Content-Type": "application/json"}
-    if case.bypass_cache:
-        headers["X-AI-Cache"] = "bypass"
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=direct), base_url="http://internal"
-    ) as client:
-        path = "/v1/chat/completions" + ("" if case.execute else "/validate")
-        request.scope["execution_deadline"] = start + 3600
-        response = await execution.watched(
-            request.scope,
-            request.receive,
-            client.post(path, content=await compute(render, payload), headers=headers),
-        )
-    elapsed = round(1000 * (time.monotonic() - start))
+async def _result(
+    response: httpx.Response,
+    case: Trial,
+    checks: "list[LocalValidator]",
+    elapsed: int,
+) -> Result:
     body = await decode(response.content)
     report = body.get("routing", {})
     if not case.execute and response.is_success:
@@ -183,3 +148,59 @@ async def trial(
         retries=report.get("retries", 0),
         usage_estimate_usd=None if incomplete else report.get("usage_estimate_usd"),
     )
+
+
+async def trial(
+    engine: AsyncEngine,
+    router: "Router | None",
+    user: dict[str, Any],
+    name: str,
+    case: Trial,
+    request: Request,
+) -> Result:
+    if not router:
+        raise HTTPException(503, "Inference unavailable")
+    if case.request.keys() & {
+        "model",
+        "provider",
+        "stream",
+        "stream_options",
+    } or not (case.target == name or "/" in case.target):
+        raise HTTPException(
+            400, "Choose this alias or a fully qualified direct baseline"
+        )
+
+    row, token = await _trial_target(engine, user, name, case)
+    start = time.monotonic()
+    payload = _trial_payload(name, case)
+    try:
+        checks = await compute(compile_checks, case.request)
+    except Issue as exc:
+        return Result(
+            executed=False,
+            status=400,
+            accepted=False,
+            elapsed_ms=0,
+            error="unsupported_evaluation_schema",
+            preflight={"issue": exc.detail},
+        )
+
+    async def direct(scope: Scope, receive: Receive, send: Send) -> None:
+        scope["benchmark"] = True
+        await router.dispatch(scope, receive, send, token, row)
+
+    headers = {"X-AI-Trace": "true", "Content-Type": "application/json"}
+    if case.bypass_cache:
+        headers["X-AI-Cache"] = "bypass"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=direct), base_url="http://internal"
+    ) as client:
+        path = "/v1/chat/completions" + ("" if case.execute else "/validate")
+        request.scope["execution_deadline"] = start + 3600
+        response = await execution.watched(
+            request.scope,
+            request.receive,
+            client.post(path, content=await compute(render, payload), headers=headers),
+        )
+    elapsed = round(1000 * (time.monotonic() - start))
+    return await _result(response, case, checks, elapsed)

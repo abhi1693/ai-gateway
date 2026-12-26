@@ -92,29 +92,39 @@ class TurnImages:
                 return name
         return None
 
-    async def capture(self, item: dict[str, Any]) -> None:
+    async def discard_turn(self, items: object) -> None:
+        """Track temporary files without decoding output or masking a turn error."""
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if isinstance(item, dict) and item.get("type") == "imageGeneration":
+                await self.capture(item, discard=True)
+
+    async def capture(self, item: dict[str, Any], *, discard: bool = False) -> None:
         self.attempted = True
         try:
-            await self._capture(item)
+            await self._capture(item, discard)
         except (OSError, ValueError, TypeError):
             # Keep consuming the turn for its usage report. Never send a
             # partial set of attachments when a completed image is unusable.
             self.unusable = True
 
-    async def _capture(self, item: dict[str, Any]) -> None:
+    async def _capture(self, item: dict[str, Any], discard: bool) -> None:
         identifier = item.get("id")
         if not isinstance(identifier, str) or not 0 < len(identifier) <= 512:
             raise ValueError
-        if identifier in self.ids:
-            return
-        if len(self.ids) >= 32:
+        if identifier not in self.ids and len(self.ids) >= 32:
             raise ValueError
-        self.ids.add(identifier)
-        if item.get("status") != "completed" or item.get("failure"):
-            return
+        # The worker may only report the saved path in the terminal event.
+        # A failed or repeated image still needs its local copy removed.
         name = self._local_name(item)
         if name:
             self.files.add(name)
+        if identifier in self.ids:
+            return
+        self.ids.add(identifier)
+        if discard or item.get("status") != "completed" or item.get("failure"):
+            return
         value = item.get("result")
         if not value and name and self.home and item.get("fileId"):
             value = await file_io(_read, self.home, self.thread, name)

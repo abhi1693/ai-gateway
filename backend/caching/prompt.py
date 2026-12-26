@@ -22,8 +22,9 @@ if TYPE_CHECKING:
 # Exact official chat endpoints are checked separately. Do not send provider
 # extensions for an unknown model or an endpoint with a similar hostname.
 OPENAI_CHAT = re.compile(
-    r"(?:gpt-(?:4o|4\.1|5|6)(?:\.\d+)?|o[134])(?:-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?"
+    r"(?:gpt-(?:4o|4\.1|5|6)(?:\.\d+)?|o[134])(?:-(?:mini|nano|pro))?"
 )
+OPENAI_DATE = re.compile(r"-\d{4}-\d{2}-\d{2}\Z")
 CLAUDE_FAMILIES = (
     re.compile(r"anthropic/claude-3(?:\.[57])?-(?:haiku|sonnet|opus)"),
     re.compile(r"anthropic/claude-(?:haiku|sonnet|opus)-[45](?:\.\d+)?"),
@@ -58,7 +59,9 @@ class PromptCacheAdapter(Protocol):
 
 class OpenAI:
     def supports(self, provider: Provider, model: str) -> bool:
-        return provider.openai_api and bool(OPENAI_CHAT.fullmatch(model))
+        return provider.openai_api and bool(
+            OPENAI_CHAT.fullmatch(OPENAI_DATE.sub("", model))
+        )
 
     def apply(self, key: str, session: bool) -> Hint:
         return Hint(
@@ -163,6 +166,18 @@ def plan(
     hint = adapter.apply(key, bool(session))
     if not flow.effective.writes:
         return hint
+    return _explicit_write(hint, adapter, provider, meter, info, original, instructions)
+
+
+def _explicit_write(
+    hint: Hint,
+    adapter: PromptCacheAdapter,
+    provider: Provider,
+    meter: Meter,
+    info: dict[str, Any],
+    original: dict[str, Any],
+    instructions: list[dict[str, Any]],
+) -> Hint:
     native = isinstance(adapter, Claude)
     if not native and (
         not provider.openrouter_api or not _supports_claude_write(original["model"])

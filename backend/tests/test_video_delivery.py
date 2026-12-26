@@ -461,3 +461,36 @@ async def test_missing_clip_preserves_original_failure_even_if_cleanup_fails(
             await hosted.generate(client, HEADERS, None, "model", "brief", {}, 512)
     assert exc.value.code == code
     assert calls == ["POST", "POST", "GET", "DELETE"]
+
+
+async def test_disconnect_during_container_creation_waits_for_cleanup_without_starting_generation():
+    import asyncio
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    requests = []
+
+    async def respond(request):
+        requests.append((request.method, str(request.url)))
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        started.set()
+        await release.wait()
+        return httpx.Response(
+            200, json={"id": CONTAINER, "name": json.loads(request.content)["name"]}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        async with asyncio.timeout(3):
+            task = asyncio.create_task(
+                hosted.generate(client, HEADERS, None, "model", "brief", {}, 512)
+            )
+            await started.wait()
+            task.cancel()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    assert requests == [
+        ("POST", hosted.CONTAINERS),
+        ("DELETE", f"{hosted.CONTAINERS}/{CONTAINER}"),
+    ]

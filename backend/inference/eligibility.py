@@ -67,6 +67,11 @@ class CandidateChecks:
             if (name, model) in self.failed_targets:
                 return "Already failed"
             return self._availability(name, model)
+        return self._generation_issue(name, model, options, effective)
+
+    def _generation_issue(
+        self, name: str, model: str, options: dict[str, Any], effective: Alias
+    ) -> str | None:
         caps = self.support_for(name, model).for_request(options)
         unsupported = caps.unsupported(
             options,
@@ -84,17 +89,28 @@ class CandidateChecks:
             return issue
         if issue := self._availability(name, model):
             return issue
+        return self._protocol_issue(name, model, options, caps, unsupported)
+
+    def _protocol_issue(
+        self,
+        name: str,
+        model: str,
+        options: dict[str, Any],
+        caps: Capabilities,
+        unsupported: str | None,
+    ) -> str | None:
+        subscription = name in self.cfg.accounts
+        protocol = "codex" if subscription else caps.protocol
+        # Hosted search cannot be silently discarded on a Responses route.
+        if self.native and "web_search_options" in options:
+            return UNSUPPORTED_REQUEST
         if self.native:
-            # Hosted search cannot be silently discarded on a Responses route.
-            if "web_search_options" in options:
-                return UNSUPPORTED_REQUEST
             provider = self.cfg.providers.get(name)
             if provider and self.native.matches(provider):
                 return UNSUPPORTED_REQUEST if unsupported else None
-            protocol = "codex" if name in self.cfg.accounts else caps.protocol
             if Responses.translation_error(self.native.body, protocol, options):
                 return UNSUPPORTED_REQUEST
-        if name in self.cfg.accounts:
+        if subscription:
             return None
         if unsupported:
             return UNSUPPORTED_REQUEST

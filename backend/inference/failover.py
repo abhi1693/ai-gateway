@@ -81,6 +81,10 @@ def _classify(status: int, error: dict[str, Any]) -> str:
         return "timeout"
     if 500 <= status <= 599:
         return "server_error"
+    return _request_failure(status, text)
+
+
+def _request_failure(status: int, text: str) -> str:
     if status in (400, 404, 409, 410, 422, 424):
         if _MODEL.search(text) or (
             status == 404

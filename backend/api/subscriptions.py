@@ -144,7 +144,7 @@ async def check_capacity(
 
 
 def _check_removal(row: db.Workspace, name: str) -> None:
-    if not row.config["accounts"].get(name):
+    if name not in row.config["accounts"]:
         raise HTTPException(404, "Account not found")
     try:
         db.check_unused(row.config, name)
@@ -169,7 +169,7 @@ async def save(
         if home_id and (name in row.config["providers"] or name == "codex"):
             raise HTTPException(409, "Connection name already in use")
         previous = accounts.get(name)
-        if previous and not previous.get("home_id"):
+        if previous is not None and not previous.get("home_id"):
             raise HTTPException(409, "This account is managed by the operator.")
         if home_id is None:
             _check_removal(row, name)

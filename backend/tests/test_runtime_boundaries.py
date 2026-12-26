@@ -126,3 +126,16 @@ async def test_video_poll_rejects_changed_job(monkeypatch):
             await openrouter_video.generate(client, {}, None, "model", "prompt")
         assert exc.value.code == "invalid_provider_response"
         fetch.assert_awaited_with(client, {}, None, url)
+
+
+async def test_metadata_worker_needs_a_shutdown_target_before_allocating_resources(
+    monkeypatch,
+):
+    runtime = Mock(wraps=asyncio)
+    runtime.current_task.return_value = None
+    connect = Mock()
+    monkeypatch.setattr(metadata_worker, "asyncio", runtime)
+    monkeypatch.setattr(metadata_worker.db, "engine", connect)
+    with pytest.raises(RuntimeError, match="task"):
+        await metadata_worker.main()
+    connect.assert_not_called()

@@ -86,6 +86,16 @@ export function aliasStatus(alias: Alias) {
   return "Published";
 }
 
+// A saved route can repeat the same model only at a different effort.
+export function targetKey(target: AliasTarget) {
+  return JSON.stringify([
+    target.connection,
+    target.alias,
+    target.model,
+    target.reasoning_effort,
+  ]);
+}
+
 export function targetLabel(t: AliasTarget) {
   if (!t.alias) return t.connection + "/" + (t.model || "*");
   return t.alias + (t.model ? " · " + t.model : "");

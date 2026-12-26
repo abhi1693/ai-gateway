@@ -36,8 +36,20 @@ jobs:
       test-results-path: reports/
       test-results-name: backend-shard-${{ matrix.shard }}-${{ github.run_attempt }}
 
+  smoke-coverage:
+    uses: abhi1693/actions/.github/workflows/python-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
+    with:
+      enable-cache: true
+      python-version: '3.14'
+      uv-version: '0.14.0'
+      timeout-minutes: 20
+      sync-command: uv sync --project backend --locked --no-build
+      test-command: bash .github/scripts/test-smoke-coverage.sh
+      test-results-path: reports/coverage-smoke
+      test-results-name: smoke-coverage-${{ github.run_attempt }}
+
   backend-reports:
-    needs: backend
+    needs: [backend, browser, smoke-coverage]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -46,7 +58,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: '3.14'
+          python-version: |
+            3.12
+            3.14
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: '0.14.0'
@@ -57,13 +71,37 @@ jobs:
           pattern: backend-shard-*-${{ github.run_attempt }}
           path: reports
           merge-multiple: true
+      - name: Download browser integration coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: browser-shard-*-${{ github.run_attempt }}
+          path: reports
+          merge-multiple: true
+      - name: Download offline container coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: smoke-coverage-${{ github.run_attempt }}
+          path: reports
+      - name: Test the JSON process worker on Python 3.12
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/json-worker
+          COVERAGE_FILE: .coverage.json-worker
+        run: |
+          uv run --project backend --python 3.12 --locked --no-build coverage run \
+            --source=backend/concurrency,backend/protocols \
+            -m pytest -q backend/tests/test_async_work.py
+          test -s .coverage.json-worker
       - name: Combine backend coverage
         run: |
           set -euo pipefail
+          test -s reports/coverage-smoke
+          cp reports/coverage-smoke .coverage.smoke
           for shard in 1 2 3; do
             test -s "reports/backend-shard-$shard.xml"
             test -s "reports/coverage-shard-$shard"
             cp "reports/coverage-shard-$shard" ".coverage.shard-$shard"
+            test -s "reports/coverage-browser-$shard"
+            cp "reports/coverage-browser-$shard" ".coverage.browser-$shard"
           done
           COVERAGE_FILE=.coverage.dev-watch \
             uv run --project backend --locked --no-build coverage run \
@@ -149,15 +187,12 @@ jobs:
             WORKSPACE_ARTIFACTS="$PWD/frontend/diagnostics" \
             npm --prefix frontend run test:workspace -- \
               --shard=${{ matrix.shard }}/3 --workers=1 2>&1 | tee frontend/diagnostics/workspace.log
-          # One journey records coverage, and its shard depends on the test order.
-          if [[ -f frontend/diagnostics/coverage/workspace/lcov.info ]]; then
-            cp frontend/diagnostics/coverage/workspace/lcov.info frontend/workspace.info
-          fi
+          cat frontend/diagnostics/coverage/*/lcov.info > "frontend/workspace-${{ matrix.shard }}.info"
+          test -s "frontend/workspace-${{ matrix.shard }}.info"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: hashFiles('frontend/workspace.info') != ''
         with:
-          name: workspace-coverage
-          path: frontend/workspace.info
+          name: workspace-coverage-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: frontend/workspace-${{ matrix.shard }}.info
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()
@@ -201,13 +236,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
-    services:
-      postgres:
-        image: postgres:19-alpine
-        env:
-          POSTGRES_PASSWORD: fixture
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -227,11 +255,6 @@ jobs:
         with:
           name: compiled-workspace
       - run: bash .github/scripts/test-browser.sh ${{ matrix.shard }} 3
-        env:
-          PGHOST: 127.0.0.1
-          PGDATABASE: postgres
-          PGUSER: postgres
-          DB_PASSWORD: fixture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -239,6 +262,7 @@ jobs:
           path: |
             reports/browser-shard-${{ matrix.shard }}.xml
             reports/browser-shard-${{ matrix.shard }}.info
+            reports/coverage-browser-${{ matrix.shard }}
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()
@@ -294,7 +318,8 @@ jobs:
       - name: Download workspace coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: workspace-coverage
+          pattern: workspace-coverage-*-${{ github.run_attempt }}
+          merge-multiple: true
           path: reports
       - name: Download browser shard reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -313,6 +338,15 @@ jobs:
           ./backend/node_modules/.bin/c8 --reporter=lcov --report-dir=backend/reports/node-coverage node --test backend/tests/*.test.cjs
           test -s backend/reports/node-coverage/lcov.info
           sed -i "s|^SF:backend/|SF:${GITHUB_WORKSPACE}/backend/|" backend/reports/node-coverage/lcov.info
+      - name: Match Python test reports to the backend module
+        run: |
+          for suite in backend browser; do
+            for shard in 1 2 3; do
+              report="reports/$suite-shard-$shard.xml"
+              test -s "$report"
+              mv "$report" backend/reports/
+            done
+          done
       - name: Cache SonarQube packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -325,7 +359,7 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
 
   validation:
-    needs: [backend, backend-reports, typing, frontend, workspace, codex, infrastructure, browser, security, sonarqube]
+    needs: [backend, backend-reports, smoke-coverage, typing, frontend, workspace, codex, infrastructure, browser, security, sonarqube]
     if: always()
     runs-on: ubuntu-24.04
     steps:

@@ -14,7 +14,6 @@ CHAT_COMPLETIONS = "chat/completions"
 
 calls = []
 entered, release = asyncio.Event(), asyncio.Event()
-os.environ["CREDENTIAL_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 token = "air_" + secrets.token_hex(32)
 fixture = FastAPI()
 
@@ -74,6 +73,18 @@ async def ready(proc, client):
     raise AssertionError("Router did not start")
 
 
+async def wait_for_drain(client):
+    for _ in range(50):
+        try:
+            response = await client.get("http://127.0.0.1:4502/readyz")
+        except httpx.TransportError:
+            return
+        if response.status_code == 503:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("Readiness never withdrawn")
+
+
 async def exercise(proc):
     async with httpx.AsyncClient(
         base_url="http://localhost:4501/v1/", trust_env=False
@@ -121,17 +132,7 @@ async def exercise(proc):
         try:
             await asyncio.wait_for(entered.wait(), 5)
             proc.terminate()
-            for _ in range(50):
-                try:
-                    if (
-                        await client.get("http://127.0.0.1:4502/readyz")
-                    ).status_code == 503:
-                        break
-                except httpx.TransportError:
-                    break
-                await asyncio.sleep(0.05)
-            else:
-                raise AssertionError("Readiness never withdrawn")
+            await wait_for_drain(client)
         finally:
             release.set()
         completed = await active
@@ -170,6 +171,7 @@ async def restart(proc, inflight, completed):
 
 
 async def main():
+    os.environ["CREDENTIAL_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
     server = uvicorn.Server(
         uvicorn.Config(fixture, ws="none", access_log=False, log_level="error")
     )
@@ -198,4 +200,5 @@ async def main():
             await asyncio.wait_for(task, 5)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

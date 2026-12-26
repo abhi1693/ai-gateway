@@ -322,3 +322,140 @@ async def test_cache_store_renewal_discards_stale_expiry_deadlines():
     assert not store.entries
     assert not store.expiries
     assert store.usage("one").expirations == 1
+
+
+async def test_per_bucket_eviction_preserves_other_tenants_and_respects_recent_reads():
+    store = MemoryStore(128)
+    one = Limits("one", 6, 3)
+    two = Limits("two", 6, 3)
+    for key, limits in (("other", two), ("a", one), ("b", one)):
+        assert await store.publish(key, Record(b"abc", 1), 30, set(), limits)
+    assert await store.read("a")
+    assert await store.publish("c", Record(b"new", 2), 30, set(), one)
+    assert await store.read("b") is None
+    assert (await store.read("a")).record.payload == b"abc"
+    assert (await store.read("other")).record.payload == b"abc"
+    assert store.usage("one").evictions == 1
+    assert store.usage("two").evictions == 0
+    assert store.usage("one").size == 6
+
+
+async def test_expiry_bounds_inactive_bucket_statistics_without_losing_live_usage():
+    store = MemoryStore(128, max_entries=2)
+    for bucket in ("live", "old", "current"):
+        assert await store.publish(
+            bucket, Record(b"value", 1), 60, set(), Limits(bucket, 32, 16)
+        )
+        if bucket == "old":
+            assert await store.delete(bucket, 1)
+    store.expire()
+    assert len(store.stats) == 2
+    assert store.usage("live").entries == 1
+    assert store.usage("current").size == 5
+
+
+async def test_trace_capacity_prevents_untrackable_replays_without_evicting_other_generations():
+    store = MemoryStore(128, max_traces=1)
+    limits = Limits("one", 128, 64)
+    for key in ("first", "second"):
+        assert await store.publish(key, Record(b"value", 2), 30, set(), limits)
+    assert not await store.track("old", "first", 1)
+    assert await store.track("current", "first", 2)
+    assert not await store.track("overflow", "second", 2)
+    assert await store.read("second") is None
+    assert await store.read("first")
+    assert await store.reject("current")
+    assert store.usage("one").entries == 0
+
+
+async def test_coordinator_close_releases_waiters_and_retracts_undelivered_results():
+    coordinator = LocalCoordinator(max_bytes=256)
+    pending = coordinator.acquire("pending", set())
+    waiting = coordinator.acquire("pending", set())
+    ready = coordinator.acquire("ready", set())
+    receiving = coordinator.acquire("ready", set())
+    assert coordinator.reserve(pending, 128)
+    assert coordinator.reserve(ready, 128)
+    coordinator.finish(ready, Outcome("ready", Record(b"value", 1)))
+    coordinator.close()
+    assert not coordinator.current(pending)
+    assert (await coordinator.wait(waiting)).kind == "invalidated"
+    assert (await coordinator.wait(receiving)).kind == "invalidated"
+    assert coordinator.reserved == 0
+
+
+async def test_driver_failure_disables_cache_and_disposes_of_rejected_probe():
+    from caching.config import Cache
+
+    class Unavailable(MemoryStore):
+        async def health(self):
+            raise OSError("offline")
+
+    probes = []
+
+    def create(capacity):
+        store = Unavailable(capacity, max_entries=0)
+        probes.append(store)
+        return store
+
+    drivers = Drivers()
+    drivers.register(Driver("offline", create))
+    cache = Cache(drivers=drivers)
+    connection = cache.local().model_copy(update={"driver": "offline"})
+    async with cache.lifespan():
+        assert not await cache.available(connection)
+        assert not await cache.probe(connection)
+        assert probes[1].closed
+        assert not probes[0].closed
+    assert probes[0].closed
+
+
+def test_activity_retains_recently_used_buckets_at_capacity():
+    from caching.config import Cache
+
+    cache = Cache()
+    cache.stats("active").hits = 7
+    cache.stats("idle").misses = 9
+    for key in range(8190):
+        cache.stats(str(key))
+    assert cache.stats("active").hits == 7
+    cache.stats("new")
+    assert cache.stats("idle").misses == 0
+    assert cache.stats("active").hits == 7
+
+
+async def test_cache_lifespan_expires_idle_records_without_a_subsequent_read(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from caching import config
+
+    cache = config.Cache()
+    memory = cache.stores["memory"]
+    now = 100
+    memory.clock = lambda: now
+    limits = Limits("idle", 100, 64)
+    assert await memory.publish("key", Record(b"answer", 1), 10, set(), limits)
+    expired = asyncio.Event()
+
+    async def tick(seconds):
+        nonlocal now
+        if now == 100:
+            now += seconds
+            return
+        expired.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(
+        config,
+        "asyncio",
+        SimpleNamespace(
+            sleep=tick, create_task=asyncio.create_task, gather=asyncio.gather
+        ),
+    )
+    async with cache.lifespan():
+        await asyncio.wait_for(expired.wait(), 2)
+        assert memory.usage("idle").entries == 0
+        assert memory.usage("idle").expirations == 1
+    assert not await memory.health()

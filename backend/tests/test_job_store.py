@@ -155,3 +155,17 @@ async def test_mutating_lookup_rechecks_workspace_under_write_lock(storage, acti
         await job_store.lookup(meter, "missing", **{action: True})
     assert exc.value.status_code == 409
     assert exc.value.detail == "workspace_changed"
+
+
+async def test_missing_result_retention_cannot_end_a_live_claim(storage, queued):
+    claim = await job_store.claim(storage)
+    ticket, lease = claim.ticket, claim.lease_until
+    now = time.time()
+    with pytest.raises(ValueError, match="retention"):
+        job_store.end(claim, "succeeded", now, response=b"result")
+    assert claim.status == "running"
+    assert claim.ticket == ticket
+    assert claim.lease_until == lease
+    assert claim.finished is None
+    assert claim.response is None
+    assert await job_store.heartbeat(storage, claim) == queued.id

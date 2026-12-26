@@ -36,10 +36,17 @@ class Channel:
     [
         ("thread/start", {"dynamicTools": []}, -32601),
         ("thread/start", {}, -32602),
+        ("thread/start", ["invalid"], -32602),
+        ("thread/start", {"model": "allowed", "config": ["invalid"]}, -32602),
+        ("thread/start", {"model": ["allowed"]}, -32602),
+        ("turn/start", {"threadId": []}, -32602),
+        ("turn/start", ["invalid"], -32602),
         ("thread/start", {"model": "blocked"}, -32602),
         ("thread/start", {"model": "allowed", "config": {"model": "blocked"}}, -32602),
         ("turn/start", {"threadId": "foreign"}, -32602),
         ("turn/interrupt", {"threadId": "foreign"}, -32602),
+        ("thread/start", {"model": "allowed", "config": {"model": ["wrong"]}}, -32602),
+        (["unknown"], {}, -32601),
         ("unknown", {}, -32601),
     ],
 )
@@ -142,4 +149,120 @@ async def test_revoked_client_stops_before_dispatch():
     await asyncio.wait_for(
         gateway.relay(client, worker, AsyncMock(), AsyncMock(), None), 2
     )
+    assert worker.outgoing.empty()
+
+
+@pytest.mark.parametrize(
+    "payload,error",
+    [([], TypeError), ({"method": "thread/start", "params": {}}, ValueError)],
+)
+async def test_invalid_client_frames_close_the_relay_and_release_costs(payload, error):
+    client, worker = Channel(), Channel()
+    costs = SimpleNamespace(close=AsyncMock())
+    await client.incoming.put(payload)
+    with pytest.raises(error):
+        await asyncio.wait_for(
+            gateway.relay(client, worker, AsyncMock(), AsyncMock(), None, costs=costs),
+            2,
+        )
+    costs.close.assert_awaited_once()
+    assert worker.outgoing.empty()
+
+
+@pytest.mark.parametrize("invalid_model", [False, True])
+async def test_relay_never_charges_a_stale_or_invalid_thread_model(invalid_model):
+    client, worker = Channel(), Channel()
+    costs = SimpleNamespace(
+        models={"t": "old"}, handle=AsyncMock(), start=AsyncMock(), close=AsyncMock()
+    )
+    relay = asyncio.create_task(
+        gateway.relay(client, worker, AsyncMock(), AsyncMock(), None, costs=costs)
+    )
+    async with asyncio.timeout(3):
+        await client.incoming.put({"id": 1, "method": "thread/start", "params": {}})
+        assert (await worker.outgoing.get())["id"] == 1
+        result = {"thread": {"id": "t"}}
+        if invalid_model:
+            result["model"] = ["invalid"]
+        await worker.incoming.put({"id": 1, "result": result})
+        if invalid_model:
+            with pytest.raises(TypeError, match="Invalid thread model"):
+                await relay
+        else:
+            assert (await client.outgoing.get())["id"] == 1
+            assert "t" not in costs.models
+            await client.incoming.put(
+                {
+                    "id": 2,
+                    "method": "turn/start",
+                    "params": {"threadId": "t", "input": []},
+                }
+            )
+            with pytest.raises(ValueError, match="Missing turn input"):
+                await relay
+    assert worker.outgoing.empty()
+    costs.start.assert_not_awaited()
+    costs.close.assert_awaited_once()
+
+
+async def test_revocation_during_turn_admission_stops_forwarding():
+    client, worker = Channel(), Channel()
+    client.scope["router_valid"] = AsyncMock(side_effect=[True, True, False])
+    costs = SimpleNamespace(
+        models={}, handle=AsyncMock(), start=AsyncMock(), close=AsyncMock()
+    )
+    pool = AsyncMock()
+    task = asyncio.create_task(
+        gateway.relay(client, worker, pool, AsyncMock(), None, costs=costs)
+    )
+    async with asyncio.timeout(3):
+        await client.incoming.put(
+            {"id": 1, "method": "thread/start", "params": {"model": "allowed"}}
+        )
+        assert (await worker.outgoing.get())["id"] == 1
+        await worker.incoming.put({"id": 1, "result": {"thread": {"id": "t"}}})
+        assert (await client.outgoing.get())["id"] == 1
+        await client.incoming.put(
+            {
+                "id": 2,
+                "method": "turn/start",
+                "params": {"threadId": "t", "input": ["hi"]},
+            }
+        )
+        await task
+    pool.before_turn.assert_awaited_once()
+    costs.start.assert_not_awaited()
+    costs.close.assert_awaited_once()
+    assert worker.outgoing.empty()
+
+
+async def test_subscription_relay_requires_an_assigned_thread_and_turn_input():
+    client, worker = Channel(), Channel()
+    pool = AsyncMock()
+    account = SimpleNamespace(budget_delay=AsyncMock(return_value=None))
+    task = asyncio.create_task(
+        gateway.relay(client, worker, pool, account, "one", quota_caps={"daily": 1})
+    )
+    async with asyncio.timeout(3):
+        await client.incoming.put({"id": 1, "method": "thread/start", "params": {}})
+        assert (await worker.outgoing.get())["id"] == 1
+        await worker.incoming.put({"id": 1, "error": {"code": -1}})
+        assert (await client.outgoing.get())["error"]["code"] == -1
+        await client.incoming.put({"id": 2, "method": "thread/start"})
+        assert (await worker.outgoing.get())["id"] == 2
+        await worker.incoming.put({"id": 2, "result": {"thread": {"id": "t"}}})
+        assert (await client.outgoing.get())["id"] == 2
+        turn = {
+            "id": 3,
+            "method": "turn/start",
+            "params": {"threadId": "t", "input": ["hi"]},
+        }
+        await client.incoming.put(turn)
+        assert await worker.outgoing.get() == turn
+        pool.before_turn.assert_not_awaited()
+        account.budget_delay.assert_awaited_once_with({"daily": 1})
+        await client.incoming.put({**turn, "id": 4, "params": {"threadId": "t"}})
+        await client.incoming.put(None)
+        with pytest.raises(ValueError, match="Missing turn input"):
+            await task
     assert worker.outgoing.empty()

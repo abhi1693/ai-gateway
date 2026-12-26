@@ -6,6 +6,7 @@ import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -92,6 +93,39 @@ class JobRunner:
             await consumer
             self.observer = None
 
+    def _start(self, job: "InferenceJob") -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(self.work(job, stop), name="inference-job")
+        self.active[job.id] = task, stop
+        if job.batch:
+            self.batch_active.add(job.id)
+        self.record("started")
+        if self.observer:
+            self.observer.signals.queue_slots.labels("in_use").set(len(self.active))
+            # execute() rejects incomplete claims. A missing timestamp must not
+            # take down the queue or count as a zero-duration wait.
+            if job.started is not None:
+                self.observer.signals.queue_wait.observe(
+                    max(0, job.started - job.created)
+                )
+
+    async def _fill_slots(self) -> None:
+        while not self.stopping:
+            standard = len(self.active) - len(self.batch_active)
+            can_standard = standard < self.settings.jobs_concurrency
+            can_batch = len(self.batch_active) < self.settings.jobs_batch_concurrency
+            if not (can_standard or can_batch):
+                break
+            job = await store.claim(
+                self.engine,
+                batch=None if can_standard and can_batch else can_batch,
+            )
+            if job is None:
+                break
+            self._start(job)
+        if self.observer:
+            self.observer.signals.queue_progress.set_to_current_time()
+
     async def consume(self) -> None:
         cleanup_at = 0.0
         try:
@@ -101,39 +135,7 @@ class JobRunner:
                     if time.monotonic() >= cleanup_at:
                         await store.cleanup(self.engine)
                         cleanup_at = time.monotonic() + 10
-                    while not self.stopping:
-                        standard = len(self.active) - len(self.batch_active)
-                        can_standard = standard < self.settings.jobs_concurrency
-                        can_batch = (
-                            len(self.batch_active)
-                            < self.settings.jobs_batch_concurrency
-                        )
-                        if not (can_standard or can_batch):
-                            break
-                        job = await store.claim(
-                            self.engine,
-                            batch=None if can_standard and can_batch else can_batch,
-                        )
-                        if job is None:
-                            break
-                        stop = asyncio.Event()
-                        task = asyncio.create_task(
-                            self.work(job, stop), name="inference-job"
-                        )
-                        self.active[job.id] = task, stop
-                        if job.batch:
-                            self.batch_active.add(job.id)
-                        self.record("started")
-                        if self.observer:
-                            self.observer.signals.queue_slots.labels("in_use").set(
-                                len(self.active)
-                            )
-                            assert job.started is not None
-                            self.observer.signals.queue_wait.observe(
-                                max(0, job.started - job.created)
-                            )
-                    if self.observer:
-                        self.observer.signals.queue_progress.set_to_current_time()
+                    await self._fill_slots()
                 except (SQLAlchemyError, OSError) as exc:
                     self.failure("queue")
                     # An unavailable database must not crash the API or cause a tight loop.
@@ -267,6 +269,7 @@ class JobRunner:
         state: str | None = None
 
         async def invoke(scope: Scope, receive: Receive, send: Send) -> None:
+            nonlocal state
             # This scope is created locally. No user-supplied credential is replayed.
             scope["timeline"].queue_wait_ms = max(
                 0, round((started - job.created) * 1000)
@@ -276,64 +279,11 @@ class JobRunner:
                 scope["job_previous_id"] = previous_id
             scope["batch_job"] = job.batch
             scope["job_dedupe"] = job.dedupe
-            status = 500
-            delay = 1
-
-            async def persist(message: Message) -> None:
-                nonlocal status, delay, state
-                if message["type"] == "http.response.start":
-                    status = message["status"]
-                    wait = dict(message["headers"]).get(b"retry-after", b"1")
-                    if wait.isdigit() and len(wait) <= 10:
-                        delay = max(1, int(wait))
-                elif message["type"] == "http.response.body":
-                    if message.get("more_body", False):
-                        raise LostClaim
-                    # Mark delivery successful in the regular journal only once
-                    # the encrypted result is committed and still authorized.
-                    if status == 200:
-                        sealed = await compute(
-                            store.encrypt, job, "response", message["body"]
-                        )
-                        state = await complete(
-                            store.finish(
-                                self.engine,
-                                job,
-                                status="succeeded",
-                                meter=meter,
-                                response=sealed,
-                                ttl=self.settings.jobs_result_ttl_seconds,
-                            )
-                        )
-                        if state != "succeeded":
-                            raise LostClaim
-                    else:
-                        error = scope["timeline"].error or ""
-                        if not re.fullmatch("[a-z][a-z0-9_]{0,95}", error):
-                            error = "job_failed"
-                        retry = status == 429 and error in BUSY
-                        state = await complete(
-                            store.finish(
-                                self.engine,
-                                job,
-                                status="failed",
-                                meter=meter,
-                                error=error,
-                                code=status,
-                                provider_status=scope["timeline"].provider_status,
-                                provider_error=scope["timeline"].provider_error,
-                                cost_reason=scope["timeline"].cost_reason,
-                                retry=retry,
-                                delay=delay,
-                            )
-                        )
-                        if state == "queued" and "execution_start" in scope:
-                            scope["admission"].refund_job(
-                                scope["router_project"], scope["execution_start"]
-                            )
-                await send(message)
-
-            await self.dispatch(scope, receive, persist, token, row)
+            delivery = _JobDelivery(
+                job, meter, scope, send, self.settings.jobs_result_ttl_seconds
+            )
+            await self.dispatch(scope, receive, delivery, token, row)
+            state = delivery.state
 
         transport = httpx.ASGITransport(app=console.RequestLog(invoke, self.observer))
         async with httpx.AsyncClient(
@@ -345,3 +295,73 @@ class JobRunner:
                 headers={**headers, "content-type": "application/json"},
             )
         return state
+
+
+@dataclass(slots=True)
+class _JobDelivery:
+    """Commit an authorized queue result before recording a successful delivery."""
+
+    job: "InferenceJob"
+    meter: Meter
+    scope: Scope
+    send: Send
+    ttl: int
+    status: int = 500
+    delay: int = 1
+    state: str | None = None
+
+    async def __call__(self, message: Message) -> None:
+        if message["type"] == "http.response.start":
+            self.status = message["status"]
+            wait = dict(message["headers"]).get(b"retry-after", b"1")
+            if wait.isdigit() and len(wait) <= 10:
+                self.delay = max(1, int(wait))
+        elif message["type"] == "http.response.body":
+            if message.get("more_body", False):
+                raise LostClaim
+            if self.status == 200:
+                await self._succeed(message["body"])
+            else:
+                await self._fail()
+        await self.send(message)
+
+    async def _succeed(self, body: bytes) -> None:
+        sealed = await compute(store.encrypt, self.job, "response", body)
+        self.state = await complete(
+            store.finish(
+                self.meter.engine,
+                self.job,
+                status="succeeded",
+                meter=self.meter,
+                response=sealed,
+                ttl=self.ttl,
+            )
+        )
+        if self.state != "succeeded":
+            raise LostClaim
+
+    async def _fail(self) -> None:
+        scope = self.scope
+        timeline = scope["timeline"]
+        error = timeline.error or ""
+        if not re.fullmatch("[a-z][a-z0-9_]{0,95}", error):
+            error = "job_failed"
+        self.state = await complete(
+            store.finish(
+                self.meter.engine,
+                self.job,
+                status="failed",
+                meter=self.meter,
+                error=error,
+                code=self.status,
+                provider_status=timeline.provider_status,
+                provider_error=timeline.provider_error,
+                cost_reason=timeline.cost_reason,
+                retry=self.status == 429 and error in BUSY,
+                delay=self.delay,
+            )
+        )
+        if self.state == "queued" and "execution_start" in scope:
+            scope["admission"].refund_job(
+                scope["router_project"], scope["execution_start"]
+            )

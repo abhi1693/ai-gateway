@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from caching import prompt as prompt_cache
 from config.settings import Settings
 from costs import ledger
+from fastapi import HTTPException
 from inference import circuits, routing
 from protocols.base import Payload
 from protocols.chat_protocol import (
@@ -70,10 +71,17 @@ def _check_call_cost(job: Execution, meter: Meter) -> JSONResponse | None:
     return None
 
 
+def require_headers(headers: Headers | None) -> Headers:
+    if headers is None:
+        raise HTTPException(503, "provider_credentials_unavailable")
+    return headers
+
+
 def _denial(meter: Meter, error: str) -> JSONResponse:
     if error in {"cost_unbounded", "cost_budget_exhausted"}:
-        assert meter.cost_denial is not None
-        return rejection(meter.cost_denial)
+        if meter.cost_denial is not None:
+            return rejection(meter.cost_denial)
+        return failure(429 if error == "cost_budget_exhausted" else 400, error)
     code = {
         "invalid_api_key": 401,
         "workspace_changed": 409,
@@ -106,7 +114,8 @@ async def _admit_meter(
     if error == "count_input":
         # The tentative reservation rolled back. No SQL locks or RPM slots
         # are held while the provider counts. Revalidate every grant afterward.
-        assert job is not None and counter is not None and headers is not None
+        if job is None or counter is None or headers is None:
+            return failure(503, "configuration_unavailable")
         start = time.monotonic()
         try:
             meter.provider_input_tokens = await counter(data, headers) or 0
@@ -142,12 +151,64 @@ class CallAdmission:
         if routed_answer:
             return job.answer_info
         name = meter.connection
-        assert name is not None
+        if name is None:
+            raise HTTPException(503, "configuration_unavailable")
         if name in self.cfg.accounts and self.cfg.accounts[name].auth == "chatgpt":
             return {"subscription": True}
         details = await self.snapshots.get(meter, [name], {}, prices_only=True)
         info: Payload = details[name].get("insights", {}).get(model, {})
         return info
+
+    async def _quote(
+        self,
+        scope: Scope,
+        job: Execution,
+        meter: Meter,
+        model: str,
+        project: Project,
+        source_name: str,
+        original: Payload,
+        data: Payload,
+        headers: Headers | None,
+        protocol: str,
+        *,
+        decision: bool,
+        routed: bool,
+    ) -> tuple[Payload, Headers | None] | JSONResponse:
+        role = (
+            scope.get("auxiliary_role", "answer")
+            if scope.get("parent_execution")
+            else "answer"
+        )
+        _begin_call(self.cfg, self.registered, job, meter, role, original, decision)
+        routed_answer = role == "answer" and routed
+        info = await self.call_pricing(job, meter, model, routed_answer=routed_answer)
+        priced = original
+        if (
+            source_name != "codex"
+            and not decision
+            and not scope.get("native_request")
+            and protocol
+            not in ("embeddings", "speech", "transcription", "moderation", "rerank")
+        ):
+            headers = require_headers(headers)
+            data, headers, priced = await prompt_cache.prepare(
+                self.cfg.providers[source_name],
+                protocol,
+                meter,
+                info,
+                original,
+                data,
+                headers,
+            )
+        if job.batch and source_name != "codex":
+            protocol = "openai_batch"
+        await ledger.prepare(meter, model, info, priced, protocol, project)
+        # Ranking already quoted routed answers unless prompt caching changed the input.
+        needs_quote = not routed_answer or priced is not original
+        if needs_quote and (denied := _check_call_cost(job, meter)):
+            return denied
+        return data, headers
 
     async def admit_call(
         self,
@@ -179,37 +240,23 @@ class CallAdmission:
             meter.connection = source_name
             meter.capacity = self.cfg.providers[source_name].concurrency
         if job:
-            role = scope.get("auxiliary_role", "answer") if parent else "answer"
-            _begin_call(self.cfg, self.registered, job, meter, role, original, decision)
-            routed_answer = role == "answer" and routed
-            info = await self.call_pricing(
-                job, meter, call.model, routed_answer=routed_answer
+            quoted = await self._quote(
+                scope,
+                job,
+                meter,
+                call.model,
+                project,
+                source_name,
+                original,
+                data,
+                headers,
+                protocol,
+                decision=decision,
+                routed=routed,
             )
-            priced = original
-            if (
-                source_name != "codex"
-                and not decision
-                and not scope.get("native_request")
-                and protocol
-                not in ("embeddings", "speech", "transcription", "moderation", "rerank")
-            ):
-                assert headers is not None
-                data, headers, priced = await prompt_cache.prepare(
-                    self.cfg.providers[source_name],
-                    protocol,
-                    meter,
-                    info,
-                    original,
-                    data,
-                    headers,
-                )
-            if job.batch and source_name != "codex":
-                protocol = "openai_batch"
-            await ledger.prepare(meter, call.model, info, priced, protocol, project)
-            # Ranking already quoted routed answers unless prompt caching changed the input.
-            needs_quote = not routed_answer or priced is not original
-            if needs_quote and (denied := _check_call_cost(job, meter)):
-                return denied
+            if not isinstance(quoted, tuple):
+                return quoted
+            data, headers = quoted
         if rejected := await _admit_meter(
             meter,
             job,

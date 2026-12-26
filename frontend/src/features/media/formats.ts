@@ -72,8 +72,25 @@ export function mode(value: string) {
   if (value === "mp3" || value === "wav") return "audio";
   return Object.hasOwn(media, value) ? value : "text";
 }
-export const extension = (f: File) =>
-  f.name.split(".").pop()?.toLowerCase() ?? "";
+export function extension(file: File) {
+  const dot = file.name.lastIndexOf(".");
+  return dot < 0 ? "" : file.name.slice(dot + 1).toLowerCase();
+}
+
+// Match the gateway's printable, single-component filename rules. Ordinary
+// spaces are allowed inside a name, other Unicode separators are not.
+export function validFilename(name: string) {
+  return (
+    name.length > 0 &&
+    Array.from(name).length <= 120 &&
+    name.trim() === name &&
+    !name.startsWith(".") &&
+    !/[\\/:*?"<>|\p{C}\p{Z}]/u.test(name.replaceAll(" ", ""))
+  );
+}
+
+export const filenameHelp = "Use a simple filename up to 120 characters.";
+
 export function fileSize(size: number) {
   if (size < 1024) return size + " B";
   if (size < 1024 * 1024) return Math.ceil(size / 1024) + " KiB";

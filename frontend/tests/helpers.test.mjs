@@ -1,3 +1,5 @@
+import { imageSummary } from "../src/lib/image-features.ts";
+import { quotaLabel } from "../src/lib/quota.ts";
 import { fieldText, numericText } from "../src/lib/field-value.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -6,7 +8,7 @@ import {
   quotaWindow,
   usageSummary,
 } from "../src/features/costs/budgets/amount.ts";
-import { captionSource } from "../src/features/playground/captions.ts";
+import { captionSource } from "../src/ui/captions.ts";
 import { withoutTrailingSlashes } from "../src/features/providers/endpoint.ts";
 import { compareIdentifiers } from "../src/lib/compare.ts";
 import { modelKey } from "../src/lib/model-link.ts";
@@ -108,4 +110,34 @@ test("saved numeric options retain zero and reject malformed structured data", (
     Number.POSITIVE_INFINITY,
   ])
     assert.equal(numericText(value), "");
+});
+
+test("image summaries honor disabled editing, required references and preservation", () => {
+  assert.equal(imageSummary({ image_generation: false }), "Blocked");
+  assert.equal(imageSummary({}), "Generate · Edit · References · Masks");
+  assert.equal(
+    imageSummary({ image_min_inputs: null, image_mask: false }),
+    "Generate · Edit · References",
+  );
+  assert.equal(
+    imageSummary({
+      image_min_inputs: 1,
+      image_editing: false,
+      image_references: false,
+      image_preserve_unmasked: true,
+    }),
+    "Input image required · Pixel protection",
+  );
+});
+
+test("quota limits keep provider labels and distinguish daily, weekly and rolling windows", () => {
+  for (const [label, minutes, expected] of [
+    ["codex", 10080, "Weekly limit"],
+    ["codex", 1440, "Daily limit"],
+    ["codex", 300, "5-hour limit"],
+    ["images", 45, "images · 45-minute limit"],
+    ["daily", null, "daily"],
+    ["codex", null, "codex"],
+  ])
+    assert.equal(quotaLabel({ label, minutes }), expected);
 });

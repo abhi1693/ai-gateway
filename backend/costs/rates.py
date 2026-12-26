@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 from decimal import ROUND_CEILING, Decimal, InvalidOperation, localcontext
 from itertools import combinations
@@ -35,6 +36,16 @@ def decimal(value: object) -> Decimal | None:
     except (ValueError, InvalidOperation):
         pass
     return None
+
+
+def image_megapixels(size: object) -> Decimal | None:
+    """Use the same positive dimensions for admission and final billing."""
+    if not isinstance(size, str) or not re.fullmatch(
+        r"(?a)[1-9]\d{0,4}x[1-9]\d{0,4}", size
+    ):
+        return None
+    width, height = map(int, size.split("x"))
+    return Decimal(width * height) / 1_000_000
 
 
 def rate_amount(value: object) -> Decimal:

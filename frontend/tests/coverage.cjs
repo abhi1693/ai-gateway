@@ -12,11 +12,39 @@ function attachMap(entry) {
   const match = /sourceMappingURL=([\w.-]+\.js\.map)\s*$/.exec(entry.source);
   if (!match) return false;
   const file = path.join(directory, match[1]);
+  entry.sourceMap = readMap(file);
+  // Turbopack emits import-only loaders without a single original source.
+  // A map with no sources would report the hashed loader URL as a source file.
+  return entry.sourceMap.sources.length > 0;
+}
+
+function readMap(file) {
   const { AnyMap, encodedMap } = require("@jridgewell/trace-mapping");
-  entry.sourceMap = encodedMap(
-    AnyMap(JSON.parse(fs.readFileSync(file, "utf8"))),
-  );
-  return true;
+  return encodedMap(AnyMap(JSON.parse(fs.readFileSync(file, "utf8"))));
+}
+
+async function writeReport(chunks, outputDir, sourceRoot = "src/") {
+  const { CoverageReport } = require("monocart-coverage-reports");
+  const report = new CoverageReport({
+    outputDir,
+    reports: [["lcovonly", { projectRoot: path.dirname(root) }]],
+    sourcePath: (file) =>
+      file.includes("node_modules")
+        ? file
+        : decodeURIComponent(file).replace(/^.*?\/src\//, "src/"),
+    sourceFilter: (file) =>
+      file.startsWith(sourceRoot) &&
+      /\.tsx?$/.test(file) &&
+      file !== "src/lib/api/generated.ts" &&
+      fs.existsSync(path.join(root, file)),
+  });
+  await report.add(chunks);
+  await report.generate();
+  const lcov = fs.readFileSync(path.join(outputDir, "lcov.info"), "utf8");
+  if (/^SF:.*\/_next\/static\/chunks\//m.test(lcov))
+    throw new Error("A generated chunk has no source mapping");
+  if (!lcov.includes("SF:frontend/src/"))
+    throw new Error("Missing TypeScript coverage for " + outputDir);
 }
 
 module.exports = async function collectCoverage(page, name) {
@@ -41,32 +69,36 @@ module.exports = async function collectCoverage(page, name) {
       scripts.get(file).push(entry);
     }
   }
+  // Location changes can replace the document before another Playwright
+  // checkpoint. Take a snapshot at the navigate event, before that happens.
+  // The listener also covers pages that have no navigation handler of their own.
+  await session.send("Debugger.enable");
+  const breakpoint = { eventName: "navigate", targetName: "Navigation" };
+  await session.send("DOMDebugger.setEventListenerBreakpoint", breakpoint);
+  await page.addInitScript(() => {
+    window.navigation.addEventListener("navigate", () => undefined);
+  });
+  const navigations = [];
+  function onPause() {
+    navigations.push(snapshot().finally(() => session.send("Debugger.resume")));
+  }
+  session.on("Debugger.paused", onPause);
   async function finish() {
+    // The destination may still be handling a redirect when its URL matches.
+    // Stop accepting pauses and finish every resume before detaching.
+    await session.send("DOMDebugger.removeEventListenerBreakpoint", breakpoint);
+    session.off("Debugger.paused", onPause);
+    await Promise.all(navigations);
     await snapshot();
     await session.detach();
     const { mergeScriptCovs } = require("@bcoe/v8-coverage");
     const chunks = Array.from(scripts.values(), (entries) =>
       mergeScriptCovs(entries),
     ).filter(attachMap);
-    const { CoverageReport } = require("monocart-coverage-reports");
-    const outputDir = path.join(directory, name);
-    const report = new CoverageReport({
-      outputDir,
-      reports: [["lcovonly", { projectRoot: path.dirname(root) }]],
-      sourcePath: (file) =>
-        file.includes("node_modules")
-          ? file
-          : file.replace(/^.*?\/src\//, "src/"),
-      sourceFilter: (file) =>
-        file.startsWith("src/") &&
-        /\.tsx?$/.test(file) &&
-        fs.existsSync(path.join(root, file)),
-    });
-    await report.add(chunks);
-    await report.generate();
-    const lcov = fs.readFileSync(path.join(outputDir, "lcov.info"), "utf8");
-    if (!lcov.includes("SF:frontend/src/"))
-      throw new Error("Missing TypeScript coverage for " + name);
+    await writeReport(chunks, path.join(directory, name));
   }
   return { snapshot, finish };
 };
+
+module.exports.readMap = readMap;
+module.exports.writeReport = writeReport;

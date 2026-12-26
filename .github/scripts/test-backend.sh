@@ -18,7 +18,7 @@ if [[ -n $shard ]]; then
 fi
 status=0
 "${coverage[@]}" run --source=backend,scripts --omit='*/backend/tests/*,*/backend/migrations/*,*/backend/.venv/*' \
-  -m pytest "${pytest_args[@]}" "--junitxml=$report" --junitprefix=backend || status=$?
+  -m pytest "${pytest_args[@]}" "--junitxml=$report" || status=$?
 if [[ -n $shard ]]; then
   cp "$COVERAGE_FILE" "reports/coverage-shard-$shard"
 else

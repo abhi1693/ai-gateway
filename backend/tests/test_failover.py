@@ -12,6 +12,7 @@ from inference import circuits, failover
 from inference.service import Router
 from observability import analytics, monitoring
 from observability.aggregates import Aggregate
+from protocols import grok_responses
 from protocols.chat_output import events
 from storage import database as db
 from storage import job_store
@@ -46,6 +47,7 @@ async def configure(storage, breaker):
         ({"error": {"code": "model_not_found"}}, 400, "model_unavailable"),
         ({"type": "rate_limit_exceeded"}, 429, "rate_limit"),
         ({"error": {"code": [], "type": "invalid_request_error"}}, 400, "rejected"),
+        ({"error": {"code": "authentication_error"}}, 401, "authentication"),
         ({"error": None}, 502, "server_error"),
     ],
 )
@@ -922,3 +924,17 @@ async def test_stream_metadata_and_missing_final_newline(storage):
         denied = c.post(CHAT, json={**DATA, "stream": True})
         assert denied.status_code == 502
         assert calls == [("a", "m"), ("a", "m")]
+
+
+async def test_unmetered_stream_still_rejects_a_terminal_provider_error():
+    events_data = [
+        {"type": "response.output_text.delta", "delta": "partial"},
+        {"type": "response.failed", "response": {"error": {"code": "invalid_api_key"}}},
+    ]
+    upstream = httpx.Response(
+        200, content="".join(f"data: {json.dumps(item)}\n\n" for item in events_data)
+    )
+    chunks = grok_responses.events(upstream, "m", None)
+    assert await anext(chunks) == "partial"
+    with pytest.raises(ValueError):
+        await anext(chunks)

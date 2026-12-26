@@ -31,7 +31,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
-from sqlalchemy.orm import class_mapper, load_only
+from sqlalchemy.orm import load_only
 from sqlmodel import SQLModel, col
 from sqlmodel import select as model_select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -153,8 +153,7 @@ async def settle_request(
     session: AsyncSession, meter: "Meter", bill: "Receipt|None"
 ) -> bool:
     """Try one round trip for an ordinary, successful, final provider call."""
-    run = meter.run
-    assert run is not None
+    run = meter.require_run()
     obs = meter.observation
     if (
         not bill
@@ -301,9 +300,7 @@ async def duplicate(session: AsyncSession, run: "Execution", now: float) -> bool
 
 
 def _table(model: type[SQLModel]) -> Table:
-    table = class_mapper(model).local_table
-    assert isinstance(table, Table)
-    return table
+    return model.metadata.tables[str(model.__tablename__)]
 
 
 _token = _table(db.ApiToken)
@@ -339,6 +336,18 @@ REGISTER = text("""
 )
 
 
+class Registration(NamedTuple):
+    error: str | None
+    controlled: bool | None
+    started: float | None
+
+    def grant(self) -> tuple[bool, float]:
+        """Never charge a slot without both the budget decision and start time."""
+        if self.started is None or self.controlled is None:
+            raise HTTPException(503, "configuration_unavailable")
+        return self.controlled, self.started
+
+
 async def register(
     session: AsyncSession,
     meter: "Meter",
@@ -348,12 +357,13 @@ async def register(
     now: float | None = None,
     activity: dict[str, Any] | None = None,
     atomic: bool = False,
-) -> tuple[str | None, bool | None, float | None]:
+) -> Registration:
     """A missing start time asks PostgreSQL to acquire and validate the grant."""
     from inference import circuits
+    from inference.execution import require_project
 
-    run = meter.run
-    assert run is not None and run.project is not None
+    run = meter.require_run()
+    project = require_project(run.project)
     request = {
         "owner": meter.owner,
         "subject": meter.identity,
@@ -364,8 +374,8 @@ async def register(
         "provider": meter.connection,
         "target": run.report["requested"],
         "provider_limit": meter.capacity,
-        "rpm_limit": run.project.requests_per_minute,
-        "project_limit": run.project.concurrency,
+        "rpm_limit": project.requests_per_minute,
+        "project_limit": project.concurrency,
         "alias_path": run.alias_path,
         "trace": run.report["trace_id"],
         "lease_seconds": run.lease_seconds,
@@ -391,9 +401,9 @@ async def register(
     ).one()
     if error == "check_circuit":
         if now is None:
-            return "recheck", None, None
+            return Registration("recheck", None, None)
         if error := await circuits.admit(session, meter, now):
-            return error, None, now
+            return Registration(error, None, now)
         request["circuit_model"] = None
         error, oldest, controlled, started = (
             await SQLAlchemySession.execute(session, REGISTER, params)
@@ -401,7 +411,7 @@ async def register(
     if error == "project_rpm":
         meter.retry_after = max(1, int(oldest + 61 - started))
         error = "project_limit"
-    return error, controlled, started
+    return Registration(error, controlled, started)
 
 
 def token_values(meter: "Meter", activity: dict[str, Any]) -> dict[str, Any]:
@@ -411,6 +421,48 @@ def token_values(meter: "Meter", activity: dict[str, Any]) -> dict[str, Any]:
         "subject": meter.identity,
         "token_activity": activity,
     }
+
+
+async def _continue_reservation(
+    session: AsyncSession,
+    meter: "Meter",
+    now: float,
+    activity: dict[str, Any],
+    job_scope: str,
+) -> str | None:
+    """Recheck provider capacity before moving an existing trace to its next call."""
+    from inference import circuits
+
+    run = meter.require_run()
+    trace = run.report["trace_id"]
+    table = db.AdmissionLease
+    if error := await circuits.admit(session, meter, now):
+        return error
+    if meter.capacity is not None:
+        busy = (
+            await session.exec(
+                model_select(func.count())
+                .select_from(table)
+                .where(
+                    col(table.owner) == meter.owner,
+                    col(table.expires) > now,
+                    col(table.connection) == meter.connection,
+                    col(table.trace_id) != trace,
+                )
+            )
+        ).one()
+        if busy >= meter.capacity:
+            return "provider_busy"
+    lease = await session.get(table, trace)
+    record = await session.get(db.RequestLog, trace)
+    if not lease or lease.expires <= now or not record or record.scope != job_scope:
+        return "execution_expired"
+    lease.connection = meter.connection
+    lease.alias_path = run.alias_path
+    record.data = run.snapshot()
+    record.monitor = run.timeline.snapshot()
+    await session.exec(TOKEN_UPDATE, params=token_values(meter, activity))
+    return None
 
 
 async def reserve(
@@ -423,10 +475,7 @@ async def reserve(
 ) -> str | None:
     # Meter.begin holds the workspace and token row locks. No network work
     # occurs inside this transaction. Hold project capacity through delivery.
-    from inference import circuits
-
-    run = meter.run
-    assert run is not None
+    run = meter.require_run()
     trace = run.report["trace_id"]
     table = db.AdmissionLease
     alias = run.report["requested"]
@@ -447,12 +496,12 @@ async def reserve(
                 return "alias_busy"
     intent = ledger.bind_intent(meter, prepared, now)
     if not run.registered:
-        error, controlled, _ = await register(
+        registration = await register(
             session, meter, intent, job_scope, now=now, activity=activity
         )
-        if error:
-            return error
-        assert controlled is not None
+        if registration.error:
+            return registration.error
+        controlled, _ = registration.grant()
         if meter.claim:
             # The job was locked by authorized() in this same transaction.
             await session.exec(
@@ -468,31 +517,10 @@ async def reserve(
             )
     else:
         controlled = True
-        if error := await circuits.admit(session, meter, now):
+        if error := await _continue_reservation(
+            session, meter, now, activity, job_scope
+        ):
             return error
-        if meter.capacity is not None:
-            busy = await session.scalar(
-                model_select(func.count())
-                .select_from(table)
-                .where(
-                    col(table.owner) == meter.owner,
-                    col(table.expires) > now,
-                    col(table.connection) == meter.connection,
-                    col(table.trace_id) != trace,
-                )
-            )
-            assert busy is not None
-            if busy >= meter.capacity:
-                return "provider_busy"
-        lease = await session.get(table, trace)
-        record = await session.get(db.RequestLog, trace)
-        if not lease or lease.expires <= now or not record or record.scope != job_scope:
-            return "execution_expired"
-        lease.connection = meter.connection
-        lease.alias_path = run.alias_path
-        record.data = run.snapshot()
-        record.monitor = run.timeline.snapshot()
-        await session.exec(TOKEN_UPDATE, params=token_values(meter, activity))
     return await finish_reservation(session, meter, intent, now, controlled)
 
 

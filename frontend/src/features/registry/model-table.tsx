@@ -119,7 +119,7 @@ export function ModelTable({
         rows={rows}
         rowId={(r) => r.id}
         empty="No matching models. Try a different provider or capability."
-        summary={(total, clearSearch) => (
+        renderSummary={(total, clearSearch) => (
           <>
             <div className="catalog-result-head">
               <h2>

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -13,6 +12,7 @@ from .rates import (
     SECONDS_PER_UNIT,
     ZERO,
     Prices,
+    image_megapixels,
     money,
     rate_amount,
     rates_for,
@@ -112,10 +112,9 @@ class _UsageCharges:
             side = "request"
             rate = self.prices.get(("image", side))
         if rate and rate["unit"] == "megapixel":
-            size = self.options.get("resolution", "")
-            if re.fullmatch(r"(?a)\d{1,5}x\d{1,5}", size) and side != "input" and n:
-                w, h = map(int, size.split("x"))
-                self.add("image", side, Decimal(w * h * n) / 1_000_000, "megapixel")
+            megapixels = image_megapixels(self.options.get("resolution"))
+            if megapixels is not None and side != "input" and n:
+                self.add("image", side, megapixels * n, "megapixel")
             else:
                 self.missing.append("Missing image dimensions")
         elif rate and rate["unit"] == "request":

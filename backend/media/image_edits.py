@@ -46,6 +46,23 @@ def upload(part: UploadFile) -> dict[str, str]:
     return {"image_url": f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")}
 
 
+def _form_option(key: str, value: str) -> str | int | bool:
+    if key == "n" and value == "1":
+        return 1
+    if key == "stream" and value == "false":
+        return False
+    return value
+
+
+def _upload_total(total: int, part: UploadFile) -> int:
+    if part.size is None or part.size < 0:
+        raise content_files.FileProblem("invalid_image_input")
+    total += part.size
+    if total > content_files.BYTES_LIMIT:
+        raise content_files.FileProblem("image_input_limit")
+    return total
+
+
 def fields(form: FormData) -> dict[str, Any]:
     images: list[dict[str, str]] = []
     data: dict[str, Any] = {"images": images}
@@ -53,25 +70,16 @@ def fields(form: FormData) -> dict[str, Any]:
     for key, value in form.multi_items():
         if key in data:
             raise ValueError
-        if isinstance(value, UploadFile):
-            if value.size is None or value.size < 0:
-                raise content_files.FileProblem("invalid_image_input")
-            total += value.size
-            if total > content_files.BYTES_LIMIT:
-                raise content_files.FileProblem("image_input_limit")
-            if key in ("image", "image[]"):
-                images.append(upload(value))
-            elif key == "mask":
-                data[key] = upload(value)
-            else:
-                raise ValueError
+        if not isinstance(value, UploadFile):
+            data[key] = _form_option(key, value)
+            continue
+        total = _upload_total(total, value)
+        if key in ("image", "image[]"):
+            images.append(upload(value))
+        elif key == "mask":
+            data[key] = upload(value)
         else:
-            if key == "n" and value == "1":
-                data[key] = 1
-            elif key == "stream" and value == "false":
-                data[key] = False
-            else:
-                data[key] = value
+            raise ValueError
     return data
 
 

@@ -266,3 +266,20 @@ async def test_replaced_attempt_survives_old_expiry_and_is_consumed_once():
     with pytest.raises(HTTPException) as replay:
         attempts.take(user, "openrouter", new, manual=True)
     assert replay.value.status_code == 404
+
+
+def test_openrouter_invalid_issued_key_does_not_replace_credentials(storage):
+    idp = IdP()
+    api = application(
+        storage, idp, lambda _: httpx.Response(200, json={"key": "malformed value"})
+    )
+    with TestClient(api, base_url=LAN, follow_redirects=False) as c:
+        sign_in(c, idp)
+        grant = c.post(START).json()
+        body = {"attempt": grant["attempt"], "code": "issued-once"}
+        response = c.post(COMPLETE, json=body)
+        assert response.status_code == 502
+        assert "Check OpenRouter for unused keys" in response.text
+        assert "malformed value" not in response.text
+        assert c.post(COMPLETE, json=body).status_code == 404
+        assert "studio" not in c.get("/api/workspace").json()["providers"]

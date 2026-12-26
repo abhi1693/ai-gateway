@@ -111,7 +111,8 @@ class DecisionCache:
     ) -> "tuple[Assessment, str]":
         if not ttl:
             return await classify(), "off"
-        assert digest is not None
+        if digest is None:
+            raise ValueError("Decision caching requires a cache key")
         async with self.locks.setdefault(digest, asyncio.Lock()):
             if result := self.lookup(digest):
                 self.items.move_to_end(digest)
@@ -136,40 +137,59 @@ def invalid(
     messages: Sequence[dict[str, Any]] = (),
 ) -> str | None:
     choices = result.get("choices")
-    if not choices:
+    if not isinstance(choices, list) or not choices:
         return "empty_output"
     for choice in choices:
-        if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
-            return "empty_output"
-        if (
-            choice["message"].get("refusal")
-            or choice.get("finish_reason") == "content_filter"
-        ):
-            return "refused"
-        if choice.get("finish_reason") != "stop":
-            return "incomplete_output"
-        content = (choice.get("message") or {}).get("content")
-        if not isinstance(content, str) or not content.strip():
-            if not (json_object or schemas or checks) and any(
-                choice["message"].get(k) for k in ("audio", "images", "videos")
-            ):
-                continue
-            return "empty_output"
-        if json_object or schemas:
-            try:
-                value = document(content)
-                if json_object and not isinstance(value, dict):
-                    return "invalid_json_object"
-                if any(not schema.is_valid(value) for schema in schemas):
-                    return "schema_mismatch"
-            except ValidationLimit:
-                return "validation_limit"
-            except (ValueError, TypeError, RecursionError, ArithmeticError):
-                return "invalid_json_object" if json_object else "schema_mismatch"
-        if checks and not policies.check_fields(content, checks, messages):
-            return "check_failed"
+        if issue := _choice_error(choice, schemas, json_object, checks, messages):
+            return issue
     if require_search and not result.get("web_search_calls"):
         return "search_missing"
+    return None
+
+
+def _choice_error(
+    choice: object,
+    schemas: Sequence[LocalValidator],
+    json_object: bool,
+    checks: Sequence[Check],
+    messages: Sequence[dict[str, Any]],
+) -> str | None:
+    if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+        return "empty_output"
+    message = choice["message"]
+    if message.get("refusal") or choice.get("finish_reason") == "content_filter":
+        return "refused"
+    if choice.get("finish_reason") != "stop":
+        return "incomplete_output"
+    content = message.get("content")
+    if not isinstance(content, str) or not content.strip():
+        if not (json_object or schemas or checks) and any(
+            message.get(k) for k in ("audio", "images", "videos")
+        ):
+            return None
+        return "empty_output"
+    if issue := _structured_error(content, schemas, json_object):
+        return issue
+    if checks and not policies.check_fields(content, checks, messages):
+        return "check_failed"
+    return None
+
+
+def _structured_error(
+    content: str, schemas: Sequence[LocalValidator], json_object: bool
+) -> str | None:
+    if not json_object and not schemas:
+        return None
+    try:
+        value = document(content)
+        if json_object and not isinstance(value, dict):
+            return "invalid_json_object"
+        if any(not schema.is_valid(value) for schema in schemas):
+            return "schema_mismatch"
+    except ValidationLimit:
+        return "validation_limit"
+    except (ValueError, TypeError, RecursionError, ArithmeticError):
+        return "invalid_json_object" if json_object else "schema_mismatch"
     return None
 
 
@@ -195,6 +215,19 @@ def timeout_seconds(alias: "Alias | None", *, batch: bool | None) -> float:
     if alias and alias.deadline_ms:
         return alias.deadline_ms / 1000
     return BATCH_TIMEOUT if batch else 3600
+
+
+def require_alias(alias: Alias | None) -> Alias:
+    """An alias-only operation cannot fall back to direct routing."""
+    if alias is None:
+        raise HTTPException(503, "configuration_unavailable")
+    return alias
+
+
+def require_project(project: "Project | None") -> "Project":
+    if project is None:
+        raise HTTPException(503, "configuration_unavailable")
+    return project
 
 
 class Execution:
@@ -252,23 +285,9 @@ class Execution:
             and request.headers.get("x-ai-cache", "").lower() != "bypass"
             else 0
         )
-        try:
-            self.schemas = policies.enforcement(self.alias, data, schema)
-        except (ValueError, TypeError, RecursionError, ArithmeticError):
-            raise HTTPException(400, "unsupported_validation_schema") from None
+        self.schemas = self._validated_schemas(data, schema)
         self.entry_schemas = self.schemas
-        self.verify = bool(
-            alias
-            and (
-                alias.validate_output
-                or alias.require_search
-                or self.schemas
-                or alias.checks
-                or alias.evaluator
-                or alias.structured_output == "require"
-            )
-        )
-        self.buffered = self.verify or policies.observe_limits(alias)
+        self._set_output_policy(alias)
         self.json_object = (
             isinstance(data.get("response_format"), dict)
             and data["response_format"].get("type") == "json_object"
@@ -288,9 +307,36 @@ class Execution:
         self.operations = 0
         self.search_attempts = 0
         self.retrieval: tuple[str, dict[str, Any]] | None = None
+        self._initialize_report(request, alias, data["model"], task_id)
+
+    def _validated_schemas(
+        self, data: dict[str, Any], schema: dict[str, Any] | None
+    ) -> list[LocalValidator]:
+        try:
+            return policies.enforcement(self.alias, data, schema)
+        except (ValueError, TypeError, RecursionError, ArithmeticError):
+            raise HTTPException(400, "unsupported_validation_schema") from None
+
+    def _set_output_policy(self, alias: "Alias | None") -> None:
+        self.verify = bool(
+            alias
+            and (
+                alias.validate_output
+                or alias.require_search
+                or self.schemas
+                or alias.checks
+                or alias.evaluator
+                or alias.structured_output == "require"
+            )
+        )
+        self.buffered = self.verify or policies.observe_limits(alias)
+
+    def _initialize_report(
+        self, request: "Request", alias: "Alias | None", model: str, task_id: str | None
+    ) -> None:
         self.report: dict[str, Any] = {
             "trace_id": secrets.token_hex(16),
-            "requested": data["model"],
+            "requested": model,
             "policy_revision": self.meter.revision,
             "created": int(time.time()),
             "strategy": self.alias.strategy if self.alias else "direct",
@@ -315,7 +361,7 @@ class Execution:
         ):
             self.pin_key = affinity.digest(
                 self.meter,
-                data["model"],
+                model,
                 self.task,
                 self.chat_id,
                 affinity.session(request.headers),
@@ -328,8 +374,8 @@ class Execution:
     async def assign(
         self, data: "dict[str, Any]", *, assignment_input: object = None
     ) -> None:
-        assert self.alias is not None
-        if self.alias.strategy != "canary":
+        alias = require_alias(self.alias)
+        if alias.strategy != "canary":
             await affinity.load(self)
             return
         # Sticky for identical input within this policy and credential. Never
@@ -350,12 +396,12 @@ class Execution:
             % 100
         )
         variant = "control"
-        if bucket < self.alias.trial_percent:
+        if bucket < alias.trial_percent:
             held = await hold_candidate(
                 self.meter, data["model"], self.report["policy_id"]
             )
             variant = "held" if held else "candidate"
-        self.alias = self.alias.rollout(variant == "candidate")
+        self.alias = alias.rollout(variant == "candidate")
         self.report["variant"] = variant
         if self.pin_key:
             self.pin_key = hashlib.sha256((self.pin_key + variant).encode()).hexdigest()
@@ -369,15 +415,17 @@ class Execution:
 
     def plan(self, cache: DecisionCache) -> None:
         """Count mandatory calls, including cache misses, before spending anything."""
-        assert self.alias is not None
-        self.answer_calls = 1 + int(self.alias.evaluator is not None)
-        self.classifier_required = self.alias.decision is not None
+        alias = require_alias(self.alias)
+        if self.batch and (alias.decision or alias.evaluator):
+            raise HTTPException(400, "batch_unsupported")
+        self.answer_calls = 1 + int(alias.evaluator is not None)
+        self.classifier_required = alias.decision is not None
         self.cache_key: bytes | None = None
         if self.cache and self.classifier_required:
             self.cache_key = self.decision_key()
             self.classifier_required = cache.lookup(self.cache_key) is None
         minimum = self.answer_calls + int(self.classifier_required)
-        if self.alias.max_calls and minimum > self.alias.max_calls:
+        if alias.max_calls and minimum > alias.max_calls:
             raise HTTPException(400, "insufficient_call_limit")
 
     def decision_key(self) -> bytes:
@@ -405,11 +453,13 @@ class Execution:
             # A hit observed at admission can expire while discovering catalogs.
             if error := self.budget_error(calls_needed=self.answer_calls + 1):
                 raise HTTPException(429, error)
-            assert self.alias and self.alias.decision
+            decision = require_alias(self.alias).decision
+            if decision is None:
+                raise HTTPException(503, "decision_model_unavailable")
             text = self.task or prompt
             if not text:
                 raise HTTPException(400, "decision_prompt_required")
-            return await fn(cfg, self.alias.decision, text, self)
+            return await fn(cfg, decision, text, self)
 
         try:
             self.assessment, status = await cache.get(
@@ -462,30 +512,19 @@ class Execution:
         self.alias = root
         for name in self.alias_path[1:]:
             self.alias = alias_graph.combine(self.alias, cfg.aliases[name])
-        assert self.project is not None
         policies.apply(
             self.alias,
             data,
-            self.project,
+            require_project(self.project),
             task=self.task,
             search_provider=self.search_provider,
         )
-        if self.alias is not root:
-            try:
-                self.schemas = policies.enforcement(self.alias, data, self.schema)
-            except (ValueError, TypeError, RecursionError, ArithmeticError):
-                raise HTTPException(400, "unsupported_validation_schema") from None
-        else:
-            self.schemas = self.entry_schemas
-        self.verify = bool(
-            self.alias.validate_output
-            or self.alias.require_search
-            or self.schemas
-            or self.alias.checks
-            or self.alias.evaluator
-            or self.alias.structured_output == "require"
+        self.schemas = (
+            self._validated_schemas(data, self.schema)
+            if self.alias is not root
+            else self.entry_schemas
         )
-        self.buffered = self.verify or policies.observe_limits(self.alias)
+        self._set_output_policy(self.alias)
         if choice.reasoning_effort:
             data["reasoning_effort"] = choice.reasoning_effort
         if self.buffered:
@@ -495,19 +534,19 @@ class Execution:
     def branch_budget_error(
         self, choice: "Candidate", data: dict[str, Any]
     ) -> str | None:
-        assert self.alias is not None
+        alias = require_alias(self.alias)
         if error := self.budget_error(calls_needed=self.answer_calls):
             return error
-        limit = self.alias.max_cost_usd
+        limit = alias.max_cost_usd
         if limit is not None and self.cost() + choice.metrics.get("cost", 0) > limit:
             return "alias_cost_limit"
         return self.search_budget_error(data)
 
     def retry_provider(self, choice: "Candidate", code: str) -> bool:
-        assert self.alias is not None
+        alias = require_alias(self.alias)
         attempt = self.report["attempts"][-1]
         attempt.update(success=False, error=code)
-        if not failover.retry(self.alias, self.meter, code, self.failover_count):
+        if not failover.retry(alias, self.meter, code, self.failover_count):
             return False
         observation = self.meter.observation
         if observation.dispatched is not None:
@@ -517,19 +556,19 @@ class Execution:
         return True
 
     def escalate(self, choice: "Candidate", error: str) -> bool:
-        assert self.alias is not None
+        alias = require_alias(self.alias)
         self.validation_attempts += 1
         if choice.step is not None:
             self.next_step = choice.step + 1
         console.annotate(validation=error)
         return (
-            self.validation_attempts < self.alias.max_attempts
+            self.validation_attempts < alias.max_attempts
             and error not in {"refused", "validation_limit"}
-            and (self.alias.escalate_on is None or error in self.alias.escalate_on)
+            and (alias.escalate_on is None or error in alias.escalate_on)
         )
 
     async def validate_answer(self, result: dict[str, Any]) -> str | None:
-        assert self.alias is not None
+        alias = require_alias(self.alias)
         observation = self.meter.observation
         check_start = time.monotonic()
         error = (
@@ -537,9 +576,9 @@ class Execution:
                 invalid,
                 result,
                 self.schemas,
-                self.alias.require_search,
+                alias.require_search,
                 self.json_object,
-                self.alias.checks,
+                alias.checks,
                 self.messages,
             )
             if self.verify
@@ -634,6 +673,13 @@ class Execution:
             schema_valid=obs.valid,
         )
         bill = ledger.describe(meter)
+        self._record_provider_outcome(meter)
+        return bill
+
+    @staticmethod
+    def _record_provider_outcome(meter: "Meter") -> None:
+        item = meter.call
+        obs = meter.observation
         if obs.failure:
             item["failure"] = obs.failure
             if (
@@ -656,8 +702,6 @@ class Execution:
             item["provider_status"] = obs.provider_status
         if obs.status and not item.get("status"):
             item["status"] = obs.status
-
-        return bill
 
     def calls(self) -> list[dict[str, Any]]:
         return [*self.report["attempts"], *self.report["auxiliary"]]
@@ -831,12 +875,13 @@ def policy_id(alias: "Alias", graph: "dict[str, Alias]") -> str:
     while pending:
         for target in pending.pop().targets:
             key = target.alias
-            if key and key not in dependencies:
-                # A historical revision can reference a now-deleted alias.
-                child = graph.get(key)
-                dependencies[key] = child.model_dump() if child else None
-                if child:
-                    pending.append(child)
+            if not key or key in dependencies:
+                continue
+            # A historical revision can reference a now-deleted alias.
+            child = graph.get(key)
+            dependencies[key] = child.model_dump() if child else None
+            if child:
+                pending.append(child)
     policy = alias.model_dump()
     if dependencies:
         policy["dependencies"] = dependencies

@@ -95,27 +95,31 @@ function fixture(now) {
     recommendation:
       "Review the caller's rejection reason and its application checks before changing the route.",
   };
+  function activity(empty) {
+    const count = (value) => (empty ? 0 : value);
+    return {
+      requests: count(1),
+      completed: count(1),
+      calls: count(calls.length),
+      tokens: count(job.tokens),
+      reported: count(calls.length),
+      input_tokens: count(job.input_tokens),
+      output_tokens: count(job.output_tokens),
+      decision_hits: 0,
+      lookups: count(1),
+      retries: count(job.retries),
+      estimated_usd: null,
+      priced: 0,
+      subscriptions: count(1),
+      cache_input: 0,
+      cached_tokens: 0,
+    };
+  }
   return (r, url, empty) => {
     const suffix = url.pathname.slice("/api/workspace".length);
     const params = url.searchParams;
     if (suffix === "/activity") {
-      const current = {
-        requests: empty ? 0 : 1,
-        completed: empty ? 0 : 1,
-        calls: empty ? 0 : calls.length,
-        tokens: empty ? 0 : job.tokens,
-        reported: empty ? 0 : calls.length,
-        input_tokens: empty ? 0 : job.input_tokens,
-        output_tokens: empty ? 0 : job.output_tokens,
-        decision_hits: 0,
-        lookups: empty ? 0 : 1,
-        retries: empty ? 0 : job.retries,
-        estimated_usd: null,
-        priced: 0,
-        subscriptions: empty ? 0 : 1,
-        cache_input: 0,
-        cached_tokens: 0,
-      };
+      const current = activity(empty);
       const trend = [{ ...current, start: now - 300 }];
       return r.fulfill({
         json: {

@@ -19,8 +19,12 @@ from config.settings import (
 )
 
 if TYPE_CHECKING:
+    from typing import Any
+
+    from config.settings import AliasTarget
     from inference.routing import Candidate
     from sqlalchemy.ext.asyncio import AsyncEngine
+    from sqlmodel.ext.asyncio.session import AsyncSession
 
 # Inference and validation share one clock and one running usage count.
 # No branch can reset an ancestor's ceilings.
@@ -98,8 +102,8 @@ def validate(aliases: dict[str, Alias]) -> None:
         _visit(aliases, sizes, name, ())
 
 
-def combine(parent: Alias, child: Alias) -> Alias:
-    updates = {}
+def _combined_limits(parent: Alias, child: Alias) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
     for fields, op in ((CEILINGS, min), (FLOORS, max)):
         for field in fields:
             values = (getattr(parent, field), getattr(child, field))
@@ -120,6 +124,10 @@ def combine(parent: Alias, child: Alias) -> Alias:
         "require_search_query",
     ):
         updates[key] = getattr(parent, key) or getattr(child, key)
+    return updates
+
+
+def _merge_permissions(parent: Alias, child: Alias, updates: dict[str, Any]) -> None:
     if (
         parent.search_provider
         and child.search_provider
@@ -137,6 +145,9 @@ def combine(parent: Alias, child: Alias) -> Alias:
         and (updates["max_web_operations"] == 0 or updates["max_searches"] == 0)
     ):
         raise GraphError("Conflicting alias search requirements")
+
+
+def _merge_validation(parent: Alias, child: Alias, updates: dict[str, Any]) -> None:
     if child.output_schema is not None:
         if (
             parent.output_schema is not None
@@ -146,9 +157,17 @@ def combine(parent: Alias, child: Alias) -> Alias:
         updates["output_schema"] = child.output_schema
     updates["checks"] = [*parent.checks, *child.checks]
     if updates["structured_output"] == "deny" and (
-        updates["checks"] or parent.output_schema or child.output_schema
+        updates["checks"]
+        or parent.output_schema is not None
+        or child.output_schema is not None
     ):
         raise GraphError("Conflicting alias validation requirements")
+
+
+def combine(parent: Alias, child: Alias) -> Alias:
+    updates = _combined_limits(parent, child)
+    _merge_permissions(parent, child, updates)
+    _merge_validation(parent, child, updates)
     combined = parent.model_copy(update=updates)
     if "output_schema" in updates:
         combined.__dict__.pop("output_validator", None)
@@ -167,58 +186,74 @@ class Leaf:
         return self.model is None or self.model == model
 
 
+@dataclass(frozen=True, slots=True)
+class _Branch:
+    path: tuple[str, ...]
+    positions: tuple[int, ...]
+    policy: Alias
+    model: str | None = None
+    effort: str | None = None
+
+    def select(self, node: Alias, target: AliasTarget, index: int) -> _Branch | None:
+        if self.model and target.model and target.model != self.model:
+            return None
+        local = target.reasoning_effort or node.reasoning_effort
+        if local and self.effort and local != self.effort:
+            return None
+        required = local or self.effort
+        if required and not self.policy.allow_reasoning:
+            return None
+        return _Branch(
+            self.path,
+            (*self.positions, index),
+            self.policy,
+            target.model or self.model,
+            required,
+        )
+
+    def child(self, name: str, node: Alias) -> _Branch:
+        return _Branch(
+            (*self.path, name),
+            self.positions,
+            combine(self.policy, node),
+            self.model,
+            self.effort,
+        )
+
+    def leaf(self, connection: str) -> Leaf:
+        policy = self.policy
+        if self.effort != policy.reasoning_effort:
+            policy = policy.model_copy(update={"reasoning_effort": self.effort})
+        return Leaf(self.path, self.positions, connection, self.model, policy)
+
+
 class _Expansion:
     def __init__(self, cfg: Settings, include_disabled: bool) -> None:
         self.cfg = cfg
         self.include_disabled = include_disabled
         self.found: list[Leaf] = []
 
-    def walk(
-        self,
-        node: Alias,
-        path: tuple[str, ...],
-        positions: tuple[int, ...],
-        policy: Alias,
-        model: str | None,
-        effort: str | None,
-    ) -> None:
+    def walk(self, node: Alias, branch: _Branch) -> None:
         if not self.include_disabled and not node.enabled:
             return
-        for i, target in enumerate(node.targets):
+        for index, target in enumerate(node.targets):
             if not self.include_disabled and not target.enabled:
                 continue
-            if model and target.model and target.model != model:
-                continue
-            pin = target.model or model
-            local = target.reasoning_effort or node.reasoning_effort
-            if local and effort and local != effort:
-                continue
-            required = local or effort
-            if required and not policy.allow_reasoning:
-                continue
-            loc = (*positions, i)
-            if target.alias:
-                child = self.cfg.aliases[target.alias]
-                if not self.include_disabled and not child.enabled:
-                    continue
-                self.walk(
-                    child,
-                    (*path, target.alias),
-                    loc,
-                    combine(policy, child),
-                    pin,
-                    required,
-                )
-            else:
-                effective = (
-                    policy.model_copy(update={"reasoning_effort": required})
-                    if required != policy.reasoning_effort
-                    else policy
-                )
-                assert target.connection is not None
-                self.found.append(Leaf(path, loc, target.connection, pin, effective))
-                if len(self.found) > MAX_LEAVES:
-                    raise GraphError("Too many expanded alias targets")
+            selected = branch.select(node, target, index)
+            if selected is not None:
+                self.expand(target, selected)
+
+    def expand(self, target: AliasTarget, branch: _Branch) -> None:
+        if target.alias:
+            child = self.cfg.aliases[target.alias]
+            if self.include_disabled or child.enabled:
+                self.walk(child, branch.child(target.alias, child))
+            return
+        if target.connection is None:
+            raise GraphError("Alias target missing a provider connection")
+        self.found.append(branch.leaf(target.connection))
+        if len(self.found) > MAX_LEAVES:
+            raise GraphError("Too many expanded alias targets")
 
 
 def leaves(
@@ -226,7 +261,7 @@ def leaves(
 ) -> list[Leaf]:
     """Expand account/model pairs exactly. A parent pin can only narrow a child."""
     expansion = _Expansion(cfg, include_disabled)
-    expansion.walk(root, (name,), (), root, None, None)
+    expansion.walk(root, _Branch((name,), (), root))
     return expansion.found
 
 
@@ -246,6 +281,35 @@ def smooth(
     return selected, {str(i): v for i, v in scores.items()}
 
 
+async def _rotation_index(
+    session: AsyncSession,
+    owner: str,
+    key: str,
+    current: Alias,
+    groups: dict[int, list[Candidate]],
+) -> int:
+    from storage import database as db
+
+    rotate_turn = current.strategy in ROTATING or (
+        current.weighted_fallbacks and 0 not in groups
+    )
+    if not rotate_turn or len(groups) == 1:
+        return next(iter(groups))
+    marker = fingerprint(current)
+    cursor = await session.get(db.AliasRotation, (owner, key))
+    prior = cursor.scores if cursor and cursor.fingerprint == marker else {}
+    index, scores = smooth(current, groups, prior)
+    if not cursor:
+        cursor = db.AliasRotation(
+            owner=owner, name=key, fingerprint=marker, scores=scores
+        )
+        session.add(cursor)
+    else:
+        cursor.fingerprint = marker
+        cursor.scores = scores
+    return index
+
+
 async def rotate(
     engine: AsyncEngine,
     owner: str,
@@ -261,7 +325,6 @@ async def rotate(
     """
     from sqlalchemy import text
     from sqlmodel.ext.asyncio.session import AsyncSession
-    from storage import database as db
 
     eligible = [r for r in rows if r.status != "excluded"]
     if not eligible or not any(
@@ -280,23 +343,7 @@ async def rotate(
             groups: dict[int, list[Candidate]] = defaultdict(list)
             for row in eligible:
                 groups[row.positions[depth]].append(row)
-            index = next(iter(groups))
-            rotate_turn = current.strategy in ROTATING or (
-                current.weighted_fallbacks and 0 not in groups
-            )
-            if rotate_turn and len(groups) > 1:
-                marker = fingerprint(current)
-                cursor = await s.get(db.AliasRotation, (owner, key))
-                prior = cursor.scores if cursor and cursor.fingerprint == marker else {}
-                index, scores = smooth(current, groups, prior)
-                if not cursor:
-                    cursor = db.AliasRotation(
-                        owner=owner, name=key, fingerprint=marker, scores=scores
-                    )
-                    s.add(cursor)
-                else:
-                    cursor.fingerprint = marker
-                    cursor.scores = scores
+            index = await _rotation_index(s, owner, key, current, groups)
             eligible = groups[index]
             child = current.targets[index].alias
             if not child:

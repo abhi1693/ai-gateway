@@ -67,10 +67,27 @@ def public_catalog(body: object) -> dict[str, dict[str, object]]:
     return result
 
 
+def _endpoint_name(rows: Mapping[str, object], name: str, tag: object) -> str:
+    # Several service tiers can share a display name.
+    if name not in rows:
+        return name
+    suffix = (
+        tag
+        if isinstance(tag, str) and tag.isprintable() and len(tag) <= 128
+        else "variant"
+    )
+    key = f"{name} · {suffix}"
+    i = 2
+    while key in rows:
+        key = f"{name} · {suffix} ({i})"
+        i += 1
+    return key
+
+
 def endpoints(body: object) -> dict[str, dict[str, object]]:
     if not isinstance(body, dict):
         raise TypeError("Expected a public feed object")
-    rows = {}
+    rows: dict[str, dict[str, object]] = {}
     for item in body["data"]["endpoints"]:
         name = item.get("name")
         if not isinstance(name, str) or len(name) > 256 or not name.isprintable():
@@ -82,21 +99,7 @@ def endpoints(body: object) -> dict[str, dict[str, object]]:
             values = item.get(field + "_last_30m") or {}
             for percentile in ("p50", "p75", "p90", "p99"):
                 stats[field + "_" + percentile] = number(values.get(percentile))
-        # Several service tiers can share a display name.
-        tag = item.get("tag")
-        if name in rows:
-            suffix = (
-                tag
-                if isinstance(tag, str) and tag.isprintable() and len(tag) <= 128
-                else "variant"
-            )
-            key = f"{name} · {suffix}"
-            i = 2
-            while key in rows:
-                key = f"{name} · {suffix} ({i})"
-                i += 1
-            name = key
-        rows[name] = clean(stats)
+        rows[_endpoint_name(rows, name, item.get("tag"))] = clean(stats)
     return rows
 
 

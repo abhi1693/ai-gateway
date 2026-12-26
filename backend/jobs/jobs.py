@@ -71,6 +71,63 @@ async def changes(
             return
 
 
+def _result_error(view: "dict[str, Any]") -> JSONResponse:
+    if view["status"] in store.PENDING:
+        return failure(409, "job_pending", 1)
+    if error := view.get("error"):
+        return failure(
+            error["status"],
+            error["code"],
+            provider_status=error.get("provider_status"),
+        )
+    if view["status"] == "cancelled":
+        return failure(409, "job_cancelled")
+    return failure(410, "job_expired")
+
+
+def _result_response(data: bytes, *, video: bool) -> Response:
+    if video:
+        return Response(
+            data,
+            media_type="video/mp4",
+            headers={**PRIVATE, "X-Content-Type-Options": "nosniff"},
+        )
+    return Response(data, media_type="application/json", headers=PRIVATE)
+
+
+async def read_result(
+    request: Request, job_id: str, *, video: bool = False
+) -> Response:
+    meter = request.scope["token_meter"]
+    view, encrypted, job = await store.lookup(meter, job_id, result=True, video=video)
+    if encrypted is not None:
+        try:
+            data = await compute(
+                videos.mp4 if video else store.result_bytes, job, encrypted
+            )
+        except (
+            InvalidToken,
+            ValueError,
+            KeyError,
+            TypeError,
+            IndexError,
+            RecursionError,
+        ):
+            return failure(503, "job_result_unavailable")
+        if job.expires is None or time.time() >= job.expires:
+            return failure(410, "job_expired")
+        # Recheck after potentially expensive decryption, including deletion.
+        current, _, _ = await store.lookup(meter, job_id, video=video)
+        if current["status"] != "succeeded":
+            return failure(410, "job_expired")
+        response = _result_response(data, video=video)
+    else:
+        response = _result_error(view)
+    if job.trace_id:
+        response.headers["X-AI-Trace-ID"] = job.trace_id
+    return response
+
+
 def install(
     api: "FastAPI",
     cfg: "Settings",
@@ -152,50 +209,6 @@ def install(
     @endpoint
     async def result(request: Request, job_id: str) -> Response:
         return await read_result(request, job_id)
-
-    async def read_result(
-        request: Request, job_id: str, *, video: bool = False
-    ) -> Response:
-        meter = request.scope["token_meter"]
-        view, encrypted, job = await store.lookup(
-            meter, job_id, result=True, video=video
-        )
-        if encrypted is not None:
-            try:
-                data = await compute(
-                    videos.mp4 if video else store.result_bytes, job, encrypted
-                )
-            except (InvalidToken, ValueError, KeyError, TypeError, IndexError):
-                return failure(503, "job_result_unavailable")
-            if job.expires is None or time.time() >= job.expires:
-                return failure(410, "job_expired")
-            # Recheck after potentially expensive decryption, including deletion.
-            current, _, _ = await store.lookup(meter, job_id, video=video)
-            if current["status"] != "succeeded":
-                return failure(410, "job_expired")
-            response = Response(
-                data,
-                media_type="video/mp4" if video else "application/json",
-                headers=PRIVATE,
-            )
-            if video:
-                response.headers["X-Content-Type-Options"] = "nosniff"
-        elif view["status"] in store.PENDING:
-            response = failure(409, "job_pending", 1)
-        elif view.get("error"):
-            error = view["error"]
-            response = failure(
-                error["status"],
-                error["code"],
-                provider_status=error.get("provider_status"),
-            )
-        elif view["status"] == "cancelled":
-            response = failure(409, "job_cancelled")
-        else:
-            response = failure(410, "job_expired")
-        if job.trace_id:
-            response.headers["X-AI-Trace-ID"] = job.trace_id
-        return response
 
     conversations.install(api, endpoint)
     response_store.install(api, endpoint)

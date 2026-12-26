@@ -599,6 +599,7 @@ async def _finish_turn(
     """Validate all output before marking the turn complete or releasing images."""
     problem = turn.get("error") or turn_error
     if turn["status"] != "completed":
+        await images.discard_turn(turn.get("items"))
         raise rejection(problem)
 
     await _collect_images(turn, images, image_block)

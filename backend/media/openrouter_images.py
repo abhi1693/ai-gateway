@@ -10,39 +10,25 @@ from models.capabilities import Capabilities, modalities
 IMAGES = OPENROUTER_BASE + "/images"
 
 
-def capability(row: Mapping[str, object]) -> Capabilities | None:
-    """Intersect supported_parameters with the router's inline raster limits."""
-    if "text" not in (modalities(row, "input") or ()) or "image" not in (
-        modalities(row, "output") or ()
-    ):
-        return None
-    params = row.get("supported_parameters")
-    if not isinstance(params, dict):
-        return None
+def _choices(field: object) -> tuple[str, ...]:
+    if isinstance(field, dict) and field.get("type") == "enum":
+        values = field.get("values")
+        if isinstance(values, list):
+            return tuple(dict.fromkeys(v for v in values if isinstance(v, str)))
+    return ()
 
-    def choices(key: str) -> tuple[str, ...]:
-        field = params.get(key)
-        if isinstance(field, dict) and field.get("type") == "enum":
-            values = field.get("values")
-            if isinstance(values, list):
-                return tuple(dict.fromkeys(v for v in values if isinstance(v, str)))
-        return ()
 
-    formats: tuple[str, ...] = ()
-    if "output_format" in params:
-        allowed = choices("output_format")
-        formats = tuple(fmt for fmt in content_files.OUTPUT_IMAGES if fmt in allowed)
-        if not formats:
-            return None
+def _reference_limits(
+    refs: object, accepts_images: bool
+) -> tuple[int, int, int, int] | None:
     # A markup overlay has different semantics from a transparency mask.
     # Do not translate a mask into either markup or another reference.
-    refs = params.get("input_references")
     low, high, edge, pixels = 0, 0, 1, image_inputs.MAX_PIXELS
     if refs is not None:
         if (
             not isinstance(refs, dict)
             or refs.get("type") != "range"
-            or "image" not in (modalities(row, "input") or ())
+            or not accepts_images
         ):
             return None
         minimum, maximum = refs.get("min"), refs.get("max")
@@ -58,6 +44,29 @@ def capability(row: Mapping[str, object]) -> Capabilities | None:
         ):
             return None
         low, high = minimum, maximum
+    return low, high, edge, pixels
+
+
+def capability(row: Mapping[str, object]) -> Capabilities | None:
+    """Intersect supported_parameters with the router's inline image limits."""
+    inputs = modalities(row, "input") or ()
+    if "text" not in inputs or "image" not in (modalities(row, "output") or ()):
+        return None
+    params = row.get("supported_parameters")
+    if not isinstance(params, dict):
+        return None
+
+    formats: tuple[str, ...] = ()
+    if "output_format" in params:
+        allowed = _choices(params["output_format"])
+        formats = tuple(fmt for fmt in content_files.OUTPUT_IMAGES if fmt in allowed)
+        if not formats:
+            return None
+    bounds = _reference_limits(params.get("input_references"), "image" in inputs)
+    if bounds is None:
+        return None
+    low, high, edge, pixels = bounds
+    qualities = _choices(params.get("quality"))
     return Capabilities(
         protocol="openrouter_images",
         inputs=("text", "image") if high else ("text",),
@@ -68,12 +77,12 @@ def capability(row: Mapping[str, object]) -> Capabilities | None:
         image_min_edge=edge,
         image_max_pixels=min(pixels, image_inputs.MAX_PIXELS),
         image_ratios=tuple(
-            r for r in choices("aspect_ratio") if image_inputs.valid_ratio(r)
+            r
+            for r in _choices(params.get("aspect_ratio"))
+            if image_inputs.valid_ratio(r)
         ),
         image_qualities=tuple(
-            q
-            for q in ("low", "medium", "high", "xhigh", "max")
-            if q in choices("quality")
+            q for q in ("low", "medium", "high", "xhigh", "max") if q in qualities
         ),
         streaming=False,
         web_search=False,

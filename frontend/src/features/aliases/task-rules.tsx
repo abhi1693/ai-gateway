@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { Plus } from "lucide-react";
 import { Button, Icon, Input, Label } from "@/ui/atoms";
 import type { Rules } from "./controls";
+import { draftRows } from "@/ui/draft-rows";
 import { ModelOrder } from "./model-order";
 
 export function TaskRules({
@@ -16,6 +18,7 @@ export function TaskRules({
   rollout: boolean;
   routing: () => void;
 }>) {
+  const [rows] = useState(draftRows);
   const blocked = rollout || !models.length;
   return (
     <section className="alias-card">
@@ -35,11 +38,12 @@ export function TaskRules({
           classification. Other requests follow the usual route.
         </small>
       )}
-      {rules.map(([task, order], i) => {
+      {rules.map((rule, i) => {
+        const [task, order] = rule;
         const update = (value: Rules[number]) =>
-          change(rules.map((r, n) => (n === i ? value : r)));
+          change(rules.map((r, n) => (n === i ? rows.replace(r, value) : r)));
         return (
-          <div className="alias-rule" key={i}>
+          <div className="alias-rule" key={rows.key(rule)}>
             <div className="alias-line">
               <strong>Rule {i + 1}</strong>
               <Button
