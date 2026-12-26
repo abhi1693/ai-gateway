@@ -139,3 +139,65 @@ async def test_dispatch_borrows_only_without_explicit_transport(monkeypatch):
         response = await call.http({}, transport=None, **options)
         assert response.status_code == 503
         assert send.await_count == 2
+
+
+def test_private_host_allowlist_is_validated_and_only_applies_to_exact_local_url(
+    monkeypatch,
+):
+    from providers.endpoints import Destinations, approved_hosts
+
+    base = "http://local.example:8080/v1"
+    monkeypatch.setenv(
+        "LOCAL_PROVIDER_URLS", '{"vllm":"http://local.example:8080/v1/"}'
+    )
+    with pytest.raises(ValueError, match="Expected private host"):
+        Destinations(provider_private_hosts=["local .example"])
+    cfg = Destinations(provider_private_hosts=[])
+    assert approved_hosts(base, cfg) == ["local.example:8080"]
+    assert approved_hosts(base + "/other", cfg) == []
+    assert cfg.provider_private_hosts == []
+
+
+async def test_empty_dns_answer_is_rejected(monkeypatch):
+    monkeypatch.setenv("PROVIDER_PRIVATE_HOSTS", "[]")
+    monkeypatch.setenv("LOCAL_PROVIDER_URLS", "{}")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [])
+    with pytest.raises(ValueError):
+        await validate_destination("https://empty.example/v1")
+
+
+async def test_pool_saturation_preserves_borrowers_and_evicts_only_idle_connections():
+    from contextlib import AsyncExitStack
+
+    from config.settings import Provider
+    from providers.endpoints import BorrowedTransport, Connections
+
+    url = "https://inference.example/v1"
+    tls = ssl.create_default_context()
+    provider = Provider(base_url=url, provider_id="custom-endpoint")
+    cache = Connections()
+
+    def key(i):
+        return ("owner", 1, "project", str(i))
+
+    async with AsyncExitStack() as stack:
+        stack.push_async_callback(cache.close)
+        assert cache.borrow(stack, key(0), Provider(base_url=url), tls) is None
+        async with AsyncExitStack() as first:
+            assert isinstance(
+                cache.borrow(first, key(0), provider, tls), BorrowedTransport
+            )
+            for i in range(1, 128):
+                assert isinstance(
+                    cache.borrow(stack, key(i), provider, tls), BorrowedTransport
+                )
+            overflow = cache.borrow(stack, key(128), provider, tls)
+            assert isinstance(overflow, CheckedTransport)
+            await overflow.aclose()
+            assert key(128) not in cache.entries
+            assert key(0) in cache.entries
+        assert isinstance(
+            cache.borrow(stack, key(129), provider, tls), BorrowedTransport
+        )
+        assert set(cache.entries) == {key(i) for i in range(1, 128)} | {key(129)}
+    assert not cache.entries

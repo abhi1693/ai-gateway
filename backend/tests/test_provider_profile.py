@@ -55,3 +55,13 @@ def test_profile_accepts_public_ip_address() -> None:
         homepage="https://provider.example/",
     )
     assert profile.docs == "https://8.8.8.8/docs"
+
+
+def test_profile_rejects_non_https_port():
+    with pytest.raises(ValidationError, match="Unexpected source port"):
+        Profile(
+            kind="direct",
+            description="Provider",
+            docs="https://docs.example:5000/",
+            homepage="https://provider.example/",
+        )
