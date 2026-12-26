@@ -472,7 +472,6 @@ def _catalog_routes(
             list(pool.accounts) if pool else [],
             names=set(account) if account is not None else None,
         )
-        assert items is not None
         return await catalogs_response(items)
 
     @api.put(

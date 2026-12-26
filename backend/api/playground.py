@@ -631,7 +631,7 @@ def install(
         if router is None:
             raise HTTPException(503, "Inference unavailable")
         credential = await workspace_credential(
-            engine, router, user, body.token_id, body.revision
+            engine, user, body.token_id, body.revision
         )
         if body.validate_only and "input" in body.request:
             return chat_protocol.failure(400, "unsupported_response_options")

@@ -163,3 +163,16 @@ async def test_alias_without_grants_or_a_required_prompt_never_queries_providers
     assert error.value.status_code == 400
     assert error.value.detail == "decision_prompt_required"
     lookup.assert_not_awaited()
+
+
+@pytest.mark.parametrize("missing", ["alias", "project"])
+async def test_alias_discovery_requires_a_complete_authorization_context(missing):
+    cfg = config()
+    run = SimpleNamespace(alias=cfg.aliases["test"], project=cfg.projects["app"])
+    setattr(run, missing, None)
+    lookup = AsyncMock()
+    with pytest.raises(HTTPException) as error:
+        await discovery.alias_sources(cfg, run, lookup, None, preview=False)
+    assert error.value.status_code == 503
+    assert error.value.detail == "configuration_unavailable"
+    lookup.assert_not_awaited()

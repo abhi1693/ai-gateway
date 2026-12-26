@@ -146,6 +146,14 @@ def chat_target(data: "dict[str, Any]", headers: "Headers") -> str | None:
     return targets[0]
 
 
+def direct_target(data: "dict[str, Any]", headers: "Headers") -> str:
+    """A direct request must identify a provider instead of relying on alias routing."""
+    name = chat_target(data, headers)
+    if name is None:
+        raise ValueError("Missing provider")
+    return name
+
+
 class ProviderRejection(HTTPException):
     """Carry the provider HTTP code through a nested classifier or evaluator."""
 

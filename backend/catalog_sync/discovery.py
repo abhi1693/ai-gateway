@@ -13,7 +13,7 @@ from costs import messages as cost_messages
 from costs.catalog import catalog_pricing
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
-from inference import alias_graph, intent, policies, routing
+from inference import alias_graph, execution, intent, policies, routing
 from inference.pool import Account
 from media import (
     content_files,
@@ -34,7 +34,7 @@ from protocols.chat_protocol import (
     QUESTION_TYPES,
     ROLES,
     TASK_LIMIT,
-    chat_target,
+    direct_target,
     failure,
     is_alias,
     qualified_model,
@@ -151,11 +151,11 @@ async def alias_sources(
 ) -> "AliasSources | None":
     """Discover granted answer providers and any additional models needed for review."""
     before = time.monotonic()
-    alias = run.alias
-    assert alias is not None and run.project is not None
+    alias = execution.require_alias(run.alias)
+    project = execution.require_project(run.project)
     names = sorted(
         {leaf.connection for leaf in alias_graph.leaves(cfg, alias)}
-        & routing.grants(cfg, run.project)
+        & routing.grants(cfg, project)
     )
     if not names:
         return None
@@ -781,9 +781,7 @@ class _Query:
 
         data = {"model": model}
         try:
-            target = chat_target(data, headers)
-            # Non-alias requests always have a qualified model or provider header.
-            assert target is not None
+            target = direct_target(data, headers)
             selected = self.routes.selection(self.project, [target], False)
         except ValueError:
             return failure(404, "model_not_found")

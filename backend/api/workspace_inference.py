@@ -29,11 +29,9 @@ type Payload = dict[str, Any]
 
 
 async def active_credential(
-    engine: AsyncEngine, router: Router | None, user: Payload, token_id: str
+    engine: AsyncEngine, user: Payload, token_id: str
 ) -> ResolvedToken:
     """Bind a browser request to an active token in the selected workspace."""
-    if router is None:
-        raise HTTPException(503, "Inference unavailable")
     resolved = await resolve_workspace_token(engine, user["owner"], token_id)
     if not resolved:
         raise HTTPException(403, "Choose an active API token from this workspace.")
@@ -48,12 +46,11 @@ async def active_credential(
 
 async def workspace_credential(
     engine: AsyncEngine,
-    router: Router | None,
     user: Payload,
     token_id: str,
     revision: int,
 ) -> ResolvedToken:
-    token, workspace = await active_credential(engine, router, user, token_id)
+    token, workspace = await active_credential(engine, user, token_id)
     if workspace.revision != revision:
         raise HTTPException(409, "Workspace changed. Refresh before submitting.")
     return token, workspace
@@ -77,16 +74,17 @@ class WorkspaceInference:
         restart: bool = False,
     ) -> AsyncIterator[httpx.AsyncClient]:
         router = self.router
+        if router is None:
+            raise HTTPException(503, "Inference unavailable")
         if revision is None:
             # Existing background jobs are bound to the original revision in job_store.
             token, workspace = await active_credential(
-                self.engine, router, self.user, self.token_id
+                self.engine, self.user, self.token_id
             )
         else:
             token, workspace = await workspace_credential(
-                self.engine, router, self.user, self.token_id, revision
+                self.engine, self.user, self.token_id, revision
             )
-        assert router is not None
 
         async def dispatch(scope: Scope, receive: Receive, send: Send) -> None:
             if playground_search:

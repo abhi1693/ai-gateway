@@ -16,7 +16,7 @@ from costs.pricing import ZERO, Receipt
 from costs.settlement import BudgetSettlement, pending
 from fastapi import WebSocket, WebSocketDisconnect
 from observability.usage import valid_count
-from protocols.chat_protocol import chat_target
+from protocols.chat_protocol import direct_target
 from protocols.contracts import unique_object
 from providers.endpoints import pinned_address
 from sqlalchemy.exc import SQLAlchemyError
@@ -318,12 +318,10 @@ def install(
         project = policy.narrow(cfg.projects[project_name], cfg.accounts)
         target = {"model": ws.query_params["model"]}
         try:
-            name = chat_target(target, ws.headers)
+            name = direct_target(target, ws.headers)
         except ValueError:
             return await ws.close(1008)
         model = target["model"]
-        if name is None:
-            return await ws.close(1008)
         binding = registered.get(name)
         contract = binding.resolve(model) if binding else None
         if (

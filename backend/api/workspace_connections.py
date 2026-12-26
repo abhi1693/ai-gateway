@@ -153,8 +153,8 @@ class WorkspaceConnections:
 
     async def resolve(
         self, row: db.Workspace, name: str | None, settings: ProviderCredentials | None
-    ) -> tuple[Provider, Credential | None] | None:
-        """Return HTTP settings and credentials, or None for a subscription."""
+    ) -> "tuple[Provider, Credential | None] | Account":
+        """Resolve either a configured subscription or HTTP provider credentials."""
         existing = row.config["providers"].get(name)
         subscription = name in row.config["accounts"]
         if name and not (existing or subscription):
@@ -165,8 +165,8 @@ class WorkspaceConnections:
             provider = Provider.model_validate(existing)
             key = await compute(provider_oauth.credential, self.engine, row, name)
             return provider, key
-        if subscription:
-            return None
+        if name is not None and subscription:
+            return self.account(row.id, name)
         raise HTTPException(422, "Provide connection settings or a saved account.")
 
     def account(self, owner: str, name: str) -> "Account":
@@ -186,15 +186,12 @@ class WorkspaceConnections:
         connection = await self.resolve(row, body.account, body.settings)
         start = monotonic()
         try:
-            if connection is None:
-                assert body.account is not None
-                models = await discovery.codex_models(
-                    self.account(row.id, body.account)
-                )
-            else:
+            if isinstance(connection, tuple):
                 provider, key = connection
                 credentials = discovery.connection(provider, key or None)
                 models = await discovery.http_models(provider, credentials=credentials)
+            else:
+                models = await discovery.codex_models(connection)
         except CatalogError as exc:
             raise HTTPException(422, str(exc)) from None
         except httpx.HTTPStatusError as exc:

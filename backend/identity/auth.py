@@ -236,13 +236,16 @@ class BrowserAuth:
         self.policy = db.digest(cfg.model_dump_json()) if cfg else ""
         self.session_binding = session_policy(cfg) if cfg else ""
 
-    def request_origin(self, request: Request) -> str:
+    def _login_context(self, request: Request) -> tuple[Login, str]:
         if not self.cfg:
             raise HTTPException(503, SIGN_IN_UNAVAILABLE)
         hosts = request.headers.getlist("host")
         if len(hosts) != 1 or hosts[0] not in self.origins:
             raise HTTPException(400, "Unrecognized sign-in host")
-        return self.origins[hosts[0]]
+        return self.cfg, self.origins[hosts[0]]
+
+    def request_origin(self, request: Request) -> str:
+        return self._login_context(request)[1]
 
     async def browser(
         self, s: AsyncSession, request: Request, *, lock: bool = False
@@ -372,9 +375,7 @@ class BrowserAuth:
     async def start(
         self, request: Request, *, register: bool, previous: str | None = None
     ) -> Response:
-        origin = self.request_origin(request)
-        cfg = self.cfg
-        assert cfg is not None
+        cfg, origin = self._login_context(request)
         try:
             doc = await self.metadata(cfg)
         except _PROVIDER_ERRORS:
@@ -499,9 +500,7 @@ class BrowserAuth:
         return claims
 
     async def callback(self, request: Request) -> RedirectResponse:
-        origin = self.request_origin(request)
-        cfg = self.cfg
-        assert cfg is not None
+        cfg, origin = self._login_context(request)
         flow = await self._take_flow(request, origin)
         try:
             q = request.query_params
@@ -523,7 +522,7 @@ class BrowserAuth:
             claims = await self._exchange(cfg, q["code"], origin, flow)
         except _PROVIDER_ERRORS:
             raise HTTPException(400, "Sign-in failed") from None
-        return await self._complete(request, origin, flow, claims)
+        return await self._complete(request, origin, flow, claims, cfg.issuer)
 
     async def _complete(
         self,
@@ -531,9 +530,8 @@ class BrowserAuth:
         origin: str,
         flow: dict[str, Any],
         claims: dict[str, Any],
+        issuer: str,
     ) -> RedirectResponse:
-        cfg = self.cfg
-        assert cfg is not None
         previous = flow.get("previous")
         now = int(time.time())
         until = min(now + 28800, claims["exp"])
@@ -542,24 +540,24 @@ class BrowserAuth:
         async with AsyncSession(self.engine) as s, s.begin():
             current: db.Browser | None
             profiles: dict[str, sessions.Profile] = {}
-            if previous:
-                # Explicit add flows must still have exactly the initiating
-                # browser session after the external token exchange.
-                current = await self.browser(s, request, lock=True)
-                profiles = sessions.available(current)
+            # Explicit add flows must still have the initiating browser session
+            # after the external token exchange.
+            initiating = await self.browser(s, request, lock=True) if previous else None
+            if initiating is not None:
+                current = initiating
+                profiles = sessions.available(initiating)
             else:
                 current = await s.get(
                     db.Browser,
                     sessions.session_key(request, origin),
                     with_for_update=True,
                 )
-            who = db.identity(cfg.issuer, claims["sub"])
+            who = db.identity(issuer, claims["sub"])
             user = await db.workspace_for_login(s, who, register=flow["register"])
             if user is None:
-                if previous:
-                    assert current is not None
+                if initiating is not None:
                     return redirect(
-                        origin, return_path(current, "registration-required")
+                        origin, return_path(initiating, "registration-required")
                     )
                 response = redirect(origin, "/?registration=required")
                 await sessions.replace(

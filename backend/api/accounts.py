@@ -148,10 +148,9 @@ async def check_name(
         raise HTTPException(409, "A workspace with this name already exists.")
 
 
-async def summary(s: AsyncSession, row: W) -> WorkspaceSummary:
+async def summary(s: AsyncSession, row: W, identity: str) -> WorkspaceSummary:
     await s.flush()
-    assert row.identity is not None
-    query = summaries(row.identity).where(col(W.id) == row.id)
+    query = summaries(identity).where(col(W.id) == row.id)
     result = await SQLAlchemySession.execute(s, query)
     return WorkspaceSummary.model_validate(dict(result.mappings().one()))
 
@@ -284,7 +283,7 @@ def install(
             )
             row.config["model_catalog_minutes"] = body.model_catalog_minutes
             s.add(row)
-            return await summary(s, row)
+            return await summary(s, row, user["identity"])
 
     @api.put(
         ROOT + "/{workspace_id}",
@@ -316,7 +315,7 @@ def install(
                 }
                 row.revision += 1
             row.version += 1
-            return await summary(s, row)
+            return await summary(s, row, user["identity"])
 
     @api.put(
         ROOT + "/{workspace_id}/default",
@@ -350,7 +349,7 @@ def install(
                 await s.flush()
                 row.is_default = True
                 row.version += 1
-            return await summary(s, row)
+            return await summary(s, row, user["identity"])
 
     @api.delete(
         ROOT + "/{workspace_id}",

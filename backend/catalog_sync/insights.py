@@ -3,7 +3,7 @@
 import json
 import time
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, overload
 
 from catalog_sync.model_facts import PRICES, SyncSettings, identity, public_id
 from concurrency.async_work import compute
@@ -593,6 +593,30 @@ def combine(
         "endpoints": endpoint.data if endpoint else {},
         "subscription": sub,
     }
+
+
+@overload
+async def refresh(
+    engine: AsyncEngine,
+    row: db.Workspace,
+    accounts: "list[Account]",
+    *,
+    interactive: Literal[True] = True,
+    settings: SyncSettings | None = None,
+    names: set[str] | None = None,
+) -> list[dict[str, Any]]: ...
+
+
+@overload
+async def refresh(
+    engine: AsyncEngine,
+    row: db.Workspace,
+    accounts: "list[Account]",
+    *,
+    interactive: Literal[False],
+    settings: SyncSettings | None = None,
+    names: set[str] | None = None,
+) -> None: ...
 
 
 async def refresh(
