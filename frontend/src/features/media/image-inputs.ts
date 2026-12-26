@@ -1,5 +1,11 @@
 import type { TargetVariant } from "@/lib/api/generated";
-import type { ImageSettings, ImageRequest } from "./formats";
+import {
+  type ImageSettings,
+  type ImageRequest,
+  extension,
+  validFilename,
+  filenameHelp,
+} from "./formats";
 
 export type Photo = { file: File; url: string; width: number; height: number };
 
@@ -116,9 +122,8 @@ function matchesHeader(mime: string, header: string) {
 }
 
 function photoType(file: File, mask: boolean) {
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  const mime =
-    Object.hasOwn(types, ext) && file.name.includes(".") ? types[ext] : "";
+  const ext = extension(file);
+  const mime = Object.hasOwn(types, ext) ? types[ext] : "";
   if (
     !file.size ||
     !mime ||
@@ -130,13 +135,7 @@ function photoType(file: File, mask: boolean) {
         ? "Use a PNG mask with a transparent edit area."
         : "Choose a still PNG, JPEG or WebP image.",
     );
-  if (
-    file.name.length > 120 ||
-    file.name.trim() !== file.name ||
-    file.name.startsWith(".") ||
-    /[\\/:*?"<>|\x00-\x1f]/.test(file.name)
-  )
-    throw new Error("Use a simple filename up to 120 characters.");
+  if (!validFilename(file.name)) throw new Error(filenameHelp);
   return mime;
 }
 

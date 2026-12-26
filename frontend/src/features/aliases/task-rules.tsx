@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import { Button, Icon, Input, Label } from "@/ui/atoms";
 import type { Rules } from "./controls";
-import { draftRows } from "./draft-rows";
+import { draftRows } from "@/ui/draft-rows";
 import { ModelOrder } from "./model-order";
 
 export function TaskRules({

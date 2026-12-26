@@ -5,7 +5,7 @@ import type { Catalog, WorkspaceInfo } from "@/lib/api/generated";
 import { Button, Icon, Label } from "@/ui/atoms";
 import { Select } from "@/ui/molecules";
 import type { EditorProps } from "./controls";
-import { draftRows } from "./draft-rows";
+import { draftRows } from "@/ui/draft-rows";
 import { canNest, share } from "./graph";
 import { TargetRow } from "./target-row";
 

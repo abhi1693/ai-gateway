@@ -1,4 +1,4 @@
-// Targets and task rules can be blank or identical while editing. Keep their
+// Draft rows can have identical labels or values while editing. Keep their
 // identity local to the form, including when an edit replaces the row object.
 export function draftRows() {
   const ids = new WeakMap<object, number>();

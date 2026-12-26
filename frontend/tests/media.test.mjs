@@ -12,15 +12,15 @@ import {
   lastPrompt,
   suggestedOutput,
   fileSize,
+  readFile,
+  extension,
 } from "../src/features/media/formats.ts";
-import {
-  imageRequest,
-  imageConflict,
-  orderedImages,
-  loadPhoto,
-  savedPhoto,
-} from "../src/features/media/image-inputs.ts";
 import { artifacts } from "../src/features/media/result.ts";
+import { resolveSourceImports } from "./source-imports.mjs";
+const hooks = resolveSourceImports();
+const { imageRequest, imageConflict, orderedImages, loadPhoto, savedPhoto } =
+  await import("../src/features/media/image-inputs.ts");
+hooks.deregister();
 
 test("image settings distinguish dimensions from ratios and automatic sizing", () => {
   assert.equal(dimensions("1:1"), "Aspect ratio · 1:1");
@@ -276,4 +276,284 @@ test("only playable inline formats, named files and plain transcripts become art
     audio: { format: "wav", data: "AA", transcript: {} },
   });
   assert.equal(audio.transcript, undefined);
+});
+
+test("non-text turns and unknown capabilities never enable confirmed media output", () => {
+  for (const input of [
+    null,
+    "image",
+    [],
+    [null, { role: "assistant", content: "Create an image" }],
+    [{ role: "user", content: [{ type: "image_url" }] }],
+  ]) {
+    assert.equal(lastPrompt(input), "");
+  }
+  assert.equal(compatible(undefined, [], "image", false), false);
+  assert.equal(compatible([], [], "video", false), false);
+  assert.equal(compatible(undefined, [], "text", false), true);
+  assert.deepEqual(outputSettings("video", "", {}), { modalities: ["video"] });
+  assert.deepEqual(outputSettings("image", "", undefined, {}), {
+    modalities: ["text", "image"],
+  });
+});
+
+test("media compatibility checks the format, source modality and all dimensions on the same target", () => {
+  const target = {
+    input_modalities: ["text", "image"],
+    output_modalities: ["text", "audio", "video", "image"],
+    web_search: true,
+    audio_formats: ["wav"],
+    image_references: true,
+    image_editing: true,
+    image_mask: true,
+    image_sizes: ["16x16"],
+    image_aspect_ratios: ["1:1"],
+    image_qualities: ["high"],
+    image_min_edge: 8,
+    image_max_pixels: 256,
+    video_aspect_ratios: ["16:9"],
+    video_durations: [5],
+  };
+  const picture = new File(["pixel"], "photo.PNG");
+  const note = new File(["hi"], "draft.md");
+  const clip = new File(["abc"], "voice.wav");
+  const image = (
+    overrides = {},
+    photo = { width: 8, height: 32 },
+    variant = {},
+  ) =>
+    compatible(
+      [{ ...target, ...variant }],
+      [picture],
+      "image",
+      true,
+      undefined,
+      { quality: "high", aspect_ratio: "1:1", ...overrides },
+      [photo],
+    );
+  assert.equal(image(), true);
+  assert.equal(image({ quality: "low" }), false);
+  assert.equal(image({ aspect_ratio: "3:2" }), false);
+  assert.equal(image({ action: "edit", mask: "alpha" }), true);
+  assert.equal(
+    image({ action: "edit", mask: "alpha" }, undefined, { image_mask: false }),
+    false,
+  );
+  assert.equal(image({}, undefined, { web_search: false }), false);
+  assert.equal(image({}, undefined, { image_references: false }), false);
+  assert.equal(image({}, { width: 9, height: 32 }), false);
+  assert.equal(image({}, { width: 7, height: 8 }), false);
+  assert.equal(compatible([target], [note], "wav", false), true);
+  assert.equal(compatible([target], [clip], "wav", false), false);
+  assert.equal(compatible([target], [], "mp3", false), false);
+  assert.equal(
+    compatible([target], [picture], "video", false, {
+      duration: 5,
+      aspect_ratio: "16:9",
+    }),
+    true,
+  );
+  assert.equal(
+    compatible([target], [], "video", false, { duration: 6 }),
+    false,
+  );
+  assert.equal(
+    compatible([target], [], "video", false, { aspect_ratio: "4:3" }),
+    false,
+  );
+  const inferred = {
+    ...target,
+    output_modalities: null,
+    input_modalities: null,
+  };
+  assert.equal(compatible([inferred], [clip], "text", false), true);
+  assert.equal(compatible([inferred], [clip], "video", false), false);
+});
+
+function browserGlobal(t, name, value) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, name);
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, name, original);
+    else delete globalThis[name];
+  });
+  globalThis[name] = value;
+}
+
+function installFileReader(t) {
+  const reader = { outcome: "success" };
+  browserGlobal(
+    t,
+    "FileReader",
+    class {
+      async readAsDataURL(blob) {
+        if (reader.outcome === "abort") return this.onabort();
+        if (reader.outcome === "error") return this.onerror();
+        const raw = Buffer.from(await blob.arrayBuffer());
+        this.result =
+          reader.outcome === "success"
+            ? "data:" + blob.type + ";base64," + raw.toString("base64")
+            : null;
+        this.onload();
+      }
+    },
+  );
+  return reader;
+}
+
+test("unreadable browser files fail with actionable errors and never send partial content", async (t) => {
+  const reader = installFileReader(t);
+  const jpeg = new File([Buffer.from("ffd8ff", "hex")], "draft.jpg", {
+    type: "image/jpeg",
+  });
+  const document = new File(["saved"], "notes.txt", { type: "text/plain" });
+  assert.deepEqual(await readFile(document), {
+    type: "file",
+    file: { filename: "notes.txt", file_data: "c2F2ZWQ=" },
+  });
+  for (const outcome of ["abort", "error"]) {
+    reader.outcome = outcome;
+    await assert.rejects(
+      readFile(document),
+      /Could not read notes\.txt\. Attach the file again/,
+    );
+    await assert.rejects(
+      loadPhoto(jpeg, false),
+      /Couldn’t read draft\.jpg\. Choose the image again/,
+    );
+  }
+  reader.outcome = "empty";
+  await assert.rejects(readFile(document), /Could not read notes\.txt$/);
+  await assert.rejects(loadPhoto(jpeg, false), /Couldn’t read draft\.jpg$/);
+});
+
+test("image size, mask format and filename restrictions are applied before opening a preview", async () => {
+  const oversized = Buffer.alloc(33);
+  oversized.write("89504e470d0a1a0a", "hex");
+  oversized.writeUInt32BE(8192, 16);
+  oversized.writeUInt32BE(4097, 20);
+  await assert.rejects(
+    loadPhoto(new File([oversized], "poster.png"), false),
+    /33,554,432 pixels/,
+  );
+  const rgb = Buffer.from(oversized);
+  rgb.writeUInt32BE(1, 16);
+  rgb[25] = 2;
+  await assert.rejects(
+    loadPhoto(new File([rgb], "mask.png"), true),
+    /alpha channel/,
+  );
+  const large =
+    "data:image/png;base64," +
+    Buffer.alloc(5 * 1024 ** 2 + 1).toString("base64");
+  await assert.rejects(savedPhoto("result.png", large), /exceeds 5 MiB/);
+  for (const name of [
+    "path/photo.png",
+    "bad\u200bname.png",
+    "a".repeat(117) + ".png",
+    " leading.png",
+  ]) {
+    await assert.rejects(
+      loadPhoto(new File([rgb], name), false),
+      /simple filename/,
+    );
+  }
+  for (const f of [
+    new File([], "empty.png"),
+    new File(["x"], "png"),
+    new File(["x"], "space.png "),
+    new File(["x"], "logo.png", { type: "image/jpeg" }),
+    new File(["x"], "logo.bmp"),
+  ]) {
+    await assert.rejects(loadPhoto(f, false), /Choose a still/);
+  }
+  const small = { width: 5, height: 6, file: new File([], "first.png") };
+  assert.match(
+    imageConflict([{ image_editing: true, image_max_pixels: 29 }], {
+      source: small,
+      references: [],
+    }),
+    /dimensions/,
+  );
+});
+
+test("only a final filename suffix identifies an upload format", () => {
+  for (const name of ["png", "pdf", "extensionless", "text."])
+    assert.equal(extension(new File(["x"], name)), "");
+  assert.equal(extension(new File(["x"], "alpha.v2.Mp3")), "mp3");
+});
+
+function decodedImage(t, width, height) {
+  installFileReader(t);
+  const bitmap = { width, height, damaged: false };
+  browserGlobal(t, "window", {
+    Image: class {
+      async decode() {
+        if (bitmap.damaged) throw new Error("Invalid image data");
+        this.naturalWidth = bitmap.width;
+        this.naturalHeight = bitmap.height;
+      }
+    },
+  });
+  return bitmap;
+}
+
+test("decoded dimensions are checked even when a JPEG has no readable size in its header", async (t) => {
+  const bitmap = decodedImage(t, 8192, 4096);
+  const file = new File([Buffer.from("ffd8ff", "hex")], "export.JPG", {
+    type: "image/jpeg",
+  });
+  const photo = await loadPhoto(file, false);
+  assert.equal(photo.file, file);
+  assert.deepEqual(orderedImages({ references: [photo] }), [photo]);
+  assert.equal(photo.url, "data:image/jpeg;base64,/9j/");
+  for (const [width, height] of [
+    [8192, 4097],
+    [0, 10],
+    [8, 0],
+  ]) {
+    Object.assign(bitmap, { width, height });
+    await assert.rejects(loadPhoto(file, false), /33,554,432 pixels/);
+  }
+  bitmap.damaged = true;
+  await assert.rejects(loadPhoto(file, false), /Couldn’t open export\.JPG/);
+});
+
+test("only fully transparent pixels qualify for masking, including at the bottom right of a large image", async (t) => {
+  const width = 2049,
+    height = 129;
+  decodedImage(t, width, height);
+  const png = Buffer.alloc(45);
+  png.write("89504e470d0a1a0a", "hex");
+  png.writeUInt32BE(13, 8);
+  png.write("IHDR", 12);
+  png.writeUInt32BE(width, 16);
+  png.writeUInt32BE(height, 20);
+  png[25] = 6;
+  png.write("IDAT", 37);
+  const file = new File([png], "edit.png");
+  // Stand in for canvas pixel reads beyond the small images decoded in Chromium.
+  const canvas = { getContext: () => null };
+  browserGlobal(t, "document", { createElement: () => canvas });
+  await assert.rejects(loadPhoto(file, true), /Couldn’t inspect this mask/);
+  let x, y;
+  let cornerAlpha = 1;
+  canvas.getContext = () => ({
+    clearRect() {},
+    drawImage(_source, left, top) {
+      x = left;
+      y = top;
+    },
+    getImageData(_left, _top, w, h) {
+      const data = new Uint8ClampedArray(4 * w * h).fill(255);
+      if (x + w === width && y + h === height)
+        data[data.length - 1] = cornerAlpha;
+      return { data };
+    },
+  });
+  await assert.rejects(loadPhoto(file, true), /fully transparent/);
+  cornerAlpha = 0;
+  const mask = await loadPhoto(file, true);
+  assert.equal(mask.width, width);
+  assert.equal(mask.height, height);
+  assert.equal(mask.file, file);
 });
