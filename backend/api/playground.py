@@ -574,17 +574,16 @@ def _install_history(
                 503, "Chat history is unavailable.", headers=PRIVATE
             ) from None
 
-    chat_errors: dict[int | str, dict[str, object]] = {
-        404: error_response("Conversation or turn not found."),
-        503: error_response("The conversation is unavailable."),
-    }
+    missing = error_response("Conversation or turn not found.")
+    unavailable = error_response("The conversation is unavailable.")
 
     @api.post(
         ROOT + "/chats/{chat_id}/turns/{turn_id}/cancel",
         operation_id="cancelPlaygroundTurn",
         status_code=204,
         responses={
-            **chat_errors,
+            404: missing,
+            503: unavailable,
             409: error_response("This turn is no longer active."),
         },
     )
@@ -599,7 +598,7 @@ def _install_history(
         ROOT + "/chats/{chat_id}",
         operation_id="getPlaygroundChat",
         response_model=store.ChatDetail,
-        responses=chat_errors,
+        responses={404: missing, 503: unavailable},
     )
     async def detail(
         request: Request,
