@@ -72,18 +72,27 @@ def quota_delay(caps: dict[str, int], report: dict[str, Any] | None) -> int | No
     delay = 0
     for window in report["windows"]:
         key = str(window.get("minutes"))
-        used = window.get("used_percent")
-        reset = window.get("resets_at")
-        if used is None or (reset is not None and reset <= now):
+        wait = _window_delay(window, caps.get(key, 100), now)
+        if wait is None:
             if key in caps:
                 delay = max(delay, 20)
             continue
         missing.discard(key)
-        if used >= caps.get(key, 100):
-            delay = max(delay, reset - now if reset else 20)
+        delay = max(delay, wait)
     if missing or report.get("ordinary_usage_allowed") is False:
         delay = max(delay, 20)
     return delay or None
+
+
+def _window_delay(window: dict[str, Any], cap: int, now: int) -> int | None:
+    """Return None for unknown usage, zero for capacity or a positive wait."""
+    used = window.get("used_percent")
+    reset = window.get("resets_at")
+    if used is None or (reset is not None and reset <= now):
+        return None
+    if used >= cap:
+        return reset - now if reset else 20
+    return 0
 
 
 class ModelMissing(Exception):
