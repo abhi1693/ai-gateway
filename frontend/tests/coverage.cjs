@@ -13,7 +13,9 @@ function attachMap(entry) {
   if (!match) return false;
   const file = path.join(directory, match[1]);
   entry.sourceMap = readMap(file);
-  return true;
+  // Turbopack emits import-only loaders without a single original source.
+  // A map with no sources would report the hashed loader URL as a source file.
+  return entry.sourceMap.sources.length > 0;
 }
 
 function readMap(file) {
@@ -39,6 +41,8 @@ async function writeReport(chunks, outputDir, sourceRoot = "src/") {
   await report.add(chunks);
   await report.generate();
   const lcov = fs.readFileSync(path.join(outputDir, "lcov.info"), "utf8");
+  if (/^SF:.*\/_next\/static\/chunks\//m.test(lcov))
+    throw new Error("A generated chunk has no source mapping");
   if (!lcov.includes("SF:frontend/src/"))
     throw new Error("Missing TypeScript coverage for " + outputDir);
 }

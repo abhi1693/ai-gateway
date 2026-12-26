@@ -97,6 +97,40 @@ test("an audio result without a script accepts local captions and shows readable
   await expect(page.locator("audio track")).toHaveCount(0);
 });
 
+test("disabling captions as the file loads clears the previous transcript", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Another result" }).click();
+  const input = page.getByLabel("Add captions (.vtt)");
+  const upload = (text) =>
+    input.setInputFiles({
+      name: "speech.vtt",
+      mimeType: "text/vtt",
+      buffer: Buffer.from(
+        "WEBVTT\n\n00:00:00.000 --> 00:00:00.500\n" + text + "\n\n",
+      ),
+    });
+  await upload("First track");
+  await page.getByText("Transcript", { exact: true }).click();
+  await expect(page.getByText("First track", { exact: true })).toBeVisible();
+  await page.locator("audio").evaluate((audio) => {
+    audio.addEventListener(
+      "load",
+      (event) => {
+        if (event.target instanceof HTMLTrackElement)
+          event.target.track.mode = "disabled";
+      },
+      true,
+    );
+  });
+  await upload("New track");
+  await expect
+    .poll(() => page.locator("audio track").evaluate((el) => el.track.mode))
+    .toBe("disabled");
+  await expect(page.getByText("Transcript", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("First track", { exact: true })).toHaveCount(0);
+});
+
 test("multiple images edit the selected file", async ({ page }) => {
   await page.getByRole("button", { name: "Edit image 2" }).click();
   await expect(page.getByRole("status")).toHaveText("ai-gateway-photos-2.png");

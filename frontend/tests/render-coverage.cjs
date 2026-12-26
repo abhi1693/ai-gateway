@@ -53,11 +53,15 @@ async function report(input) {
 async function build() {
   const input = fs.mkdtempSync(path.join(tmpdir(), "gateway-render-"));
   try {
-    execFileSync("npm", ["run", "build"], {
-      cwd: path.resolve(__dirname, ".."),
-      stdio: "inherit",
-      env: { ...process.env, NODE_V8_COVERAGE: input, BROWSER_COVERAGE: "1" },
-    });
+    execFileSync(
+      process.execPath,
+      [require.resolve("next/dist/bin/next"), "build"],
+      {
+        cwd: path.resolve(__dirname, ".."),
+        stdio: "inherit",
+        env: { ...process.env, NODE_V8_COVERAGE: input, BROWSER_COVERAGE: "1" },
+      },
+    );
     await report(input);
   } finally {
     fs.rmSync(input, { recursive: true, force: true });
