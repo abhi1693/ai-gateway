@@ -1,7 +1,12 @@
 const { test, expect } = require("./screen.cjs");
-const { models } = require("./catalog-data.ts");
+const { models, saved } = require("./catalog-data.ts");
 const { error } = require("./app-data.ts");
-const { configureAlias, primary, secondary } = require("./alias-data.ts");
+const {
+  configureAlias,
+  aliasReport,
+  primary,
+  secondary,
+} = require("./alias-data.ts");
 const { choose } = require("./combobox.cjs");
 
 const editor = "/aliases/route/edit";
@@ -576,3 +581,186 @@ test("a custom score explains the active priorities and zero-weight metrics", as
     await expect(weights).toContainText(metric);
   }
 });
+
+test("a removed fallback is explicit until replaced, and can be cleared to require measured models", async ({
+  page,
+  app,
+}) => {
+  await edit({ app, page }, { strategy: "fastest", fallback_model: "retired" });
+  const fallback = combo(page, "Fallback when no model has measurements");
+  await expect(fallback).toHaveValue("retired · Unavailable");
+  const attempts = [];
+  await page.route("**/api/workspace/aliases/route", (route) => {
+    attempts.push(route.request().postDataJSON().alias);
+    return route.fulfill({ status: 409, json: error("Routing changed") });
+  });
+  await app.button("Save alias").click();
+  await expect(
+    page.getByText("Choose an available fallback model or clear the fallback."),
+  ).toBeVisible();
+  expect(attempts).toHaveLength(0);
+  await choose(fallback, "astra");
+  await expect(fallback).toHaveValue("astra");
+  await choose(combo(page, "Failover policy"), "off");
+  await expect(combo(page, "Maximum provider attempts")).toHaveCount(0);
+  await app.button("Save alias").click();
+  await expect(app.error("Routing changed")).toBeVisible();
+  expect(attempts[0]).toMatchObject({
+    fallback_model: "astra",
+    failover_enabled: false,
+  });
+  await choose(fallback, "");
+  await expect(fallback).toHaveValue("None · require 24h measurements");
+  await choose(combo(page, "Failover policy"), "automatic");
+  await app.button("Save alias").click();
+  await expect.poll(() => attempts.length).toBe(2);
+  expect(attempts[1]).toMatchObject({
+    fallback_model: null,
+    failover_enabled: true,
+  });
+});
+
+test("answer retries only include selected validation failures", async ({
+  page,
+  app,
+}) => {
+  await edit(
+    { app, page },
+    {
+      validate_output: true,
+      max_attempts: 2,
+      escalate_on: ["empty_output", "incomplete_output"],
+    },
+  );
+  await app.button("Responses").click();
+  const empty = page.getByRole("checkbox", { name: "Empty answer" });
+  const schema = page.getByRole("checkbox", { name: "Schema mismatch" });
+  await empty.uncheck();
+  await schema.check();
+  await app.button("Routing").click();
+  await app.button("Responses").click();
+  await expect(empty).not.toBeChecked();
+  await expect(schema).toBeChecked();
+  await page.route("**/api/workspace/aliases/route", (route) =>
+    route.fulfill({ status: 409, json: error("New revision") }),
+  );
+  const pending = page.waitForRequest("**/api/workspace/aliases/route");
+  await app.button("Save alias").click();
+  await expect(app.error("New revision")).toBeVisible();
+  expect((await pending).postDataJSON().alias).toMatchObject({
+    max_attempts: 2,
+    escalate_on: ["incomplete_output", "schema_mismatch"],
+  });
+});
+
+async function inspect({ app, page }) {
+  configureAlias(app.data);
+  const report = aliasReport(
+    "route",
+    app.data.aliases.route,
+    "astra",
+    Math.floor(Date.now() / 1000),
+  );
+  await page.route("**/api/workspace/aliases/route/report*", (route) =>
+    route.fulfill({ json: report }),
+  );
+  await app.open("/aliases/route");
+  return report;
+}
+
+test("restoring a policy uses the current workspace revision and allows a retry after a conflict", async ({
+  page,
+  app,
+}) => {
+  const report = await inspect({ app, page });
+  const revisions = [];
+  await page.route("**/api/workspace/aliases/route", (route) => {
+    const data = route.request().postDataJSON();
+    revisions.push(data);
+    if (revisions.length === 1)
+      return route.fulfill({
+        status: 409,
+        json: error("Policy update in progress"),
+      });
+    app.data.aliases.route = data.alias;
+    return route.fulfill({ json: saved(++app.data.revision) });
+  });
+  await app.button("Versions").click();
+  await expect(app.button("Restore revision 4?")).toHaveCount(0);
+  await app.button("Restore revision 3?").click();
+  const confirm = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Restore" });
+  await confirm.click();
+  await expect(app.error("Policy update in progress")).toBeVisible();
+  const expected = {
+    revision: app.data.revision,
+    alias: report.versions[1].alias,
+  };
+  expect(revisions).toEqual([expected]);
+  await app.snapshot();
+  await confirm.click();
+  await expect(page.getByText("Alias version restored.")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Request policy" }),
+  ).toBeVisible();
+  expect(revisions).toEqual([expected, expected]);
+});
+
+test("execution history can sort completed and interrupted routes by final model", async ({
+  page,
+  app,
+}) => {
+  const report = await inspect({ page, app });
+  report.recent.push({
+    ...report.recent[0],
+    trace_id: "26".repeat(16),
+    model: null,
+    effort: null,
+    tokens: null,
+    accepted: null,
+    outcome: "cancelled",
+  });
+  await app.button("Activity").click();
+  const table = page.getByRole("table", { name: "executions" });
+  const rows = table.getByRole("row");
+  const header = table.getByRole("columnheader", { name: "Final model" });
+  await expect(rows).toHaveCount(3);
+  await header.getByRole("button").click();
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  await expect(rows.nth(1)).toContainText("astra");
+  await header.getByRole("button").click();
+  await expect(rows.nth(1)).toContainText(/cancelled/i);
+  await expect(rows.nth(1)).toContainText("—");
+});
+
+for (const search of [false, true]) {
+  test(
+    "the cache preview explains why " +
+      (search ? "live search" : "a classifier") +
+      " prevents response reuse",
+    async ({ page, app }) => {
+      const { config } = require("./cache-data.ts");
+      await page.route("**/api/workspace/caching", (route) =>
+        route.fulfill({ json: config() }),
+      );
+      await edit(
+        { page, app },
+        search
+          ? { web_search: "enable" }
+          : {
+              strategy: "intent",
+              decision: { connection: "main", model: "vendor/chat" },
+            },
+      );
+      await app.button("Caching").click();
+      await expect(
+        page.getByText(
+          search
+            ? "Live search skips response reuse and provider prompt hints."
+            : "Requests using a classifier or evaluator skip response reuse.",
+        ),
+      ).toBeVisible();
+    },
+  );
+}

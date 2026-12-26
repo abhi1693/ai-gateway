@@ -1,3 +1,4 @@
+const { aliasReport } = require("./alias-data.ts");
 const { choose: pickOption } = require("./combobox.cjs");
 // Run against the static Next export. All browser requests are answered in memory.
 const monitoring = require("./monitoring.cjs");
@@ -566,72 +567,8 @@ async function capture(browser, width, height) {
       s === "/api/workspace/aliases/studio/report" &&
       req.method() === "GET"
     ) {
-      const metrics = {
-        requests: 10,
-        completed: 9,
-        retries: 1,
-        recovered: 1,
-        timed_out: 1,
-        cancelled: 0,
-        checked: 9,
-        invalid: 1,
-        unchecked: 0,
-        rated: 7,
-        accepted: 6,
-        p50_ms: 144,
-        p95_ms: 630,
-        p99_ms: 709,
-        p95_router_ms: 20,
-        decision_hits: 2,
-        unknown_usage: 0,
-        tokens: 810,
-        cached_input_tokens: 180,
-        reasoning_tokens: 60,
-        classifier_tokens: 44,
-        evaluator_tokens: 0,
-        web_operations: 3,
-        searches: 2,
-        usage_estimate_usd: null,
-        tokens_per_accepted: null,
-        usd_per_accepted: null,
-      };
       return r.fulfill({
-        json: {
-          policy_id: "c19ca9a0",
-          days: 7,
-          truncated: false,
-          metrics,
-          models: { [id]: metrics },
-          versions: [
-            {
-              revision: 4,
-              policy_id: "c19ca9a0",
-              created: now,
-              alias: data.aliases.studio,
-            },
-            {
-              revision: 3,
-              policy_id: "e31bd430",
-              created: now - 60,
-              alias: { strategy: "balanced", targets: [{ alias: "openai" }] },
-            },
-          ],
-          recent: [
-            {
-              trace_id: "0123456789abcdef0123456789abcdef",
-              created: now,
-              policy_id: "c19ca9a0",
-              outcome: "completed",
-              model: id,
-              effort: "high",
-              latency_ms: 170,
-              tokens: 81,
-              attempts: 1,
-              accepted: true,
-            },
-          ],
-          recommendations: [],
-        },
+        json: aliasReport("studio", data.aliases.studio, id, now),
       });
     }
     if (
