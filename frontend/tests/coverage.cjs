@@ -12,11 +12,35 @@ function attachMap(entry) {
   const match = /sourceMappingURL=([\w.-]+\.js\.map)\s*$/.exec(entry.source);
   if (!match) return false;
   const file = path.join(directory, match[1]);
-  const { AnyMap, encodedMap } = require("@jridgewell/trace-mapping");
-  entry.sourceMap = encodedMap(
-    AnyMap(JSON.parse(fs.readFileSync(file, "utf8"))),
-  );
+  entry.sourceMap = readMap(file);
   return true;
+}
+
+function readMap(file) {
+  const { AnyMap, encodedMap } = require("@jridgewell/trace-mapping");
+  return encodedMap(AnyMap(JSON.parse(fs.readFileSync(file, "utf8"))));
+}
+
+async function writeReport(chunks, outputDir, sourceRoot = "src/") {
+  const { CoverageReport } = require("monocart-coverage-reports");
+  const report = new CoverageReport({
+    outputDir,
+    reports: [["lcovonly", { projectRoot: path.dirname(root) }]],
+    sourcePath: (file) =>
+      file.includes("node_modules")
+        ? file
+        : decodeURIComponent(file).replace(/^.*?\/src\//, "src/"),
+    sourceFilter: (file) =>
+      file.startsWith(sourceRoot) &&
+      /\.tsx?$/.test(file) &&
+      file !== "src/lib/api/generated.ts" &&
+      fs.existsSync(path.join(root, file)),
+  });
+  await report.add(chunks);
+  await report.generate();
+  const lcov = fs.readFileSync(path.join(outputDir, "lcov.info"), "utf8");
+  if (!lcov.includes("SF:frontend/src/"))
+    throw new Error("Missing TypeScript coverage for " + outputDir);
 }
 
 module.exports = async function collectCoverage(page, name) {
@@ -48,25 +72,10 @@ module.exports = async function collectCoverage(page, name) {
     const chunks = Array.from(scripts.values(), (entries) =>
       mergeScriptCovs(entries),
     ).filter(attachMap);
-    const { CoverageReport } = require("monocart-coverage-reports");
-    const outputDir = path.join(directory, name);
-    const report = new CoverageReport({
-      outputDir,
-      reports: [["lcovonly", { projectRoot: path.dirname(root) }]],
-      sourcePath: (file) =>
-        file.includes("node_modules")
-          ? file
-          : file.replace(/^.*?\/src\//, "src/"),
-      sourceFilter: (file) =>
-        file.startsWith("src/") &&
-        /\.tsx?$/.test(file) &&
-        fs.existsSync(path.join(root, file)),
-    });
-    await report.add(chunks);
-    await report.generate();
-    const lcov = fs.readFileSync(path.join(outputDir, "lcov.info"), "utf8");
-    if (!lcov.includes("SF:frontend/src/"))
-      throw new Error("Missing TypeScript coverage for " + name);
+    await writeReport(chunks, path.join(directory, name));
   }
   return { snapshot, finish };
 };
+
+module.exports.readMap = readMap;
+module.exports.writeReport = writeReport;

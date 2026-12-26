@@ -37,7 +37,7 @@ jobs:
       test-results-name: backend-shard-${{ matrix.shard }}-${{ github.run_attempt }}
 
   backend-reports:
-    needs: backend
+    needs: [backend, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -57,6 +57,12 @@ jobs:
           pattern: backend-shard-*-${{ github.run_attempt }}
           path: reports
           merge-multiple: true
+      - name: Download browser integration coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: browser-shard-*-${{ github.run_attempt }}
+          path: reports
+          merge-multiple: true
       - name: Combine backend coverage
         run: |
           set -euo pipefail
@@ -64,6 +70,8 @@ jobs:
             test -s "reports/backend-shard-$shard.xml"
             test -s "reports/coverage-shard-$shard"
             cp "reports/coverage-shard-$shard" ".coverage.shard-$shard"
+            test -s "reports/coverage-browser-$shard"
+            cp "reports/coverage-browser-$shard" ".coverage.browser-$shard"
           done
           COVERAGE_FILE=.coverage.dev-watch \
             uv run --project backend --locked --no-build coverage run \
@@ -149,15 +157,12 @@ jobs:
             WORKSPACE_ARTIFACTS="$PWD/frontend/diagnostics" \
             npm --prefix frontend run test:workspace -- \
               --shard=${{ matrix.shard }}/3 --workers=1 2>&1 | tee frontend/diagnostics/workspace.log
-          # One journey records coverage, and its shard depends on the test order.
-          if [[ -f frontend/diagnostics/coverage/workspace/lcov.info ]]; then
-            cp frontend/diagnostics/coverage/workspace/lcov.info frontend/workspace.info
-          fi
+          cat frontend/diagnostics/coverage/*/lcov.info > "frontend/workspace-${{ matrix.shard }}.info"
+          test -s "frontend/workspace-${{ matrix.shard }}.info"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: hashFiles('frontend/workspace.info') != ''
         with:
-          name: workspace-coverage
-          path: frontend/workspace.info
+          name: workspace-coverage-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: frontend/workspace-${{ matrix.shard }}.info
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()
@@ -239,6 +244,7 @@ jobs:
           path: |
             reports/browser-shard-${{ matrix.shard }}.xml
             reports/browser-shard-${{ matrix.shard }}.info
+            reports/coverage-browser-${{ matrix.shard }}
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()
@@ -294,7 +300,8 @@ jobs:
       - name: Download workspace coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: workspace-coverage
+          pattern: workspace-coverage-*-${{ github.run_attempt }}
+          merge-multiple: true
           path: reports
       - name: Download browser shard reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333

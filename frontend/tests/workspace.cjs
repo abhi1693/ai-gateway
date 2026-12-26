@@ -389,10 +389,7 @@ async function capture(browser, width, height) {
   const p = await ctx.newPage(),
     errors = [],
     shots = [];
-  const coverage =
-    width === 1915
-      ? await require("./coverage.cjs")(p, "workspace")
-      : undefined;
+  const coverage = await require("./coverage.cjs")(p, "workspace-" + width);
   const folder = path.join(dest, String(width));
   fs.mkdirSync(folder, { recursive: true });
   await p.clock.setFixedTime(new Date(now * 1000));

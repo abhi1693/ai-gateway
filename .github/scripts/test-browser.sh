@@ -16,6 +16,9 @@ if [[ -n $shard ]]; then
   report="reports/browser-shard-$shard.xml"
   coverage_report="reports/browser-shard-$shard.info"
 fi
-uv run --project backend --locked --no-build pytest "${pytest_args[@]}" \
+export COVERAGE_FILE="$PWD/reports/coverage-browser-${shard:-all}"
+uv run --project backend --locked --no-build coverage run \
+  --source=backend,scripts --omit='*/backend/tests/*,*/backend/migrations/*,*/backend/.venv/*' \
+  -m pytest "${pytest_args[@]}" \
   "--junitxml=$report" --junitprefix=backend 2>&1 | tee "$BROWSER_ARTIFACTS/pytest.log"
 cat "$BROWSER_COVERAGE"/*/lcov.info > "$coverage_report"

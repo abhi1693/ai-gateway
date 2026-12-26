@@ -1,22 +1,8 @@
-const path = require("node:path");
-const { build } = require("esbuild");
-const { expect, test } = require("@playwright/test");
+const { expect, componentTest } = require("./component.cjs");
 
-let script;
-test.beforeAll(async () => {
-  const result = await build({
-    entryPoints: [path.join(__dirname, "table-fixture.tsx")],
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  script = result.outputFiles[0].text;
-});
+const test = componentTest("table-fixture.tsx");
 
 async function open(page, label) {
-  await page.setContent('<div id="root"></div>');
-  await page.addScriptTag({ content: script });
   const region = page.getByRole("region", { name: label, exact: true });
   const names = () => region.locator("tbody td:first-child").allTextContents();
   return { region, names };
