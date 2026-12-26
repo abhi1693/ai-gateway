@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
+import { draftRows } from "@/ui/draft-rows";
 import { Button, Icon, Textarea } from "@/ui/atoms";
 import { IconButton, Select } from "@/ui/molecules";
 import { line, type Line, type Role } from "@/features/playground/model";
@@ -11,6 +12,7 @@ export function Messages({
   focus,
   busy,
 }: Readonly<MessagesProps>) {
+  const [parts] = useState(draftRows);
   const [role, setRole] = useState<Role>("system");
   const [active, setActive] = useState(focus);
   useEffect(() => setActive(focus), [focus]);
@@ -92,7 +94,7 @@ export function Messages({
             onChange={(e) => edit(m, { text: e.target.value, partial: false })}
           />
           {m.parts?.map((p, j) => (
-            <small key={j}>
+            <small key={parts.key(p)}>
               {p.file?.filename || p.type}
               <IconButton
                 label={"Remove " + (p.file?.filename || p.type)}
