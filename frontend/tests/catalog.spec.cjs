@@ -1,5 +1,11 @@
 const { test, expect } = require("./screen.cjs");
-const { catalog, inventory, local } = require("./catalog-data.ts");
+const {
+  catalog,
+  inventory,
+  local,
+  models,
+  accountInventory,
+} = require("./catalog-data.ts");
 const { choose } = require("./combobox.cjs");
 const { oauthAccount } = require("./app-data.ts");
 
@@ -298,10 +304,7 @@ test("a published listing with no workspace inventory offers account setup", asy
   ).toBeVisible();
 });
 
-test("self-hosted provider links distinguish connected and missing workspace accounts", async ({
-  page,
-  app,
-}) => {
+function connectLocal(app) {
   app.data.provider_catalog.push({
     id: "ollama",
     name: "Ollama",
@@ -318,6 +321,13 @@ test("self-hosted provider links distinguish connected and missing workspace acc
     base_url: "https://lab.invalid",
     concurrency: 4,
   };
+}
+
+test("self-hosted provider links distinguish connected and missing workspace accounts", async ({
+  page,
+  app,
+}) => {
+  connectLocal(app);
   await page.route("**/api/workspace/models?*", (route) =>
     route.fulfill({
       json: [{ source: "provider/lab", models: { Local: "available" } }],
@@ -461,4 +471,81 @@ test("workspace image filters respect operation and input permissions", async ({
   await app.button("Filters").click();
   await filter(page, "Input", "image");
   await expect(result(page, "Dialog")).toHaveCount(0);
+});
+
+test("a published model on a disabled provider never offers a connection link", async ({
+  app,
+  page,
+}) => {
+  app.data.provider_catalog = app.data.provider_catalog.filter(
+    (provider) => provider.id !== "openai",
+  );
+  delete app.data.providers.main;
+  await app.open("/models/catalog/vector");
+  await expect(page.getByText("This provider is disabled.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Manage accounts" })).toHaveCount(
+    0,
+  );
+});
+
+test("an empty Ollama account explains that a model has to be installed", async ({
+  page,
+  app,
+}) => {
+  connectLocal(app);
+  await page.route("**/api/workspace/models?*", (route) =>
+    route.fulfill({ json: accountInventory("lab") }),
+  );
+  await app.open("/providers/ollama");
+  await expect(
+    page.getByText(
+      /No models reported by lab\. Install a model on the Ollama server first\./,
+    ),
+  ).toBeVisible();
+});
+
+test("a catalog refresh failure identifies stale models and a later success restores the list", async ({
+  page,
+  app,
+}) => {
+  await page.clock.install();
+  app.data.providers.main = {
+    ...oauthAccount("openai"),
+    has_key: true,
+    oauth: null,
+  };
+  let refresh = 0;
+  await page.route("**/api/workspace/models?*", (route) => {
+    if (++refresh === 2) return route.fulfill({ status: 503, body: "" });
+    return route.fulfill({
+      json: refresh > 2 ? accountInventory("main", ["new-model"]) : models(),
+    });
+  });
+  await app.open("/providers/connections/provider-main");
+  const model = page.getByRole("link", { name: "vendor/chat", exact: true });
+  await expect(model).toBeVisible();
+  await page.clock.fastForward(301000);
+  await expect(app.error(/Showing the last model list/)).toBeVisible();
+  await expect(model).toBeVisible();
+  await page.clock.fastForward(301000);
+  await expect(
+    page.getByRole("link", { name: "new-model", exact: true }),
+  ).toBeVisible();
+  await expect(model).toHaveCount(0);
+});
+
+test("provider sorting puts connected accounts first and treats disabled providers as empty", async ({
+  app,
+  page,
+}) => {
+  await app.open("/providers");
+  const table = page.getByRole("table", { name: "providers" });
+  await expect(result(page, "OpenAI")).toContainText("1 connected");
+  const header = table.getByRole("columnheader", { name: "Workspace" });
+  await header.getByRole("button").click();
+  await expect(header).toHaveAttribute("aria-sort", "descending");
+  await expect(table.getByRole("row").nth(1)).toContainText("OpenAI");
+  await header.getByRole("button").click();
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  await expect(table.getByRole("row").last()).toContainText("OpenAI");
 });

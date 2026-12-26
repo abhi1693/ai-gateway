@@ -5,8 +5,8 @@ const {
   oauthAccount,
   error,
   decisionProvider,
-  revision,
 } = require("./app-data.ts");
+const { saved } = require("./catalog-data.ts");
 const base = "/providers/connections";
 const usage = "**/providers/personal/usage";
 
@@ -226,7 +226,7 @@ test("a managed provider saves only explicit feature overrides and retains recov
       circuit_breaker: body.circuit_breaker,
     };
     app.data.revision++;
-    return route.fulfill({ json: revision(app.data.revision) });
+    return route.fulfill({ json: saved(app.data.revision) });
   });
   await app.open(base + "/codex-shared/edit");
   const feature = (name) => page.getByRole("combobox", { name, exact: true });

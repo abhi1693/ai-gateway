@@ -8,7 +8,6 @@ import type {
   Authorization,
   Challenge,
   ErrorDetail,
-  Revision,
   OpenRouterAuthorization,
   Progress,
   ProviderChoice,
@@ -304,7 +303,3 @@ export const decisionProvider: ProviderInfo = {
   concurrency: 8,
   video_generation: null,
 };
-
-export function revision(value: number): Revision {
-  return { revision: value };
-}

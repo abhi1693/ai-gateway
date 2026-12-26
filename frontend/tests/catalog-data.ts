@@ -384,3 +384,15 @@ export function models(overrides: Overrides = {}): Catalog[] {
     },
   ];
 }
+
+export function accountInventory(
+  name: string,
+  names: string[] = [],
+): Catalog[] {
+  return [
+    {
+      source: "provider/" + name,
+      models: Object.fromEntries(names.map((id) => [id, "available"])),
+    },
+  ];
+}
