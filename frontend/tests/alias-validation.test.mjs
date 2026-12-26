@@ -28,6 +28,9 @@ const {
   targetLabel,
 } = await import("../src/features/aliases/graph.ts");
 const { failoverMode } = await import("../src/features/aliases/policy.ts");
+const { incomplete, strategyDescription } =
+  await import("../src/features/aliases/strategies.ts");
+const { policyFacts } = await import("../src/features/aliases/policy-facts.ts");
 hooks.deregister();
 
 const primary = { connection: "main", model: "fast" };
@@ -464,4 +467,161 @@ test("alias summaries distinguish catalog pins, rollout roles and visibility", (
   assert.equal(role("failover", 2), "Fallback 2");
   assert.equal(role("failover", 0), "Primary");
   assert.equal(share(pair, primary, false), "50%");
+});
+
+test("rotating catalogs require an account and default each available target to an equal weight", () => {
+  const pool = { connection: "main", catalog: true };
+  assert.equal(incomplete("round_robin", { catalog: true }), true);
+  assert.equal(incomplete("failover", pool), true);
+  assert.equal(incomplete("weighted_round_robin", pool), false);
+  const draft = prepare({
+    strategy: "weighted_round_robin",
+    targets: [pool, backup],
+  });
+  assert.deepEqual(
+    draft.targets.map((t) => t.weight),
+    [1, 1],
+  );
+  assert.match(strategyDescription(draft.strategy), /proportion/);
+  assert.deepEqual(modelsFor([pool], {}, []), []);
+  const cache = { prompt: { policy: "off" } };
+  assert.equal(settingCounts({ ...draft, cache }, [], null).caching, 1);
+});
+
+test("an unstarted rollout has no candidate traffic and the default search provider is explicit", () => {
+  const facts = Object.fromEntries(
+    policyFacts(
+      { strategy: "canary", targets: pair, output_schema: { type: "object" } },
+      true,
+    ),
+  );
+  assert.equal(facts["Candidate traffic"], "0%");
+  assert.equal(facts["Search provider"], "Gateway default");
+  assert.equal(facts.Validation, "Saved schema");
+  assert.equal(facts.Failover, "Automatic · 3 attempts");
+});
+
+test("a single direct route has no failover or search-provider options until configured", () => {
+  const direct = { targets: [primary] };
+  const options = Object.fromEntries(policyFacts(direct, false));
+  assert.equal(options.Failover, undefined);
+  assert.equal(options["Search provider"], undefined);
+  assert.equal(options.Validation, "Off");
+  const ranked = prepare({ strategy: "custom", targets: pair });
+  const details = Object.fromEntries(policyFacts(ranked, false));
+  assert.match(details.Weights, /quality 30%/);
+  assert.equal(details["Session affinity"], "On");
+  const nested = Object.fromEntries(
+    policyFacts(
+      { targets: [{ alias: "other" }], failover_enabled: false },
+      false,
+    ),
+  );
+  assert.equal(nested.Failover, "Off");
+  const classified = Object.fromEntries(
+    policyFacts({ strategy: "intent", targets: pair, decision }, false),
+  );
+  assert.equal(classified["Decision cache"], "Off");
+});
+
+test("an explicit reasoning level survives alongside native search, but blocked reasoning takes priority", () => {
+  const ranked = {
+    strategy: "fastest",
+    targets: pair,
+    reasoning_effort: "low",
+    fallback_model: "deep",
+    prefer_subscriptions: true,
+  };
+  const native = Object.fromEntries(
+    policyFacts({ ...ranked, search_provider: "provider" }, true),
+  );
+  assert.equal(native["Reasoning effort"], "low");
+  assert.equal(native["Fallback model"], "deep");
+  assert.equal(native.Subscriptions, "Preferred");
+  assert.equal(native["Search provider"], "Provider only");
+  const blocked = Object.fromEntries(
+    policyFacts(
+      {
+        targets: [primary],
+        allow_reasoning: false,
+        streaming: false,
+        web_search: "deny",
+        structured_output: "deny",
+      },
+      true,
+    ),
+  );
+  for (const permission of [
+    "Reasoning effort",
+    "Streaming",
+    "Web search",
+    "Structured output",
+  ])
+    assert.equal(blocked[permission], "Blocked");
+  assert.equal(blocked["Search provider"], undefined);
+});
+
+test("a required separate search query, answer checks, and retry limits are visible together", () => {
+  const draft = {
+    targets: pair,
+    strategy: "intent",
+    decision,
+    decision_cache_seconds: 60,
+    routine_tiebreak: "deep",
+    search_provider: "searxng",
+    web_search: "enable",
+    structured_output: "require",
+    require_search: true,
+    require_search_query: true,
+    checks: [{ operator: "exists", path: "/source" }],
+    output_schema: { type: "object" },
+    send_schema: true,
+    evaluator,
+    validate_output: true,
+    max_attempts: 3,
+    failover_attempts: 1,
+    session_affinity: false,
+    task_rules: { review: ["deep", "fast"] },
+  };
+  const policy = Object.fromEntries(policyFacts(draft, true));
+  assert.equal(policy["Session affinity"], "Off");
+  assert.equal(policy.Failover, "Custom · 1 attempt");
+  assert.equal(policy["Decision cache"], "60 seconds");
+  assert.equal(policy["Routine tie preference"], "deep");
+  assert.equal(policy["Task · review"], "deep → fast");
+  assert.equal(policy["Web search"], "Always on");
+  assert.equal(policy["Search query"], "Separate query required");
+  assert.equal(policy["Structured output"], "Required");
+  assert.match(
+    policy.Validation,
+    /Check output.*Require search.*Generate with saved schema.*1 field checks.*Evaluator · fast.*3 attempts/,
+  );
+  const optional = Object.fromEntries(
+    policyFacts({ ...draft, require_search_query: false }, true),
+  );
+  assert.equal(optional["Search query"], "Latest message by default");
+});
+
+test("the policy distinguishes request budgets from candidate filters and keeps zero web operations visible", () => {
+  const draft = {
+    strategy: "balanced",
+    targets: [{ connection: "main", catalog: true }],
+    max_searches: 0,
+    max_web_operations: 0,
+    max_latency_ms: 500,
+    deadline_ms: 2000,
+    max_calls: 4,
+    max_tokens_per_call: 1024,
+    max_total_tokens: 2048,
+    max_output_tokens: 500,
+    concurrency: 2,
+    quota_reserve_pct: 10,
+    strict_limits: true,
+  };
+  const facts = Object.fromEntries(policyFacts(draft, false));
+  assert.equal(facts["Max mean latency (ms)"], 500);
+  assert.equal(
+    facts["Request limits"],
+    "2000 ms · 4 calls · 1024 tokens per call · 0 searches · 2048 reported tokens · 500 output tokens · 0 web operations · 10% reserve · 2 in flight · Strict limits",
+  );
 });
