@@ -263,7 +263,6 @@ class Meter:
     circuit_key: tuple[str, str, str]
     persisted_intent: bool
     cost_id: str
-    cost_denial: "Blocked | None"
 
     def __init__(
         self,
@@ -273,6 +272,7 @@ class Meter:
         *,
         claim: "Claim | None" = None,
     ) -> None:
+        self.cost_denial: Blocked | None = None
         self.claim = claim
         self.owner = token.owner
         self.identity = token.issued_to

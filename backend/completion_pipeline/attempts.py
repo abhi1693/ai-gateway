@@ -156,8 +156,7 @@ class CompletionPipeline:
         outgoing: "Payload",
     ) -> str | None:
         await run.apply_branch(self.dispatch.cfg, root, choice, outgoing)
-        alias = run.alias
-        assert alias is not None
+        alias = execution.require_alias(run.alias)
         execution.select_deadline(request.scope, alias)
         if error := run.branch_budget_error(choice, outgoing):
             return error
@@ -188,14 +187,14 @@ class CompletionPipeline:
         stack: AsyncExitStack,
     ) -> Response | None:
         """Return the final response, or None when the evaluator vetoes the answer."""
-        assert run.alias is not None
-        if run.alias.evaluator:
+        alias = execution.require_alias(run.alias)
+        if alias.evaluator:
             if violation := run.budget_error(calls_needed=1):
                 return failure(429, violation)
             start = time.monotonic()
             try:
                 approved = await request.scope["review"](
-                    run.alias.evaluator, run.messages, result, run
+                    alias.evaluator, run.messages, result, run
                 )
             finally:
                 run.phase("evaluation", start)
@@ -236,9 +235,8 @@ class CompletionPipeline:
             run,
             dimensions=request.scope.get("image_dimensions", ()),
         )
-        if choice is None:
+        if not isinstance(choice, routing.Candidate):
             return None if retry else failure(503, "no_eligible_model")
-        assert not isinstance(choice, list)
         outgoing = {**data, "model": choice.model}
         if error := await self.prepare_attempt(
             request, run, root, choice, meter, outgoing
@@ -256,8 +254,7 @@ class CompletionPipeline:
         run: "Execution",
         stack: "AsyncExitStack",
     ) -> "Response":
-        root = run.alias
-        assert root is not None
+        root = execution.require_alias(run.alias)
         run.alias_limits = {data["model"]: root.concurrency} if root.concurrency else {}
 
         dispatch = partial(
@@ -292,6 +289,26 @@ class CompletionPipeline:
             last_failure = outcome.failure
         return last_failure or failure(502, "output_validation_failed")
 
+    @staticmethod
+    async def _validate_buffered(
+        run: "Execution",
+        response: Response,
+        choice: "Candidate",
+        data: "Payload",
+        alias: "Alias",
+    ) -> "tuple[Payload, str | None]":
+        result = await unpack(response)
+        if run.native and run.verify:
+            result = await compute(validation_view, result, choice.model)
+        error = await run.validate_answer(result)
+        if error:
+            run.meter.observation.success = False
+        elif not alias.evaluator and not data.get("stream"):
+            # The last check has passed. Settle the accepted answer, usage
+            # and project lease together, as for an unbuffered response.
+            run.status = response.status_code
+        return result, error
+
     async def run_attempt(
         self,
         request: "Request",
@@ -305,8 +322,7 @@ class CompletionPipeline:
         recovering: bool,
     ) -> Response | _Retry:
         meter = run.meter
-        alias = run.alias
-        assert alias is not None
+        alias = execution.require_alias(run.alias)
         attempt = run.report["attempts"][-1]
         async with AsyncExitStack() as attempt_stack:
             response = await dispatch(outgoing, choice.connection, attempt_stack)
@@ -334,16 +350,9 @@ class CompletionPipeline:
                 or "_rerank" in data
             ):
                 return response
-            result = await unpack(response)
-            if run.native and run.verify:
-                result = await compute(validation_view, result, choice.model)
-            error = await run.validate_answer(result)
-            if error:
-                meter.observation.success = False
-            elif not alias.evaluator and not data.get("stream"):
-                # The last check has passed. Settle the accepted answer, usage
-                # and project lease together, as for an unbuffered response.
-                run.status = response.status_code
+            result, error = await self._validate_buffered(
+                run, response, choice, data, alias
+            )
         # Release the answer slot and settle token usage before the independent
         # evaluator starts. Evaluators can only veto, never choose a provider.
         if not error:
