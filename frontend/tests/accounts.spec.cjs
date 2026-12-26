@@ -1,5 +1,5 @@
 const { test, expect } = require("./screen.cjs");
-const { signedIn, error } = require("./app-data.ts");
+const { signedIn, signedOut, registration, error } = require("./app-data.ts");
 
 async function chooseAccount(app) {
   Object.assign(app.identity, signedIn());
@@ -86,7 +86,7 @@ test("registration after adding an unknown sign-in requires an explicit choice",
   await page.route("**/auth/accounts/add", (route) => {
     expect(route.request().postDataJSON()).toEqual({ create_account: true });
     return route.fulfill({
-      json: { redirect: "https://router.invalid/register" },
+      json: registration("https://router.invalid/register"),
     });
   });
   await page.route("**/register", (route) =>
@@ -133,4 +133,151 @@ test("signing out another identity returns to the current workspace list", async
   await app.button("Switch account").click();
   await expect(app.button("Switch to Studio")).toHaveCount(0);
   await expect(app.button("Rename River")).toBeVisible();
+});
+
+const home = "https://router.invalid/";
+
+test("a cancelled sign-in permits another attempt without creating an account", async ({
+  app,
+  page,
+}) => {
+  const session = signedOut();
+  await page.route("**/auth/accounts", (route) =>
+    route.fulfill({ json: session }),
+  );
+  await page.route("**/auth/accounts/add", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ create_account: false });
+    expect(route.request().headers()["x-csrf-token"]).toBe(session.csrf_token);
+    return route.fulfill({ json: registration(home + "sign-in") });
+  });
+  await page.route("**/sign-in", (route) => route.fulfill({ status: 204 }));
+  await page.goto(home + "?account=cancelled");
+  await expect(
+    page.getByText("Sign-in cancelled. Your accounts are unchanged."),
+  ).toBeVisible();
+  const add = app.button("Add account");
+  const handoff = page.waitForResponse(home + "sign-in");
+  await add.click();
+  expect((await handoff).request().isNavigationRequest()).toBe(true);
+  await expect(add).toBeEnabled();
+  await expect(
+    page.getByRole("heading", { name: "Choose an account" }),
+  ).toBeVisible();
+});
+
+test("registration retries after an unavailable server and opens the identity provider", async ({
+  app,
+  page,
+}) => {
+  await page.route("**/auth/accounts", (route) =>
+    route.fulfill({ status: 401, json: error("Sign in required") }),
+  );
+  await page.route("**/auth/register", (route) =>
+    route.fulfill({ json: registration(home + "join") }),
+  );
+  await page.route(
+    "**/auth/register",
+    (route) => route.fulfill({ status: 503, json: error("Unavailable") }),
+    { times: 1 },
+  );
+  await page.route("**/join", (route) => route.fulfill({ status: 204 }));
+  await page.goto(home + "?registration=required");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "No account found.",
+  );
+  await app.button("Create account").click();
+  await expect(app.error("Registration could not start.")).toBeVisible();
+  const redirected = page.waitForRequest(home + "join");
+  await app.button("Create account").click();
+  expect((await redirected).isNavigationRequest()).toBe(true);
+  await expect(app.button("Opening registration…")).toBeDisabled();
+});
+
+test("a rejected choice leaves the other signed-in accounts available", async ({
+  app,
+  page,
+}) => {
+  const session = signedOut();
+  await page.route("**/auth/accounts", (route) =>
+    route.fulfill({ json: session }),
+  );
+  await page.route("**/auth/accounts/switch", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      account_id: session.accounts[0].id,
+    });
+    return route.fulfill({
+      status: 422,
+      json: error("This account is no longer available."),
+    });
+  });
+  await page.goto(home + "?account=registration-required");
+  await expect(page.getByText("This sign-in isn’t registered.")).toBeVisible();
+  await page.getByRole("button", { name: /River/ }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "This account is no longer available.",
+  );
+  await expect(page.getByRole("button", { name: /Studio/ })).toBeEnabled();
+  await expect(page).toHaveURL(home + "?account=registration-required");
+});
+
+test("renames in another tab refresh labels while sign-out returns to the account picker", async ({
+  app,
+  page,
+}) => {
+  await chooseAccount(app);
+  await expect(app.button("Switch to Studio")).toBeVisible();
+  const peer = await page.context().newPage();
+  await peer.route(home + "peer", (route) =>
+    route.fulfill({ body: "Signed in", contentType: "text/html" }),
+  );
+  try {
+    await peer.goto(home + "peer");
+    const broadcast = (kind) =>
+      peer.evaluate((data) => {
+        const channel = new BroadcastChannel("ai-gateway-session");
+        channel.postMessage(data);
+        channel.close();
+      }, kind);
+    app.identity.accounts[1].label = "Second";
+    await broadcast("label");
+    await expect(app.button("Switch to Second")).toBeVisible();
+    await expect(page).toHaveURL(/\/account\/workspaces$/);
+    await page.route("**/auth/accounts", (route) =>
+      route.fulfill({ json: signedOut() }),
+    );
+    await app.snapshot();
+    await broadcast("changed");
+    await expect(page).toHaveURL(home);
+    await expect(
+      page.getByRole("heading", { name: "Choose an account" }),
+    ).toBeVisible();
+  } finally {
+    await peer.close();
+  }
+});
+
+test("removing the active account leaves other sign-ins for explicit selection", async ({
+  app,
+  page,
+}) => {
+  const remaining = signedOut();
+  remaining.accounts.shift();
+  await chooseAccount(app);
+  await page.route("**/auth/accounts", (route) =>
+    route.fulfill({ json: remaining }),
+  );
+  await page.route("**/auth/accounts/remove", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      account_id: app.identity.active_account,
+    });
+    return route.fulfill({ status: 204 });
+  });
+  await app.snapshot();
+  await app.button("Sign out of River").click();
+  await expect(page).toHaveURL(home);
+  await expect(
+    page.getByRole("heading", { name: "Choose an account" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /Studio/ })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /River/ })).toHaveCount(0);
 });

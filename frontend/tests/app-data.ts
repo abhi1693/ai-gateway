@@ -1,5 +1,7 @@
 import type {
   AccountInfo,
+  BrowserAccounts,
+  Registration,
   ModelRegistry,
   CostReport,
   CostControls,
@@ -154,6 +156,18 @@ export function signedIn(): AccountInfo {
     { ...active, id: "d".repeat(32), name: null },
   );
   return identity;
+}
+
+export function signedOut(): BrowserAccounts {
+  return {
+    accounts: signedIn().accounts,
+    active_account: null,
+    csrf_token: csrf,
+  };
+}
+
+export function registration(redirect: string): Registration {
+  return { redirect };
 }
 
 export function accountQuota(now: number): ProviderUsage {

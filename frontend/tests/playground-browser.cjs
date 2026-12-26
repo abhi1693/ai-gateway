@@ -38,6 +38,14 @@ async function run({ origin, workspace, cookies, job }) {
   );
   const p = await context.newPage();
   const coverage = await require("./coverage.cjs")(p, "playground");
+  // Save the current document's counters before moving to a different turn
+  // or reloading. Waiting until the next screenshot loses the previous page.
+  async function visit(url) {
+    await coverage?.snapshot();
+    if (url) await p.goto(url);
+    else await p.reload();
+  }
+
   p.setDefaultTimeout(8000);
   p.on("pageerror", (err) => errors.push(err.message));
   const get = (role, name) => p.getByRole(role, { name, exact: true });
@@ -70,7 +78,7 @@ async function run({ origin, workspace, cookies, job }) {
       });
   };
   try {
-    await p.goto(base + "/playground");
+    await visit(base + "/playground");
     await choose();
     await button("Inspect request").click();
     await button("Settings").click();
@@ -88,7 +96,7 @@ async function run({ origin, workspace, cookies, job }) {
       .getByText(/Background reply/)
       .first()
       .waitFor();
-    await p.reload();
+    await visit();
     await p
       .getByText(/Background reply/)
       .first()
@@ -97,10 +105,10 @@ async function run({ origin, workspace, cookies, job }) {
     await waitReady();
     await button("Send message").click();
     await button("Stop generating").waitFor();
-    await p.reload();
+    await visit();
     await button("Stop generating").click();
     await p.getByText("Generation stopped.", { exact: true }).waitFor();
-    await p.goto(base + "/playground?target=first%2Fmissing");
+    await visit(base + "/playground?target=first%2Fmissing");
     await p.getByText(/This target is unavailable/).waitFor();
     await prompt.fill("Do not send this");
     assert(await button("Send message").isDisabled());
@@ -257,12 +265,13 @@ async function run({ origin, workspace, cookies, job }) {
         document.querySelector(".pg-input")?.value ===
         "Please summarize Microphone transcript File transcript",
     );
-    await p.goto(base + "/jobs");
+    await visit(base + "/jobs");
     await get("table", "jobs")
       .getByRole("link", { name: "Open job " + job.slice(0, 8) })
       .waitFor();
     await checkTables(p, "Jobs");
     assert.equal(await get("combobox", "Rows per page").count(), 1);
+    await coverage?.snapshot();
     await link("Open Playground").click();
     await get("heading", "Playground").waitFor();
     await choose();
@@ -321,7 +330,7 @@ async function run({ origin, workspace, cookies, job }) {
     );
     await button("Response").click();
     await capture("playground-response");
-    await p.reload();
+    await visit();
     await button("Copy code").waitFor();
     await p.getByLabel("Temperature", { exact: true }).fill("0.3");
     const regeneration = p.waitForRequest(
@@ -345,6 +354,7 @@ async function run({ origin, workspace, cookies, job }) {
     await p.getByText("Chat renamed.", { exact: true }).waitFor();
     await capture("playground-history");
     await button("Close history").click();
+    await coverage?.snapshot();
     await link("New chat").click();
     await choose();
     await prompt.fill("Slow reply");
@@ -353,10 +363,10 @@ async function run({ origin, workspace, cookies, job }) {
     await p.getByText("Started slowly", { exact: true }).waitFor();
     await button("Stop generating").click();
     await p.getByText("Generation stopped.", { exact: true }).waitFor();
-    await p.reload();
+    await visit();
     await p.getByText("Generation stopped.", { exact: true }).waitFor();
     await button("Retry").waitFor();
-    await p.goto(chat);
+    await visit(chat);
     await button("Copy code").waitFor();
     await capture("playground-narrow", 320, 640);
     const sendBounds = await button("Send message").boundingBox();
@@ -382,6 +392,7 @@ async function run({ origin, workspace, cookies, job }) {
     );
     await button("Chat history").click();
     await button("Delete Python examples?").click();
+    await coverage?.snapshot();
     await button("Delete chat").click();
     await p.waitForURL(base + "/playground");
     await p.getByText("Chat deleted.", { exact: true }).waitFor();
@@ -389,7 +400,7 @@ async function run({ origin, workspace, cookies, job }) {
     await button("Rename Slow reply").waitFor();
     assert.equal(await button("Rename Python examples").count(), 0);
     await p.setViewportSize({ width: 1440, height: 900 });
-    await p.goto(base + "/playground");
+    await visit(base + "/playground");
     await choose();
     await prompt.fill("Summarize this attachment.");
     const upload = p.getByLabel("Attachments", { exact: true });
@@ -404,7 +415,9 @@ async function run({ origin, workspace, cookies, job }) {
     await waitReady();
     await button("Inspect request").click();
     assert.equal(
-      await get("region", "Next request").evaluate((element) => element.tagName),
+      await get("region", "Next request").evaluate(
+        (element) => element.tagName,
+      ),
       "SECTION",
     );
     await p
@@ -419,7 +432,7 @@ async function run({ origin, workspace, cookies, job }) {
     await button("Send message").click();
     const doc = link("Download TXT");
     await doc.waitFor();
-    await p.reload();
+    await visit();
     await doc.waitFor();
     assert((await p.locator(".pg-parts").innerText()).includes("notes.txt"));
     const [download] = await Promise.all([
@@ -433,6 +446,7 @@ async function run({ origin, workspace, cookies, job }) {
     await capture("playground-document");
     // Custom Chat Completions JSON can interleave text with file parts. A
     // subsequent message must not reorder or duplicate the earlier content.
+    await coverage?.snapshot();
     await link("New chat").click();
     await choose();
     await button("Inspect request").click();
@@ -466,6 +480,7 @@ async function run({ origin, workspace, cookies, job }) {
     assert.equal(sent.length, 3);
     await p.getByText("Turn 2 of 2").waitFor();
     // Stopping a non-streaming call can precede receipt of the chat ID.
+    await coverage?.snapshot();
     await link("New chat").click();
     await choose();
     await get("checkbox", "Stream response").uncheck();
@@ -489,7 +504,7 @@ async function run({ origin, workspace, cookies, job }) {
     await button("Stop generating").click();
     await p.getByText("Generation stopped.", { exact: true }).waitFor();
     assert.equal(p.url(), base + "/playground?chat=" + turn);
-    await p.goto(base + "/jobs/" + job);
+    await visit(base + "/jobs/" + job);
     await link("Continue in Playground").waitFor();
     await p.getByRole("heading", { name: "Result", exact: true }).waitFor();
     assert.equal(await get("textbox", "Follow-up").count(), 0);
@@ -508,7 +523,7 @@ async function run({ origin, workspace, cookies, job }) {
     await link("Reuse prompt").click();
     await prompt.waitFor();
     assert.equal(await prompt.inputValue(), "A job created by a client.");
-    await p.goto(base + "/jobs/" + job);
+    await visit(base + "/jobs/" + job);
     await link("Continue in Playground").click();
     await p.getByText("A reply 🦊", { exact: true }).waitFor();
     assert(
@@ -526,7 +541,7 @@ async function run({ origin, workspace, cookies, job }) {
       await p.getByText(/unpriced|unresolved|calls priced/i).count(),
       0,
     );
-    await p.goto(base + "/playground");
+    await visit(base + "/playground");
     await get("combobox", "Target").click();
     await get("searchbox", "Search options").fill("native/m");
     await get("option", "native/m").click();
@@ -542,7 +557,7 @@ async function run({ origin, workspace, cookies, job }) {
     await button("OpenAI · 1 search").first().click();
     await get("dialog", "OpenAI search").getByText("native query").waitFor();
     await p.keyboard.press("Escape");
-    await p.goto(base + "/budgets");
+    await visit(base + "/budgets");
     await button("New budget").click();
     await get("dialog", "New budget").getByLabel("Limit in USD").fill("1");
     await pickOption(
@@ -553,7 +568,7 @@ async function run({ origin, workspace, cookies, job }) {
     await p
       .getByRole("progressbar", { name: "Spend against This workspace" })
       .waitFor();
-    await p.goto(base + "/playground");
+    await visit(base + "/playground");
     await choose();
     await prompt.fill("A request without a model rate");
     await waitReady();
@@ -561,7 +576,7 @@ async function run({ origin, workspace, cookies, job }) {
     await p.getByText(/Add input and output rates in Models/).waitFor();
     assert.equal(await button("Retry").count(), 0);
     await capture("playground-budget");
-    await p.reload();
+    await visit();
     await p.getByText(/Add input and output rates in Models/).waitFor();
     assert.equal(
       await p.getByText(/unpriced|unresolved|calls priced/i).count(),
