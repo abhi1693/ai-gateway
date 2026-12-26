@@ -170,6 +170,7 @@ test("dictation keeps the draft through a rejected format, throttling and silenc
   }
   await transcribe({ app, page });
   await expect(prompt(page)).toHaveValue("Add intro");
+  await expect(prompt(page)).toBeFocused();
   expect(results).toHaveLength(0);
 });
 

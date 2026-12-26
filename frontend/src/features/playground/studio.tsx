@@ -1,5 +1,12 @@
 import { ErrorToast } from "@/ui/organisms/notifications";
-import { useState, useCallback, useEffect, useMemo } from "react";
+import {
+  useState,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useLayoutEffect,
+} from "react";
 import { Braces, PanelRight, Settings2, SquarePen, X } from "lucide-react";
 import { Button, Icon, Link } from "@/ui/atoms";
 import { IconButton } from "@/ui/molecules";
@@ -36,6 +43,10 @@ import { useConversation } from "./conversation";
 import { useDictation } from "./dictation";
 import { SpeechStudio } from "./speech-studio";
 import { Welcome } from "./welcome";
+
+function focusPrompt() {
+  document.querySelector<HTMLTextAreaElement>(".pg-input")?.focus();
+}
 
 function failedTurn(value: ChatDetail | null) {
   return !!value && value.status !== "completed" && value.status !== "running";
@@ -176,6 +187,7 @@ export function Studio({
   );
   const chat = useConversation(ctx, initial.chat ?? null, onSaved);
   const { value, clearValidation } = chat;
+  const focusAfterDictation = useRef(false);
   const mic = useDictation(
     ctx,
     targets,
@@ -186,12 +198,17 @@ export function Studio({
         (previous) =>
           previous + (previous && !/\s$/.test(previous) ? " " : "") + text,
       );
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLTextAreaElement>(".pg-input")?.focus(),
-      );
+      focusAfterDictation.current = true;
     },
   );
   const busy = chat.busy || mic.active;
+  // A frame can run before React commits the transcript and enables the prompt.
+  useLayoutEffect(() => {
+    if (!busy && focusAfterDictation.current) {
+      focusAfterDictation.current = false;
+      focusPrompt();
+    }
+  }, [busy, draft]);
   useEffect(() => {
     clearValidation(null);
   }, [clearValidation, inputs.files, inputs.photos]);
@@ -242,7 +259,7 @@ export function Studio({
     if (m.role === "user" && !m.parts?.length && !draft && !native) {
       change(lines.slice(0, lines.indexOf(m)));
       compose(m.text);
-      document.querySelector<HTMLTextAreaElement>(".pg-input")?.focus();
+      focusPrompt();
     } else if (native && value) {
       updateRaw(JSON.stringify(value.request, null, 2));
       open("Request");
