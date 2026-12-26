@@ -324,7 +324,8 @@ function staticPath(s) {
   if (profile) return profile[1] + "/record.html";
   if (["/overview", "/logs", "/budgets", "/jobs", "/providers"].includes(s))
     return s.slice(1) + ".html";
-  if (/^\/logs\/[a-f0-9]{32}$/.test(s)) return "logs/record.html";
+  if (/^\/logs\/[^/]+$/.test(s)) return "logs/record.html";
+  if (/^\/account\/logs\/[^/]+$/.test(s)) return "account/logs/record.html";
   const match =
     /^\/(providers\/connections|models|aliases|tokens|jobs|caching)(?:\/([\w-]+)(\/edit)?)?$/.exec(
       s,
