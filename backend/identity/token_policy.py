@@ -83,45 +83,45 @@ class Policy(Strict):
         ]
         return project.model_copy(update={"pin": pins, "providers": sources})
 
+    def _validate_aliases(self, cfg: Settings, project: Project) -> None:
+        if self.aliases is None:
+            return
+        if (
+            not self.aliases
+            or len(set(self.aliases)) != len(self.aliases)
+            or set(self.aliases) - cfg.aliases.keys()
+        ):
+            raise ValueError("Choose existing aliases")
+        allowed = self.narrow(project, cfg.accounts)
+        from inference.alias_graph import leaves
+        from inference.routing import grants
+
+        names = grants(cfg, allowed)
+        for key in self.aliases:
+            alias = cfg.aliases[key]
+            if (
+                not alias.published
+                or not any(
+                    t.connection in names
+                    and (not t.model or self.models is None or t.model in self.models)
+                    for t in leaves(cfg, alias, key)
+                )
+                or any(
+                    aux
+                    and (
+                        aux.connection not in names
+                        or (self.models is not None and aux.model not in self.models)
+                    )
+                    for aux in (alias.decision, alias.evaluator)
+                )
+            ):
+                raise ValueError("Include the alias's connections and models")
+
     def validate_access(self, cfg: Settings, project: str) -> None:
         p = cfg.projects[project]
         if self.expires is not None and self.expires <= time.time():
             raise ValueError("Expiration must be in the future")
-        if self.aliases is not None:
-            if (
-                not self.aliases
-                or len(set(self.aliases)) != len(self.aliases)
-                or set(self.aliases) - cfg.aliases.keys()
-            ):
-                raise ValueError("Choose existing aliases")
-            allowed = self.narrow(p, cfg.accounts)
-            from inference.alias_graph import leaves
-            from inference.routing import grants
-
-            names = grants(cfg, allowed)
-            for key in self.aliases:
-                alias = cfg.aliases[key]
-                if (
-                    not alias.published
-                    or not any(
-                        t.connection in names
-                        and (
-                            not t.model or self.models is None or t.model in self.models
-                        )
-                        for t in leaves(cfg, alias, key)
-                    )
-                    or any(
-                        aux
-                        and (
-                            aux.connection not in names
-                            or (
-                                self.models is not None and aux.model not in self.models
-                            )
-                        )
-                        for aux in (alias.decision, alias.evaluator)
-                    )
-                ):
-                    raise ValueError("Include the alias's connections and models")
+        self._validate_aliases(cfg, p)
         if self.connections is not None:
             possible = {"provider/" + n for n in p.providers if n != "codex"}
             if "codex" in p.providers:
@@ -453,6 +453,39 @@ class Meter:
                 await session.commit()
             return error
 
+    async def _reserve_slot(
+        self,
+        s: AsyncSession,
+        policy: Policy,
+        has_window: bool,
+        now: float,
+        continuation: bool,
+    ) -> str | None:
+        from costs import journal
+
+        if (
+            self.run
+            and self.run.dedupe
+            and not self.run.registered
+            and await journal.duplicate(s, self.run, now)
+        ):
+            return "duplicate_request"
+        if policy.rpm or has_window:
+            oldest = await s.scalar(
+                journal.RATE_WINDOW,
+                params={
+                    "digest": self.digest,
+                    "cutoff": now - 60,
+                    "rpm": policy.rpm or 0,
+                    "continuation": continuation,
+                    "stamp": now,
+                },
+            )
+            if oldest is not None:
+                self.retry_after = max(1, int(oldest + 61 - now))
+                return "token_rate_limit"
+        return None
+
     async def _reserve(
         self,
         s: AsyncSession,
@@ -485,6 +518,21 @@ class Meter:
             # Release shared locks before taking the exclusive workspace lock.
             await s.rollback()
 
+        return await self._reserve_staged(
+            s, prepared, job_scope, continuation, count_only=count_only
+        )
+
+    async def _reserve_staged(
+        self,
+        s: AsyncSession,
+        prepared: "CostCall | None",
+        job_scope: str | None,
+        continuation: bool,
+        *,
+        count_only: bool,
+    ) -> tuple[float | None, str | None]:
+        from costs import journal
+
         # A changed grant, stale window, day rollover or recovering circuit
         # needs the staged checks. The combined operation made no writes.
         locked = time.monotonic()
@@ -495,27 +543,8 @@ class Meter:
             return None, error or "invalid_api_key"
         token, policy, has_window = grant
         now = time.time()
-        if (
-            self.run
-            and self.run.dedupe
-            and not self.run.registered
-            and await journal.duplicate(s, self.run, now)
-        ):
-            return None, "duplicate_request"
-        if policy.rpm or has_window:
-            oldest = await s.scalar(
-                journal.RATE_WINDOW,
-                params={
-                    "digest": self.digest,
-                    "cutoff": now - 60,
-                    "rpm": policy.rpm or 0,
-                    "continuation": continuation,
-                    "stamp": now,
-                },
-            )
-            if oldest is not None:
-                self.retry_after = max(1, int(oldest + 61 - now))
-                return None, "token_rate_limit"
+        if error := await self._reserve_slot(s, policy, has_window, now, continuation):
+            return None, error
         activity = dict(token.activity)
         if error := self.reserve_activity(
             activity, policy, now, continuation=continuation, count_only=count_only
