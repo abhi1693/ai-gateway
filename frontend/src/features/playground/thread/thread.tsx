@@ -31,10 +31,11 @@ export function Thread({
     messages: lines,
     convertMessage,
     isRunning: !!prompt.stop,
-    onNew: async () => {
+    onNew: () => {
       if (prompt.canSend) prompt.submit();
+      return Promise.resolve();
     },
-    onCancel: async () => prompt.stop?.(),
+    onCancel: () => Promise.resolve(prompt.stop?.()),
   });
   const lookup = useMemo(() => new Map(lines.map((m) => [m.id, m])), [lines]);
   const last = lines.at(-1);

@@ -4,7 +4,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
-const report = fs.readFileSync(process.argv[2], "utf8");
+const report = fs.readFileSync(
+  path.join(root, "diagnostics/render/lcov.info"),
+  "utf8",
+);
 const pages = fs
   .readdirSync(path.join(root, "src/app"), { recursive: true })
   .filter((file) => /(^|\/)page\.tsx$/.test(file));
@@ -33,3 +36,29 @@ console.log(
   pages.length,
   "static routes and server rendering coverage",
 );
+
+// A new conversation has no reply to format. Keep Markdown parsing off the
+// initial load path, regardless of how the production chunks are named.
+const { readMap } = require("./coverage.cjs");
+const playground = fs.readFileSync(
+  path.join(root, "out/playground.html"),
+  "utf8",
+);
+const chunks = Array.from(
+  playground.matchAll(
+    /<script [^>]*src="\/_next\/static\/chunks\/([\w.-]+\.js)"/g,
+  ),
+  (match) => match[1],
+);
+assert(chunks.length > 0, "Missing Playground scripts");
+for (const name of chunks) {
+  const folder = path.join(root, "out/_next/static/chunks");
+  const source = fs.readFileSync(path.join(folder, name), "utf8");
+  const map = /sourceMappingURL=([\w.-]+\.js\.map)\s*$/.exec(source);
+  if (!map) continue;
+  const modules = readMap(path.join(folder, map[1])).sources;
+  assert(
+    !modules.some((file) => file.includes("/@assistant-ui/react-markdown/")),
+    "Empty Playground eagerly loads the Markdown renderer",
+  );
+}

@@ -14,6 +14,7 @@ async function compile(entry, coverage) {
     write: false,
     sourcemap: coverage ? "external" : false,
     jsx: "automatic",
+    loader: { ".svg": "dataurl" },
     define: { "process.env.NODE_ENV": '"production"' },
   });
   const script = result.outputFiles.find((f) => f.path.endsWith(".js")).text;
