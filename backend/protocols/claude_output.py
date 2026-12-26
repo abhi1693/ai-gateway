@@ -202,29 +202,18 @@ class MessagesStream:
                 raise ValueError
         return None
 
-    def accept(self, event: Payload) -> Payload | None:
+    def start_message(self, event: Payload) -> Payload:
+        if event["type"] != "message_start" or event["message"]["role"] != "assistant":
+            raise ValueError
+        message = event["message"]
+        self.started = True
+        self.usage.update(capture_native_usage(message.get("usage"), self.meter))
+        if self.meter:
+            self.meter.observation.reported_model = model_id(message["model"])
+        return self.chunk({"role": "assistant"})
+
+    def accept_block(self, event: Payload) -> Payload | None:
         kind = event["type"]
-        if kind == "ping":
-            return None
-        if kind == "error":
-            if self.meter:
-                failover.in_band(self.meter, event)
-            raise ValueError
-        if not self.started:
-            if kind != "message_start" or event["message"]["role"] != "assistant":
-                raise ValueError
-            message = event["message"]
-            self.started = True
-            self.usage.update(capture_native_usage(message.get("usage"), self.meter))
-            if self.meter:
-                self.meter.observation.reported_model = model_id(message["model"])
-            return self.chunk({"role": "assistant"})
-        if self.finish:
-            raise ValueError
-        if kind == "message_delta" and self.block is None:
-            self.usage.update(capture_native_usage(event.get("usage"), self.meter))
-            self.finish = _finish(event["delta"]["stop_reason"], self.tools)
-            return {**self.chunk({}, self.finish), **searxng.evidence(self.meter)}
         if type(event["index"]) is not int or event["index"] != self.index:
             raise ValueError
         if kind == "content_block_start" and self.block is None:
@@ -235,6 +224,33 @@ class MessagesStream:
             if kind == "content_block_stop":
                 return self.end_block()
         raise ValueError
+
+    def accept(self, event: Payload) -> Payload | None:
+        kind = event["type"]
+        if kind == "ping":
+            return None
+        if kind == "error":
+            if self.meter:
+                failover.in_band(self.meter, event)
+            raise ValueError
+        if not self.started:
+            return self.start_message(event)
+        if self.finish:
+            raise ValueError
+        if kind == "message_delta" and self.block is None:
+            self.usage.update(capture_native_usage(event.get("usage"), self.meter))
+            self.finish = _finish(event["delta"]["stop_reason"], self.tools)
+            return {**self.chunk({}, self.finish), **searxng.evidence(self.meter)}
+        return self.accept_block(event)
+
+    def stop_message(self, include_usage: bool) -> Payload | None:
+        if not self.finish:
+            raise ValueError
+        if self.meter:
+            self.meter.observation.completed()
+        if include_usage and self.usage:
+            return {**self.meta, "choices": [], "usage": self.usage.chat()}
+        return None
 
 
 async def stream(
@@ -249,18 +265,8 @@ async def stream(
         async for raw in event_data(response):
             event = await decode(raw, object_pairs_hook=unique_object)
             if event["type"] == "message_stop":
-                if not state.finish:
-                    raise ValueError
-                if meter:
-                    meter.observation.completed()
-                if include_usage and state.usage:
-                    yield (
-                        "data: "
-                        + json.dumps(
-                            {**state.meta, "choices": [], "usage": state.usage.chat()}
-                        )
-                        + "\n\n"
-                    )
+                if usage := state.stop_message(include_usage):
+                    yield "data: " + json.dumps(usage) + "\n\n"
                 yield "data: [DONE]\n\n"
                 return
             if chunk := state.accept(event):

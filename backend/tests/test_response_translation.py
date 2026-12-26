@@ -8,7 +8,7 @@ import httpx
 import pytest
 from openai import AsyncOpenAI
 from openai.types.responses import Response
-from protocols import claude_output
+from protocols import claude_output, grok_responses
 from protocols.chat_output import public_result
 from protocols.completion import from_chat
 from protocols.registry import parse
@@ -82,6 +82,78 @@ def test_incomplete(finish, reason, content):
         assert result.output[0].status == "incomplete"
     else:
         assert result.output == []
+
+
+@pytest.mark.parametrize(
+    "event", [{}, {"type": "response.output_text.delta", "delta": 1}]
+)
+async def test_responses_rejects_malformed_events(event):
+    finish = {
+        "type": "response.incomplete",
+        "response": {"status": "incomplete", "output": []},
+    }
+    wire = "".join(f"data: {json.dumps(item)}\n\n" for item in (event, finish))
+    upstream = httpx.Response(200, content=wire)
+    frames = [
+        frame async for frame in grok_responses.stream(upstream, "m", None, False)
+    ]
+    assert json.loads(frames[-1][6:])["error"]["code"] == "upstream_error"
+    assert "[DONE]" not in "".join(frames)
+
+
+async def test_responses_events_stop_at_first_terminal_response():
+    events = [
+        {"type": "response.created"},
+        {
+            "type": "response.incomplete",
+            "response": {"status": "incomplete", "output": []},
+        },
+        {"type": "response.output_text.delta", "delta": "late"},
+    ]
+    wire = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+    upstream = httpx.Response(200, content=wire)
+    (result,) = [item async for item in grok_responses.events(upstream, "m", None)]
+    assert result["choices"][0]["finish_reason"] == "length"
+
+
+@pytest.mark.parametrize("final", ["hello", "different"])
+async def test_responses_stream_reconciles_final_text(final):
+    events = [
+        {"type": "response.output_text.delta", "delta": "hel"},
+        {
+            "type": "response.completed",
+            "response": {
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "text": final}],
+                    }
+                ],
+            },
+        },
+    ]
+    wire = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+    upstream = httpx.Response(200, content=wire)
+    frames = [
+        frame async for frame in grok_responses.stream(upstream, "m", None, False)
+    ]
+    assert json.loads(frames[1][6:])["choices"][0]["delta"] == {"content": "hel"}
+    if final == "hello":
+        assert json.loads(frames[2][6:])["choices"][0]["delta"] == {"content": "lo"}
+        assert frames[-1] == "data: [DONE]\n\n"
+    else:
+        assert json.loads(frames[-1][6:])["error"]["code"] == "upstream_error"
+        assert "[DONE]" not in "".join(frames)
+
+
+def test_responses_translation_rejects_function_call_after_text():
+    output = [
+        {"type": "message", "content": [{"type": "output_text", "text": "partial"}]},
+        {"type": "function_call", "name": "lookup"},
+    ]
+    with pytest.raises(ValueError):
+        grok_responses.result({"status": "completed", "output": output}, "m")
 
 
 def test_refusal():

@@ -1,11 +1,13 @@
 """Gateway contracts for native Messages. No provider network access."""
 
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from config.settings import Settings
 from fastapi.testclient import TestClient
+from observability.measurements import Observation
 from protocols.claude_messages import translate
 from protocols.claude_output import MessagesStream
 from test_completions import AUTH, CHAT, gateway
@@ -178,6 +180,76 @@ def test_image():
     ]
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"tools": TOOLS * 2},
+        {
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "lookup", "parameters": {"type": "array"}},
+                }
+            ]
+        },
+        {"tools": [{"type": "function", "function": {"name": "lookup", "strict": 1}}]},
+        {"tool_choice": {"type": "function", "function": {"name": "unknown"}}},
+        {"parallel_tool_calls": 1},
+    ],
+)
+def test_claude_rejects_invalid_tool_settings(extra):
+    data = {**REQUEST, "max_tokens": 32, "tools": TOOLS, **extra}
+    with pytest.raises(ValueError):
+        translate(data, "max_tokens")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"role": "developer", "content": "late instruction"},
+        {"role": "user", "name": "guest", "content": "hi"},
+    ],
+)
+def test_claude_rejects_unrepresentable_history(message):
+    data = {**REQUEST, "messages": [*REQUEST["messages"], message], "max_tokens": 32}
+    with pytest.raises(ValueError):
+        translate(data, "max_tokens")
+
+
+def test_claude_requires_object_arguments_for_tool_calls():
+    call = {
+        "type": "function",
+        "id": "one",
+        "function": {"name": "lookup", "arguments": "[]"},
+    }
+    assistant = {"role": "assistant", "content": "", "tool_calls": [call]}
+    result = {"role": "tool", "tool_call_id": "one", "content": "sunny"}
+    history = [*REQUEST["messages"], assistant, result]
+    data = {**REQUEST, "messages": history, "tools": TOOLS, "max_tokens": 32}
+    with pytest.raises(TypeError):
+        translate(data, "max_tokens")
+
+
+@pytest.mark.parametrize("ids", [("one",), ("one", "one")])
+def test_claude_rejects_unanswered_or_duplicate_tool_calls(ids):
+    calls = [
+        {
+            "type": "function",
+            "id": key,
+            "function": {"name": "lookup", "arguments": "{}"},
+        }
+        for key in ids
+    ]
+    assistant = {"role": "assistant", "content": "", "tool_calls": calls}
+    result = {"role": "tool", "tool_call_id": "one", "content": "sunny"}
+    history = [*REQUEST["messages"], assistant]
+    if len(ids) > 1:
+        history.append(result)
+    data = {**REQUEST, "messages": history, "tools": TOOLS, "max_tokens": 32}
+    with pytest.raises(ValueError):
+        translate(data, "max_tokens")
+
+
 def test_function_call_round_trip():
     calls = []
     reply = {**MESSAGE, "content": [TOOL], "stop_reason": "tool_use"}
@@ -347,6 +419,49 @@ def test_messages_stream(tool, include, interrupted):
             )
         else:
             assert chunks[1]["choices"][0]["delta"]["content"] == "hello"
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"type": "message_stop"},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_start", "message": MESSAGE},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+    ],
+)
+def test_out_of_order_messages_stream_fails_without_done(event):
+    start = {"type": "message_start", "message": {**MESSAGE, "content": []}}
+    finish = {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}
+    events = [start, event, finish, {"type": "message_stop"}]
+    wire = "".join(f"data: {json.dumps(item)}\n\n" for item in events)
+    reply = httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, content=wire
+    )
+    with client_for(reply, []) as client:
+        response = client.post(CHAT, json={**REQUEST, "stream": True})
+    assert "upstream_error" in response.text
+    assert "[DONE]" not in response.text
+
+
+def test_claude_stream_records_provider_model_and_waits_for_stop():
+    meter = SimpleNamespace(observation=Observation())
+    stream = MessagesStream(REQUEST, MODEL, meter)
+    message = {"role": "assistant", "model": "provider-model", "content": []}
+    stream.accept({"type": "message_start", "message": message})
+    assert meter.observation.reported_model == "provider-model"
+    stream.accept({"type": "content_block_start", "index": 0, "content_block": TEXT})
+    stream.accept({"type": "content_block_stop", "index": 0})
+    stream.accept({"type": "message_delta", "delta": {"stop_reason": "end_turn"}})
+    assert not meter.observation.success
+    stream.stop_message(include_usage=False)
+    assert meter.observation.success
+
+
+def test_claude_stream_rejects_non_assistant_start():
+    stream = MessagesStream(REQUEST, MODEL, None)
+    with pytest.raises(ValueError):
+        stream.accept({"type": "message_start", "message": {"role": "user"}})
 
 
 @pytest.mark.parametrize("index", [False, 0.0, "0", 1])

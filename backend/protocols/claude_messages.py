@@ -20,29 +20,24 @@ def _name(value: object) -> str:
     return value
 
 
-def _tools(data: Payload) -> Payload:
-    tools = []
-    names = set()
-    for item in data["tools"]:
-        if item["type"] != "function" or item.keys() - {"type", "function"}:
-            raise ValueError
-        function = item["function"]
-        name = _name(function["name"])
-        schema = function.get("parameters", {"type": "object", "properties": {}})
-        if (
-            name in names
-            or not isinstance(schema, dict)
-            or schema.get("type") != "object"
-        ):
-            raise ValueError
-        names.add(name)
-        tool = {"name": name, "input_schema": schema}
-        for field, kind in (("description", str), ("strict", bool)):
-            if field in function:
-                if not isinstance(function[field], kind):
-                    raise ValueError
-                tool[field] = function[field]
-        tools.append(tool)
+def _tool_definition(item: Payload) -> Payload:
+    if item["type"] != "function" or item.keys() - {"type", "function"}:
+        raise ValueError
+    function = item["function"]
+    name = _name(function["name"])
+    schema = function.get("parameters", {"type": "object", "properties": {}})
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        raise ValueError
+    tool: Payload = {"name": name, "input_schema": schema}
+    for field, kind in (("description", str), ("strict", bool)):
+        if field in function:
+            if not isinstance(function[field], kind):
+                raise ValueError
+            tool[field] = function[field]
+    return tool
+
+
+def _tool_choice(data: Payload, names: set[str]) -> Payload:
     choice = data.get("tool_choice", "auto")
     if isinstance(choice, dict) and choice.get("type") == "function":
         name = choice["function"]["name"]
@@ -58,7 +53,19 @@ def _tools(data: Payload) -> Payload:
             raise ValueError
         if selected["type"] != "none":
             selected["disable_parallel_tool_use"] = not data["parallel_tool_calls"]
-    return {"tools": tools, "tool_choice": selected}
+    return selected
+
+
+def _tools(data: Payload) -> Payload:
+    tools = []
+    names: set[str] = set()
+    for item in data["tools"]:
+        tool = _tool_definition(item)
+        if tool["name"] in names:
+            raise ValueError
+        names.add(tool["name"])
+        tools.append(tool)
+    return {"tools": tools, "tool_choice": _tool_choice(data, names)}
 
 
 def _part(part: Payload) -> Payload:
@@ -77,6 +84,48 @@ def _part(part: Payload) -> Payload:
     }
 
 
+def _append_result(messages: list[Payload], msg: Payload, pending: set[str]) -> None:
+    pending.remove(msg["tool_call_id"])
+    block = {
+        "type": "tool_result",
+        "tool_use_id": msg["tool_call_id"],
+        "content": msg["content"],
+    }
+    if messages[-1]["role"] == "user":
+        messages[-1]["content"].append(block)
+    else:
+        messages.append({"role": "user", "content": [block]})
+
+
+def _content(content: str | list[Payload]) -> list[Payload]:
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}] if content else []
+    return [_part(p) for p in content]
+
+
+def _append_calls(blocks: list[Payload], msg: Payload, pending: set[str]) -> None:
+    for call in msg.get("tool_calls", ()):
+        if (
+            call["type"] != "function"
+            or call["id"] in pending
+            or not isinstance(call["id"], str)
+        ):
+            raise ValueError
+        pending.add(call["id"])
+        fn = call["function"]
+        args = json.loads(fn["arguments"], object_pairs_hook=unique_object)
+        if not isinstance(args, dict):
+            raise TypeError
+        blocks.append(
+            {
+                "type": "tool_use",
+                "id": call["id"],
+                "name": _name(fn["name"]),
+                "input": args,
+            }
+        )
+
+
 def _messages(history: list[Payload]) -> tuple[list[Payload], list[Payload]]:
     system: list[Payload] = []
     messages: list[Payload] = []
@@ -84,49 +133,17 @@ def _messages(history: list[Payload]) -> tuple[list[Payload], list[Payload]]:
     for msg in history:
         role, content = msg["role"], msg["content"]
         if role == "tool":
-            pending.remove(msg["tool_call_id"])
-            block = {
-                "type": "tool_result",
-                "tool_use_id": msg["tool_call_id"],
-                "content": content,
-            }
-            if messages[-1]["role"] == "user":
-                messages[-1]["content"].append(block)
-            else:
-                messages.append({"role": "user", "content": [block]})
+            _append_result(messages, msg, pending)
             continue
         if pending or "name" in msg:
             raise ValueError
-        blocks: list[Payload]
-        if isinstance(content, str):
-            blocks = [{"type": "text", "text": content}] if content else []
-        else:
-            blocks = [_part(p) for p in content]
+        blocks = _content(content)
         if role in ("system", "developer"):
             if messages:
                 raise ValueError
             system.extend(blocks)
             continue
-        for call in msg.get("tool_calls", ()):
-            if (
-                call["type"] != "function"
-                or call["id"] in pending
-                or not isinstance(call["id"], str)
-            ):
-                raise ValueError
-            pending.add(call["id"])
-            fn = call["function"]
-            args = json.loads(fn["arguments"], object_pairs_hook=unique_object)
-            if not isinstance(args, dict):
-                raise TypeError
-            blocks.append(
-                {
-                    "type": "tool_use",
-                    "id": call["id"],
-                    "name": _name(fn["name"]),
-                    "input": args,
-                }
-            )
+        _append_calls(blocks, msg, pending)
         if not blocks:
             raise ValueError
         messages.append({"role": role, "content": blocks})
