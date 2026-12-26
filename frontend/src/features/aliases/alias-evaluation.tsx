@@ -61,6 +61,18 @@ function parse(value: string, intent: boolean): Example[] {
   );
 }
 
+// Alternate the first target so neither consistently gets a warm cache.
+function* trials(cases: Example[], targets: string[], runs: number) {
+  for (let i = 0; i < runs; i++) {
+    for (const [index, example] of cases.entries()) {
+      const order = (i + index) % 2 ? [...targets].reverse() : targets;
+      for (const target of order) {
+        yield { example, target, number: index + 1, repeat: i + 1 };
+      }
+    }
+  }
+}
+
 export function AliasEvaluation({
   ctx,
   name,
@@ -104,49 +116,45 @@ export function AliasEvaluation({
         "deadline_ms",
       ].some((field) => field in request),
     );
-  const count = cases.length * targets.length * (live ? repeats : 1);
+  const runs = live ? repeats : 1;
+  const count = cases.length * targets.length * runs;
+  const disabled =
+    unavailable ||
+    unsupportedBaseline ||
+    count < 1 ||
+    count > 100 ||
+    !token ||
+    (live && !consent);
   async function run() {
-    if (
-      active.current ||
-      unavailable ||
-      unsupportedBaseline ||
-      count < 1 ||
-      count > 100 ||
-      !token ||
-      (live && !consent)
-    )
-      return;
+    if (active.current || disabled) return;
     active.current = controller;
 
     setRows([]);
     setPlanned(count);
     try {
-      for (let i = 0; i < (live ? repeats : 1); i++) {
-        for (const [index, example] of cases.entries()) {
-          const order = (i + index) % 2 ? [...targets].reverse() : targets;
-          for (const target of order) {
-            if (controller.signal.aborted) return;
-            const result = await evaluate.mutateAsync({
-              name,
-              data: {
-                ...example,
-                revision: ctx.data.revision,
-                token_id: token,
-                target,
-                execute: live,
-              },
-            });
-            setRows((old) => [
-              ...old,
-              { ...result, target, example: index + 1, repeat: i + 1 },
-            ]);
-            if ([401, 403, 409, 429].includes(result.status)) {
-              notifyError(
-                "Stopped after a permission, policy or capacity error.",
-              );
-              return;
-            }
-          }
+      for (const { example, target, number, repeat } of trials(
+        cases,
+        targets,
+        runs,
+      )) {
+        if (controller.signal.aborted) return;
+        const result = await evaluate.mutateAsync({
+          name,
+          data: {
+            ...example,
+            revision: ctx.data.revision,
+            token_id: token,
+            target,
+            execute: live,
+          },
+        });
+        setRows((old) => [
+          ...old,
+          { ...result, target, example: number, repeat },
+        ]);
+        if ([401, 403, 409, 429].includes(result.status)) {
+          notifyError("Stopped after a permission, policy or capacity error.");
+          return;
         }
       }
     } catch {
@@ -327,25 +335,22 @@ export function AliasEvaluation({
               <output>
                 {rows.length} / {planned}
               </output>
-              <Button type="button" onClick={() => controller.abort()}>
+              <Button
+                type="button"
+                onClick={(event) => {
+                  // Aborting can swap this control back to submit before the
+                  // browser performs the click's default action.
+                  event.preventDefault();
+                  controller.abort();
+                }}
+              >
                 Stop
               </Button>
             </>
           ) : (
             <>
               {count > 100 && <small>Limit this run to 100 requests.</small>}
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={
-                  unavailable ||
-                  unsupportedBaseline ||
-                  !count ||
-                  count > 100 ||
-                  !token ||
-                  (live && !consent)
-                }
-              >
+              <Button type="submit" variant="primary" disabled={disabled}>
                 {live ? "Run comparison" : "Check requests"}
               </Button>
             </>

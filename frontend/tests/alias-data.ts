@@ -1,4 +1,10 @@
-import type { Alias, AliasTarget, WorkspaceInfo } from "@/lib/api/generated";
+import type {
+  Alias,
+  AliasTarget,
+  Result,
+  PlaygroundTarget,
+  WorkspaceInfo,
+} from "@/lib/api/generated";
 import { oauthAccount } from "./app-data";
 
 export const primary: AliasTarget = {
@@ -19,7 +25,29 @@ export function configureAlias(
   data.providers.main = oauthAccount("openai");
   data.aliases.route = {
     strategy: "weighted_round_robin",
-    targets: [primary, secondary],
+    targets: [
+      {
+        ...primary,
+        weight:
+          draft.strategy && draft.strategy !== "weighted_round_robin" ? 1 : 3,
+      },
+      secondary,
+    ],
     ...draft,
+  };
+}
+
+export const targets: PlaygroundTarget[] = [
+  { id: "route", is_alias: true, owned_by: "router" },
+  { id: "personal/astra", is_alias: false, owned_by: "personal" },
+];
+
+export function result(fields: Partial<Result> = {}): Result {
+  return {
+    executed: true,
+    status: 200,
+    accepted: true,
+    elapsed_ms: 20,
+    ...fields,
   };
 }

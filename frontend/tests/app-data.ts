@@ -14,6 +14,7 @@ import type {
   ProviderInfo,
   ProviderUsage,
   WorkspaceInfo,
+  TokenInfo,
 } from "@/lib/api/generated";
 
 const owner = "0123456789abcdef0123456789abcdef";
@@ -275,3 +276,20 @@ export const registry: ModelRegistry = {
   providers: [],
   models: [],
 };
+
+export function token(fields: Partial<TokenInfo> = {}): TokenInfo {
+  return {
+    id: "notebook",
+    project: "default",
+    created: now - 600,
+    last_used: null,
+    name: "Notebook",
+    pending: false,
+    policy: {},
+    status: "active",
+    requests: 0,
+    used: 0,
+    unreported: 0,
+    ...fields,
+  };
+}
