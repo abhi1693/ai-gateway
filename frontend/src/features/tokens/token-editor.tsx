@@ -84,6 +84,9 @@ export function TokenEditor({
       .filter((i) => !connections || connections.includes(i.id))
       .map((i) => i.id),
   );
+  const unavailable = [...new Set(connections)].filter(
+    (id) => !allowed.has(id),
+  );
   const sources = catalog?.filter((s) => allowed.has(s.source)) ?? [];
   const available = new Set(
     sources.flatMap((s) =>
@@ -103,6 +106,8 @@ export function TokenEditor({
           <Link href="/providers/connections/add">Connect a provider</Link>
         </small>
       );
+    if (unavailable.length)
+      return <small>Remove unavailable provider accounts before saving.</small>;
     if (connections && !allowed.size)
       return <small>Select at least one provider account.</small>;
     return connections && codexAccounts.length > 1 ? (
@@ -263,6 +268,20 @@ export function TokenEditor({
                 </span>
               </Checkbox>
             ))}
+            {unavailable.map((id) => (
+              <Checkbox
+                key={id}
+                checked
+                onChange={() =>
+                  setConnections(
+                    (current) =>
+                      current && current.filter((value) => value !== id),
+                  )
+                }
+              >
+                {id} · Unavailable
+              </Checkbox>
+            ))}
           </div>
           {renderAccounts()}
         </Fieldset>
@@ -361,6 +380,7 @@ export function TokenEditor({
               busy ||
               aliases?.length === 0 ||
               connections?.length === 0 ||
+              unavailable.length > 0 ||
               models?.length === 0
             }
           >
