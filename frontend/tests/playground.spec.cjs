@@ -1,35 +1,25 @@
 const { test, expect } = require("./screen.cjs");
-const { token, error } = require("./app-data.ts");
+const { error } = require("./app-data.ts");
+const {
+  prepare,
+  base,
+  prompt,
+  ready,
+  path,
+} = require("./playground-screen.cjs");
 const {
   chatId,
   chat,
   jobId,
   job,
   result,
-  capabilities,
-  target,
   targetName,
   history,
   turnId,
 } = require("./playground-data.ts");
-const base = "**/api/workspace/playground";
 const jobs = "**/api/workspace/jobs/" + jobId;
-const path = "/playground";
-const ready = path + "?target=" + encodeURIComponent(targetName);
-const prompt = (page) =>
-  page.getByRole("textbox", { name: "Prompt", exact: true });
 const message = (page, value) => page.getByText(value, { exact: true });
 const send = "Send message";
-async function prepare({ app, page }) {
-  app.data.tokens = [token()];
-  await page.route(base + "/targets?*", (route) =>
-    route.fulfill({ json: [target] }),
-  );
-  await page.route(base + "/capabilities?*", (route) =>
-    route.fulfill({ json: capabilities() }),
-  );
-}
-
 test("restarting an expired job ignores a stale image selector and never loads the missing result", async ({
   app,
   page,
@@ -279,4 +269,185 @@ test("failed background cancellation can be retried without starting another req
     { timeout: 2000 },
   );
   expect(writes).toEqual(["POST", "POST"]);
+});
+
+const historyPath = base + "/chats?*";
+const link = (page, name) => page.getByRole("link", { name, exact: true });
+
+test("history supports a failed rename, cancel, and a trimmed title in both the list and the chat", async ({
+  app,
+  page,
+}) => {
+  await prepare({ app, page });
+  const current = chat();
+  await page.route(historyPath, (route) =>
+    route.fulfill({ json: history(current) }),
+  );
+  const patches = [];
+  await page.route(chatPath, (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: current });
+    expect(route.request().method()).toBe("PATCH");
+    const { title } = route.request().postDataJSON();
+    patches.push(title);
+    if (patches.length === 1)
+      return route.fulfill({ status: 409, json: error("Name not available") });
+    current.chat.title = title;
+    return route.fulfill({ status: 204 });
+  });
+  await app.open(chatUrl);
+  await app.button("Chat history").click();
+  const edit = app.button("Rename Notebook chat");
+  await edit.click();
+  const title = page.getByRole("textbox", { name: "Chat name" });
+  await title.fill("  ");
+  await expect(app.button("Save chat name")).toBeDisabled();
+  await title.fill("Draft");
+  await app.button("Save chat name").click();
+  await expect(app.error("Name not available")).toBeVisible();
+  await expect(title).toHaveValue("Draft");
+  await app.button("Cancel rename").click();
+  await edit.click();
+  await expect(title).toHaveValue("Notebook chat");
+  await title.fill("  Support notebook  ");
+  await app.button("Save chat name").click();
+  await expect(app.button("Rename Support notebook")).toBeVisible();
+  await app.button("Close history").click();
+  await expect(message(page, "Support notebook")).toBeVisible();
+  expect(patches).toEqual(["Draft", "Support notebook"]);
+});
+
+test("deleting the last chat on an older page returns to newer history after a retry", async ({
+  app,
+  page,
+}) => {
+  await prepare({ app, page });
+  const recent = chat(),
+    older = chat();
+  older.chat.id = "e".repeat(32);
+  older.chat.title = "Read later";
+  older.chat.turns = 3;
+  const offsets = [];
+  await page.route(historyPath, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const offset = Number(params.get("offset"));
+    offsets.push(offset);
+    return route.fulfill({
+      json: offset
+        ? history(older)
+        : { ...history(recent), more: offsets.length === 1 },
+    });
+  });
+  let attempts = 0;
+  await page.route(base + "/chats/" + older.chat.id, (route) => {
+    expect(route.request().method()).toBe("DELETE");
+    return ++attempts === 1
+      ? route.fulfill({ status: 503, json: error("History busy") })
+      : route.fulfill({ status: 204 });
+  });
+  await app.open(ready);
+  await app.button("Chat history").click();
+  await expect(app.button("Newer")).toBeDisabled();
+  await app.button("Older").click();
+  await expect(page.getByText(/3 turns/)).toBeVisible();
+  await app.button("Delete Read later?").click();
+  await app.button("Delete chat").click();
+  await expect(app.error("History busy")).toBeVisible();
+  await app.button("Delete chat").click();
+  await expect(app.button("Rename Notebook chat")).toBeVisible();
+  await expect(app.button("Older")).toHaveCount(0);
+  expect(offsets).toEqual([0, 40, 0]);
+  expect(attempts).toBe(2);
+});
+
+test("an earlier saved turn preserves both neighbours and warns about newer answers when editing", async ({
+  app,
+  page,
+}) => {
+  await prepare({ app, page });
+  const previous = chat({ number: 2 });
+  previous.chat.turns = 3;
+  await page.route(chatPath + "?number=2", (route) =>
+    route.fulfill({ json: previous }),
+  );
+  await app.open(chatUrl + "&turn=2");
+  const href = "/w/" + app.data.owner + chatUrl + "&turn=";
+  await expect(link(page, "Previous turn")).toHaveAttribute("href", href + "1");
+  await expect(link(page, "Next turn")).toHaveAttribute("href", href + "3");
+  await expect(page.getByText(/keeps later versions/)).toBeVisible();
+  await app.button("Edit user message").click();
+  await expect(prompt(page)).toHaveValue("Show a summary");
+  await expect(message(page, "Summary complete")).toHaveCount(0);
+  await expect(link(page, "Discard edits")).toHaveAttribute("href", href + "2");
+});
+
+for (const [action, status] of [
+  ["Repeat turn", "MISS"],
+  ["Regenerate", "REFRESH"],
+  ["Send as follow-up", "HIT"],
+  [send, "BYPASS"],
+]) {
+  test(
+    action + " respects the saved prompt and cache intent after a " + status,
+    async ({ app, page }) => {
+      await prepare({ app, page });
+      const current = chat({
+        cache: { status, reason: status === "BYPASS" ? "request" : null },
+      });
+      await page.route(chatPath, (route) => route.fulfill({ json: current }));
+      const writes = [];
+      await page.route(submission, (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({ status: 429, json: error("Rate limited") });
+      });
+      await app.open(chatUrl);
+      await expect(app.button("Repeat turn")).toBeVisible();
+      if (action === send || action === "Send as follow-up") {
+        await prompt(page).fill("Show a summary");
+        await expect(page.getByText(/Send repeats turn 1/)).toBeVisible();
+      }
+      await app.button(action).click();
+      await expect(app.error("Rate limited")).toBeVisible();
+      expect(writes).toHaveLength(1);
+      const [body] = writes;
+      expect(body).toMatchObject({
+        head: turnId,
+        chat_id: chatId,
+        validate_only: false,
+      });
+      expect(body.bypass_response_cache).toBe(
+        action === "Regenerate" ? true : undefined,
+      );
+      if (action === "Send as follow-up")
+        expect(body.request.messages).toEqual([
+          { role: "user", content: "Show a summary" },
+          { role: "assistant", content: "Summary complete" },
+          { role: "user", content: "Show a summary" },
+        ]);
+      else expect(body.request).toEqual(current.request);
+    },
+  );
+}
+
+test("a failed poll keeps the chat read-only until the saved response becomes available", async ({
+  app,
+  page,
+}) => {
+  await prepare({ app, page });
+  const active = chat({ status: "running", response: null });
+  let refresh = false;
+  await page.route(chatPath, (route) => route.fulfill({ json: active }));
+  await page.route(chatPath + "?number=1", (route) =>
+    route.fulfill(
+      refresh ? { json: chat() } : { status: 503, json: error("Unavailable") },
+    ),
+  );
+  await app.open(chatUrl);
+  await expect(app.error("Could not refresh this turn")).toBeVisible();
+  await expect(prompt(page)).toBeDisabled();
+  await expect(app.button("Stop generating")).toHaveCount(0);
+  refresh = true;
+  await expect(message(page, "Summary complete")).toBeVisible();
+  await expect(prompt(page)).toBeEnabled();
+  await expect(app.error("Could not refresh this turn")).toHaveCount(0);
 });
