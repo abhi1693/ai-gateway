@@ -18,5 +18,5 @@ if [[ -n $shard ]]; then
 fi
 export COVERAGE_FILE="$PWD/reports/coverage-browser-${shard:-all}"
 bash scripts/test-postgres.sh --browser "${pytest_args[@]}" \
-  "--junitxml=$report" --junitprefix=backend 2>&1 | tee "$BROWSER_ARTIFACTS/pytest.log"
+  "--junitxml=$report" 2>&1 | tee "$BROWSER_ARTIFACTS/pytest.log"
 cat "$BROWSER_COVERAGE"/*/lcov.info > "$coverage_report"

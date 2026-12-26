@@ -58,7 +58,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: '3.14'
+          python-version: |
+            3.12
+            3.14
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: '0.14.0'
@@ -80,6 +82,15 @@ jobs:
         with:
           name: smoke-coverage-${{ github.run_attempt }}
           path: reports
+      - name: Test the JSON process worker on Python 3.12
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/json-worker
+          COVERAGE_FILE: .coverage.json-worker
+        run: |
+          uv run --project backend --python 3.12 --locked --no-build coverage run \
+            --source=backend/concurrency,backend/protocols \
+            -m pytest -q backend/tests/test_async_work.py
+          test -s .coverage.json-worker
       - name: Combine backend coverage
         run: |
           set -euo pipefail
@@ -327,6 +338,15 @@ jobs:
           ./backend/node_modules/.bin/c8 --reporter=lcov --report-dir=backend/reports/node-coverage node --test backend/tests/*.test.cjs
           test -s backend/reports/node-coverage/lcov.info
           sed -i "s|^SF:backend/|SF:${GITHUB_WORKSPACE}/backend/|" backend/reports/node-coverage/lcov.info
+      - name: Match Python test reports to the backend module
+        run: |
+          for suite in backend browser; do
+            for shard in 1 2 3; do
+              report="reports/$suite-shard-$shard.xml"
+              test -s "$report"
+              mv "$report" backend/reports/
+            done
+          done
       - name: Cache SonarQube packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
