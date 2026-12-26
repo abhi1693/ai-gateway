@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from api.errors import error_response
-from api.workspace_inference import authorized_call, workspace_credential
+from api.workspace_inference import WorkspaceInference, workspace_credential
 from concurrency.async_work import complete, compute, decode
 from config.settings import Strict
 from cryptography.fernet import InvalidToken
@@ -473,11 +473,7 @@ def install(
         user: Annotated[dict[str, Any], session],
     ) -> list[PlaygroundTarget]:
         response.headers.update(PRIVATE)
-        data = await authorized_call(
-            engine,
-            router,
-            user,
-            token_id,
+        data = await WorkspaceInference(engine, router, user, token_id).targets(
             revision,
             video=video,
             image=image,
@@ -509,8 +505,8 @@ def install(
         user: Annotated[dict[str, Any], session],
     ) -> list[dict[str, Any]]:
         response.headers.update(PRIVATE)
-        data = await authorized_call(
-            engine, router, user, token_id, revision, speech=True, target=target
+        data = await WorkspaceInference(engine, router, user, token_id).capabilities(
+            revision, speech=True, target=target
         )
         return [
             {k: v for k, v in item.items() if k in SpeechVariant.model_fields}
@@ -549,11 +545,7 @@ def install(
         *,
         user: Annotated[dict[str, Any], session],
     ) -> Response:
-        return await authorized_call(
-            engine,
-            router,
-            user,
-            token_id,
+        return await WorkspaceInference(engine, router, user, token_id).transcribe(
             revision,
             idempotency_key=turn_id,
             upload=request,
@@ -576,11 +568,7 @@ def install(
     async def synthesize(
         body: SendSpeech, user: Annotated[dict[str, Any], session]
     ) -> Response:
-        return await authorized_call(
-            engine,
-            router,
-            user,
-            body.token_id,
+        return await WorkspaceInference(engine, router, user, body.token_id).synthesize(
             body.revision,
             idempotency_key=body.turn_id,
             speech_body=body.request.model_dump(exclude_none=True),
@@ -599,8 +587,8 @@ def install(
         user: Annotated[dict[str, Any], session],
     ) -> TargetCapabilities:
         response.headers.update(PRIVATE)
-        data = await authorized_call(
-            engine, router, user, token_id, revision, target=target
+        data = await WorkspaceInference(engine, router, user, token_id).capabilities(
+            revision, target=target
         )
         project_limit = data["project_max_tokens"]
         alias_limit = data.get("policy", {}).get("limits", {}).get("output_tokens")
@@ -686,12 +674,9 @@ def install(
     ) -> dict[str, Any]:
         if cancel_turn and turn.id != cancel_turn:
             raise HTTPException(409, "This turn is no longer active.")
-        status, result = await authorized_call(
-            engine,
-            router,
-            user,
-            turn.token_id,
-            None,
+        status, result = await WorkspaceInference(
+            engine, router, user, turn.token_id
+        ).background(
             background_id=response["id"],
             cancel=bool(cancel_turn),
         )

@@ -4,7 +4,7 @@ import time
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from api.errors import error_response
-from api.workspace_inference import authorized_call
+from api.workspace_inference import WorkspaceInference
 from concurrency.async_work import compute
 from config.settings import Strict
 from cryptography.fernet import InvalidToken
@@ -271,11 +271,7 @@ def install(
         user: Annotated[dict[str, Any], session],
     ) -> SubmittedJob:
         response.headers.update(PRIVATE)
-        job = await authorized_call(
-            engine,
-            router,
-            user,
-            body.token_id,
+        job = await WorkspaceInference(engine, router, user, body.token_id).restart(
             body.revision,
             idempotency_key=body.idempotency_key,
             restart_of=job_id,
