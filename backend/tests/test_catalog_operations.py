@@ -102,10 +102,14 @@ def test_dedicated_audio_and_ranking_models_publish_only_supported_operations():
     assert caps["rank"].protocol == "rerank"
     assert caps["judge"].moderation == ("text", "image")
     assert caps["voice"].speech_voices == ("alto",)
-    assert facts["voice"]["input_text"] and facts["voice"]["output_audio"]
-    assert facts["transcribe"]["input_audio"] and facts["transcribe"]["output_text"]
-    assert caps["transcribe"].transcription and not caps["transcribe"].translation
-    assert caps["translate"].translation and not caps["translate"].transcription
+    assert facts["voice"]["input_text"]
+    assert facts["voice"]["output_audio"]
+    assert facts["transcribe"]["input_audio"]
+    assert facts["transcribe"]["output_text"]
+    assert caps["transcribe"].transcription
+    assert not caps["transcribe"].translation
+    assert caps["translate"].translation
+    assert not caps["translate"].transcription
 
 
 def test_combined_chat_operations_keep_their_routes_and_explicit_limits():
@@ -128,8 +132,11 @@ def test_combined_chat_operations_keep_their_routes_and_explicit_limits():
     assert page["data"] == [{"id": "multi"}]
     model = caps["multi"]
     assert model.protocol == "chat"
-    assert model.rerank and model.moderation == ("text",)
-    assert model.transcription and model.translation and model.embeddings
+    assert model.rerank
+    assert model.moderation == ("text",)
+    assert model.transcription
+    assert model.translation
+    assert model.embeddings
     assert model.speech.speech_formats == ("wav",)
     assert facts["multi"]["reasoning_efforts"] == ["low", "high"]
 

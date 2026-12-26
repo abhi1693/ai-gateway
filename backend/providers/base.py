@@ -81,17 +81,17 @@ class _Operations:
     def with_chat(
         self, chat: Capabilities, speech: Capabilities | None, embeddings: bool
     ) -> Capabilities:
-        if not self.specialized:
-            return chat
-        return replace(
-            chat,
-            rerank=self.rerank or chat.rerank,
-            moderation=self.moderation or chat.moderation,
-            transcription=self.transcription or chat.transcription,
-            translation=self.translation or chat.translation,
-            speech=speech or chat.speech,
-            embeddings=embeddings or chat.embeddings,
-        )
+        if self.specialized:
+            chat = replace(
+                chat,
+                rerank=self.rerank or chat.rerank,
+                moderation=self.moderation or chat.moderation,
+                transcription=self.transcription or chat.transcription,
+                translation=self.translation or chat.translation,
+                speech=speech or chat.speech,
+                embeddings=embeddings or chat.embeddings,
+            )
+        return chat
 
     def dedicated(
         self, speech: Capabilities | None, embeddings: bool
@@ -101,13 +101,13 @@ class _Operations:
         if self.moderation:
             return Capabilities.moderator(self.moderation)
         if self.audio:
-            if not (speech or self.transcription or self.translation):
-                return None
-            return replace(
-                speech or Capabilities.transcriber(),
-                transcription=self.transcription,
-                translation=self.translation,
-            )
+            if speech or self.transcription or self.translation:
+                speech = replace(
+                    speech or Capabilities.transcriber(),
+                    transcription=self.transcription,
+                    translation=self.translation,
+                )
+            return speech
         if embeddings:
             return Capabilities(
                 protocol="embeddings", inputs=("text",), outputs=("embedding",)

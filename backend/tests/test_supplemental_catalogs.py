@@ -153,7 +153,8 @@ async def test_openrouter_dedicated_catalogs_skip_inactive_models():
     async with httpx.AsyncClient(transport=transport) as client:
         assert await adapter.list_speech(client, provider, caps, facts) == {}
         assert await adapter.list_embeddings(client, provider, facts) == {}
-    assert not caps and not facts
+    assert not caps
+    assert not facts
 
 
 @pytest.mark.parametrize("schema", [{}, {"paths": {"/v1/rerank": {"post": {}}}}, []])
