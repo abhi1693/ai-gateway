@@ -73,21 +73,22 @@ module.exports = async function collectCoverage(page, name) {
   // checkpoint. Take a snapshot at the navigate event, before that happens.
   // The listener also covers pages that have no navigation handler of their own.
   await session.send("Debugger.enable");
-  await session.send("DOMDebugger.setEventListenerBreakpoint", {
-    eventName: "navigate",
-    targetName: "Navigation",
-  });
+  const breakpoint = { eventName: "navigate", targetName: "Navigation" };
+  await session.send("DOMDebugger.setEventListenerBreakpoint", breakpoint);
   await page.addInitScript(() => {
     window.navigation.addEventListener("navigate", () => undefined);
   });
-  session.on("Debugger.paused", async () => {
-    try {
-      await snapshot();
-    } finally {
-      await session.send("Debugger.resume");
-    }
-  });
+  const navigations = [];
+  function onPause() {
+    navigations.push(snapshot().finally(() => session.send("Debugger.resume")));
+  }
+  session.on("Debugger.paused", onPause);
   async function finish() {
+    // The destination may still be handling a redirect when its URL matches.
+    // Stop accepting pauses and finish every resume before detaching.
+    await session.send("DOMDebugger.removeEventListenerBreakpoint", breakpoint);
+    session.off("Debugger.paused", onPause);
+    await Promise.all(navigations);
     await snapshot();
     await session.detach();
     const { mergeScriptCovs } = require("@bcoe/v8-coverage");
