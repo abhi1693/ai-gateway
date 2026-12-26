@@ -84,6 +84,38 @@ def test_incomplete(finish, reason, content):
         assert result.output == []
 
 
+@pytest.mark.parametrize(
+    "event", [{}, {"type": "response.output_text.delta", "delta": 1}]
+)
+async def test_responses_rejects_malformed_events(event):
+    finish = {
+        "type": "response.incomplete",
+        "response": {"status": "incomplete", "output": []},
+    }
+    wire = "".join(f"data: {json.dumps(item)}\n\n" for item in (event, finish))
+    upstream = httpx.Response(200, content=wire)
+    frames = [
+        frame async for frame in grok_responses.stream(upstream, "m", None, False)
+    ]
+    assert json.loads(frames[-1][6:])["error"]["code"] == "upstream_error"
+    assert "[DONE]" not in "".join(frames)
+
+
+async def test_responses_events_stop_at_first_terminal_response():
+    events = [
+        {"type": "response.created"},
+        {
+            "type": "response.incomplete",
+            "response": {"status": "incomplete", "output": []},
+        },
+        {"type": "response.output_text.delta", "delta": "late"},
+    ]
+    wire = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+    upstream = httpx.Response(200, content=wire)
+    (result,) = [item async for item in grok_responses.events(upstream, "m", None)]
+    assert result["choices"][0]["finish_reason"] == "length"
+
+
 @pytest.mark.parametrize("final", ["hello", "different"])
 async def test_responses_stream_reconciles_final_text(final):
     events = [

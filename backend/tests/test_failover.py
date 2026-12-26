@@ -797,7 +797,16 @@ async def test_failed_pin_can_return_to_primary(storage):
 
 
 @pytest.mark.parametrize(
-    "case", ["empty", "failed", "denied", "partial", "refusal", "invalid"]
+    "case",
+    [
+        "empty",
+        "failed",
+        "denied",
+        "partial",
+        "refusal",
+        "refusal_then_error",
+        "invalid",
+    ],
 )
 async def test_responses_stream_failover(storage, monkeypatch, case):
     monkeypatch.setenv("API_SEARCH_PROVIDER", "provider")
@@ -861,6 +870,10 @@ async def test_responses_stream_failover(storage, monkeypatch, case):
                 "denied": [error],
                 "partial": [part, error],
                 "refusal": [done({"type": "refusal", "refusal": "declined"})],
+                "refusal_then_error": [
+                    {"type": "response.refusal.delta", "delta": "declined"},
+                    error,
+                ],
                 "invalid": ["invalid"],
             }[case]
         )

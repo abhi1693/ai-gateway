@@ -28,9 +28,17 @@ def test_video_request_normalizes_duration_and_size():
     assert request["modalities"] == ["video"]
 
 
+def test_video_request_preserves_explicit_aspect_ratio_without_duration():
+    request = videos.prepare(
+        {"model": "a/m", "prompt": "animate a ball", "aspect_ratio": "9:16"}
+    )
+    assert request["video"] == {"aspect_ratio": "9:16"}
+
+
 @pytest.mark.parametrize(
     "fields",
     [
+        {"prompt": "  "},
         {"seconds": 4, "duration": 4},
         {"seconds": "04"},
         {"seconds": False},
