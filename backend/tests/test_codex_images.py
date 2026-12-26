@@ -140,8 +140,7 @@ async def test_failed_turn_keeps_original_error_on_malformed_items(items):
         "error": {"code": "rate_limit_exceeded"},
         "items": items,
     }
+    turn = images.TurnImages(None, "t")
     with pytest.raises(codex_chat.Rejection) as denied:
-        await codex_chat._finish_turn(
-            data, None, 0, images.TurnImages(None, "t"), None, None
-        )
+        await codex_chat._finish_turn(data, None, 0, turn, None, None)
     assert denied.value.code == "codex_rate_limited"

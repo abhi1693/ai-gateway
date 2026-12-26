@@ -29,8 +29,9 @@ def test_decision_pages_require_an_explicit_model_list(data):
 
 def test_subscription_requires_a_model_list():
     provider = Provider(base_url=GROK_PROXY, oauth="xai")
+    adapter = catalog_adapter(provider)
     with pytest.raises(TypeError):
-        catalog_adapter(provider).parse_page({"models": None}, provider, {}, {})
+        adapter.parse_page({"models": None}, provider, {}, {})
 
 
 @pytest.mark.parametrize(
@@ -172,8 +173,9 @@ async def test_no_dedicated_catalog_is_reported_without_falling_back_to_chat(pur
         arguments = [client, CUSTOM]
         if purpose == "speech":
             arguments.append({})
+        discover = getattr(ADAPTER, "list_" + purpose)
         with pytest.raises(CatalogError):
-            await getattr(ADAPTER, "list_" + purpose)(*arguments)
+            await discover(*arguments)
 
 
 def test_embedding_vectors_must_be_an_array():

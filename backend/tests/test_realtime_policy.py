@@ -161,10 +161,10 @@ async def test_idle_sessions_close_on_revocation_or_binary_messages(
         monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     else:
         await remote.queue.put(b"unexpected")
-    with pytest.raises(ValueError if revoked else TypeError):
-        await asyncio.wait_for(
-            realtime.relay(ws, remote, "m", 100, "openai", usage()), 2
-        )
+    meter = usage()
+    async with asyncio.timeout(2):
+        with pytest.raises(ValueError if revoked else TypeError):
+            await realtime.relay(ws, remote, "m", 100, "openai", meter)
     assert remote.sent == []
 
 

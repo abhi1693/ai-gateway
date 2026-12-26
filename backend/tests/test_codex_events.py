@@ -366,12 +366,11 @@ async def test_failed_turn_uses_last_non_retrying_error_and_ignores_unrelated_it
         event("turn/completed", turn={"id": "u", "status": "failed"}),
     ]
     events = codex_chat._TurnEvents(ws, "t", None)
+    stream = codex_chat._turn_output(
+        events, SimpleNamespace(home=None), {}, set(), None, None
+    )
     with pytest.raises(codex_chat.Rejection) as error:
-        await anext(
-            codex_chat._turn_output(
-                events, SimpleNamespace(home=None), {}, set(), None, None
-            )
-        )
+        await anext(stream)
     assert error.value.code == "codex_rate_limited"
     ws.send.assert_not_awaited()
 
@@ -387,12 +386,11 @@ async def test_invalid_delta_interrupts_an_active_text_turn():
         event("item/agentMessage/delta", itemId="a", delta=42),
     ]
     events = codex_chat._TurnEvents(ws, "t", None)
+    stream = codex_chat._turn_output(
+        events, SimpleNamespace(home=None), {}, set(), None, None
+    )
     with pytest.raises(TypeError):
-        await anext(
-            codex_chat._turn_output(
-                events, SimpleNamespace(home=None), {}, set(), None, None
-            )
-        )
+        await anext(stream)
     assert json.loads(ws.send.await_args.args[0])["method"] == "turn/interrupt"
 
 
@@ -410,12 +408,11 @@ async def test_oversize_disconnect_is_only_an_image_error_for_an_image_turn(imag
     ]
     meter = SimpleNamespace(operation="chat")
     events = codex_chat._TurnEvents(ws, "t", None)
+    stream = codex_chat._turn_output(
+        events, SimpleNamespace(home=None), {}, set(), meter, None
+    )
     with pytest.raises(codex_chat.Rejection if image else ConnectionClosed) as error:
-        await anext(
-            codex_chat._turn_output(
-                events, SimpleNamespace(home=None), {}, set(), meter, None
-            )
-        )
+        await anext(stream)
     if image:
         assert error.value.code == "codex_image_unavailable"
         assert meter.operation == "image"
