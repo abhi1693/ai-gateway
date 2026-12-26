@@ -298,7 +298,10 @@ async function main() {
       assert.equal(modelRequests, 2);
       server.output = ""; // Isolate chat diagnostics from the native workspace tests.
       const chat = track(spawn("/opt/codex/.venv/bin/python", ["/opt/router-smoke/codex-chat-smoke.py"], {
-        env: { ...process.env, PYTHONPATH: "/opt/codex" },
+        env: {
+          ...process.env,
+          PYTHONPATH: ["/opt/codex", process.env.PYTHONPATH].filter(Boolean).join(":"),
+        },
         stdio: ["ignore", "pipe", "pipe"],
       }));
       const finished = once(chat, "exit");

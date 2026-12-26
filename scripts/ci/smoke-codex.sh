@@ -3,6 +3,14 @@ set -euo pipefail
 image=$1
 architecture=${2#linux/}
 version=$3
+coverage=()
+if [[ -n ${SMOKE_COVERAGE_DIR:-} ]]; then
+  coverage=(
+    --mount "type=bind,src=$SMOKE_COVERAGE_DIR/instrument,dst=/instrument,readonly"
+    --mount "type=bind,src=$SMOKE_COVERAGE_DIR/results,dst=/reports"
+    -e PYTHONPATH=/instrument -e COVERAGE_CORE=pytrace
+  )
+fi
 container=""
 postgres=""
 cleanup() {
@@ -24,7 +32,7 @@ container=$(docker run -d --network none --read-only --cap-drop ALL \
   --tmpfs /var/lib/codex:rw,nosuid,nodev,size=128m,mode=0700,uid=10001,gid=10001 \
   --tmpfs /var/lib/codex-runtime:rw,nosuid,nodev,size=64m,mode=0700,uid=10001,gid=10001 \
   --tmpfs /run/codex:rw,nosuid,nodev,size=1m,mode=0700,uid=10001,gid=10001 \
-  -e CODEX_SQLITE_HOME=/var/lib/codex-runtime \
+  "${coverage[@]}" -e CODEX_SQLITE_HOME=/var/lib/codex-runtime \
   --mount "type=bind,src=$PWD/scripts/ci,dst=/opt/router-smoke,readonly" \
   --entrypoint node "$image" /opt/router-smoke/smoke-codex.cjs "$version")
 # Test the pinned CLI against an offline model fixture.
@@ -37,7 +45,9 @@ container=""
 echo "Codex $actual_version on $architecture passed native lifecycle checks"
 
 # Share an isolated loopback interface with PostgreSQL. Neither container has egress.
-postgres=$(docker run -d --network none -e POSTGRES_PASSWORD=fixture postgres:19-alpine)
+DB_PASSWORD=$(openssl rand -hex 24)
+export DB_PASSWORD
+postgres=$(POSTGRES_PASSWORD="$DB_PASSWORD" docker run -d --network none -e POSTGRES_PASSWORD postgres:19-alpine)
 for _ in {1..30}; do
   if docker exec "$postgres" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
   sleep 1
@@ -45,7 +55,7 @@ done
 for suite in http router; do
   docker exec "$postgres" createdb -U postgres "$suite"
   docker run --rm --network "container:$postgres" --read-only --cap-drop ALL \
-    -e PGHOST=127.0.0.1 -e PGUSER=postgres -e PGDATABASE="$suite" -e DB_PASSWORD=fixture \
+    "${coverage[@]}" -e PGHOST=127.0.0.1 -e PGUSER=postgres -e PGDATABASE="$suite" -e DB_PASSWORD \
     --tmpfs /run/codex:rw,nosuid,nodev,mode=0700,uid=10001,gid=10001 \
     --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
     --tmpfs /var/lib/codex:rw,mode=0700,uid=10001,gid=10001 \

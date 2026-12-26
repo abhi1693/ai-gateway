@@ -7,7 +7,7 @@ export BROWSER_ARTIFACTS="$PWD/reports/browser"
 mkdir -p "$BROWSER_ARTIFACTS"
 shard=${1:-}
 count=${2:-}
-pytest_args=(backend/tests/*_browser.py)
+pytest_args=()
 report=reports/browser.xml
 coverage_report=reports/browser.info
 if [[ -n $shard ]]; then
@@ -17,8 +17,6 @@ if [[ -n $shard ]]; then
   coverage_report="reports/browser-shard-$shard.info"
 fi
 export COVERAGE_FILE="$PWD/reports/coverage-browser-${shard:-all}"
-uv run --project backend --locked --no-build coverage run \
-  --source=backend,scripts --omit='*/backend/tests/*,*/backend/migrations/*,*/backend/.venv/*' \
-  -m pytest "${pytest_args[@]}" \
+bash scripts/test-postgres.sh --browser "${pytest_args[@]}" \
   "--junitxml=$report" --junitprefix=backend 2>&1 | tee "$BROWSER_ARTIFACTS/pytest.log"
 cat "$BROWSER_COVERAGE"/*/lcov.info > "$coverage_report"
