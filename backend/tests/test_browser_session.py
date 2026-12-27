@@ -41,6 +41,7 @@ def test_account_response_describes_one_person(storage):
         idp.login(c, "one", register=True)
         body = account(c)
         assert body.keys() == {
+            "avatar_url",
             "name",
             "email",
             "csrf_token",
@@ -48,6 +49,7 @@ def test_account_response_describes_one_person(storage):
             "account",
             "accounts",
         }
+        assert body["avatar_url"] is None
         # The provider did not verify this address.
         assert (body["name"], body["email"]) == ("River", None)
         assert db.identity(ISSUER, "one") not in c.get("/api/account").text

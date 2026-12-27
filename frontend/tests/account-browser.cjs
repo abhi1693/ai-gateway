@@ -981,7 +981,10 @@ async function run({ origin, organization, cookies, first }) {
       .first()
       .waitFor();
     await shot("costs-statement");
-    await p.goto(origin + orgPath + "/workspaces");
+    const directory = await p.goto(origin + orgPath + "/workspaces");
+    assert.equal(directory.status(), 200);
+    await link("Design studio").waitFor();
+    assert.equal(await link("Design studio").getAttribute("href"), second);
     await button("Make Design studio default").click();
     await button("Make Default workspace default").click();
     await button("Delete Design studio").click();
