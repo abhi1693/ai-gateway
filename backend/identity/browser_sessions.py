@@ -1,10 +1,12 @@
 """One rotating browser cookie for one verified browser sign-in."""
 
 import hmac
+import json
 import secrets
 import time
-from typing import NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict
 
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, Request, Response
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
@@ -63,6 +65,19 @@ async def load(
     return row
 
 
+def userinfo_credentials(row: db.Browser) -> tuple[str, str] | None:
+    sealed = row.data.get("userinfo")
+    if not sealed:
+        return None
+    try:
+        digest, url, token = json.loads(db.cipher().decrypt(sealed.encode()))
+    except (InvalidToken, ValueError):
+        return None
+    if digest != row.digest:
+        return None
+    return url, token
+
+
 async def replace(
     s: AsyncSession,
     response: Response,
@@ -71,6 +86,9 @@ async def replace(
     previous: db.Browser | None,
     profile: Profile | None,
     expires: int = 0,
+    *,
+    provider_session: str | None = None,
+    userinfo: tuple[str, str] | None = None,
 ) -> None:
     """Called under the old session's row lock."""
     if previous is not None:
@@ -81,18 +99,20 @@ async def replace(
         response.delete_cookie(cookie(origin, COOKIE), secure=secure, httponly=True)
         return
     sid = secrets.token_urlsafe(32)
-    s.add(
-        db.Browser(
-            digest=db.digest(sid),
-            expires=expires,
-            data={
-                "account": profile,
-                "origin": origin,
-                "policy": binding,
-                "csrf": secrets.token_urlsafe(32),
-            },
+    digest = db.digest(sid)
+    data: dict[str, Any] = {
+        "account": profile,
+        "origin": origin,
+        "policy": binding,
+        "csrf": secrets.token_urlsafe(32),
+    }
+    if provider_session:
+        data["provider_session"] = provider_session
+    if userinfo:
+        data["userinfo"] = (
+            db.cipher().encrypt(json.dumps([digest, *userinfo]).encode()).decode()
         )
-    )
+    s.add(db.Browser(digest=digest, expires=expires, data=data))
     response.set_cookie(
         cookie(origin, COOKIE),
         sid,

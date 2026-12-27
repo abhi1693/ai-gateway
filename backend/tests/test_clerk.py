@@ -21,6 +21,8 @@ class Clerk(IdP):
     def __init__(self):
         super().__init__()
         self.active = True
+        self.user_state = {}
+        self.status = 200
         self.verified = True
         self.picture = "https://img.clerk.com/profile"
         self.calls = []
@@ -57,10 +59,13 @@ class Clerk(IdP):
         assert request.url.host == "api.clerk.com"
         assert request.headers["authorization"] == "Bearer " + SECRET
         if path == "/v1/users/user_Alex":
+            if self.status != 200:
+                return httpx.Response(self.status)
             return httpx.Response(
                 200,
                 json={
                     "id": "user_Alex",
+                    **self.user_state,
                     "first_name": "Alex",
                     "image_url": self.picture,
                     "last_name": "River",
@@ -210,3 +215,21 @@ async def test_embedded_sign_in_prunes_abandoned_sessions(storage, embedded):
         assert await s.get(db.Browser, "expired") is None
         assert await s.get(db.Browser, "active") is not None
     assert client.get("/api/onboarding").is_success
+
+
+@pytest.mark.parametrize(
+    "event", ["revoked", "deleted", "locked", "banned", "mismatch"]
+)
+def test_clerk_rechecks_existing_browser_sessions(embedded, event):
+    client, clerk = embedded
+    assert post(client, clerk.token()).status_code == 200
+    assert client.get("/api/onboarding").status_code == 200
+    clerk.status = 429
+    assert client.get("/api/onboarding").status_code == 503
+    clerk.status = 404 if event == "deleted" else 200
+    clerk.active = event != "revoked"
+    clerk.user_state = {"id": "user_Other"} if event == "mismatch" else {event: True}
+    assert client.get("/api/onboarding").status_code == 401
+    clerk.status, clerk.active, clerk.user_state = 200, True, {}
+    assert client.get("/api/onboarding").status_code == 401
+    assert client.get("/onboarding").headers["location"] == "/"

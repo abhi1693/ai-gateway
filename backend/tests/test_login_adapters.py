@@ -563,3 +563,88 @@ def test_zitadel_avatar_and_username_from_userinfo(storage, monkeypatch):
         profile = client.get("/api/account").json()
         assert profile["name"] == "alex"
         assert profile["avatar_url"] == idp.info["picture"]
+
+
+def test_local_better_auth_requires_a_signed_session_id(storage, monkeypatch):
+    configure(monkeypatch, "better-auth")
+    monkeypatch.setenv("BETTER_AUTH_SESSION_SOCKET", "/unused")
+    idp = Hosted()
+    with client_for(storage, idp) as client:
+        idp.params = begin(client)
+        assert finish(client, idp).status_code == 400
+
+
+@pytest.mark.parametrize("revoked", [None, "somebody-else"])
+def test_local_better_auth_invalidates_the_gateway_session(
+    storage, monkeypatch, tmp_path, revoked
+):
+    from http.server import BaseHTTPRequestHandler
+    from socketserver import UnixStreamServer
+    from threading import Thread
+
+    configure(monkeypatch, "better-auth")
+    path = str(tmp_path / "auth.sock")
+    monkeypatch.setenv("BETTER_AUTH_SESSION_SOCKET", path)
+    idp = Hosted()
+    idp.claims = {"sid": "active-session"}
+    subject = "alex"
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.headers["X-Session-ID"] == "active-session"
+            self.send_response(200 if subject else 401)
+            self.end_headers()
+            if subject:
+                self.wfile.write(subject.encode())
+
+        def log_message(self, *args):
+            pass
+
+    with client_for(storage, idp) as client:
+        idp.params = begin(client)
+        assert finish(client, idp).headers["location"] == "/onboarding"
+        # Outages deny access without erasing an otherwise valid session.
+        assert client.get("/api/onboarding").status_code == 503
+        with UnixStreamServer(path, Handler) as service:
+            thread = Thread(target=service.serve_forever, daemon=True)
+            thread.start()
+            try:
+                assert client.get("/api/onboarding").status_code == 200
+                subject = revoked
+                assert client.get("/api/onboarding").status_code == 401
+                subject = "alex"
+                assert client.get("/api/account").status_code == 401
+                assert client.get("/onboarding").headers["location"] == "/"
+            finally:
+                service.shutdown()
+                thread.join()
+
+
+@pytest.mark.parametrize("provider", ["zitadel", "clerk", "better-auth"])
+@pytest.mark.parametrize("event", [401, 403, "subject", "banned", "locked"])
+def test_hosted_browser_session_revocation(storage, monkeypatch, provider, event):
+    configure(monkeypatch, provider)
+    idp = Hosted()
+    status = 200
+
+    def provider_api(request):
+        if request.url.path == "/userinfo" and status != 200:
+            return httpx.Response(status)
+        return idp(request)
+
+    with client_for(storage, provider_api) as client:
+        idp.params = begin(client)
+        assert finish(client, idp).headers["location"] == "/onboarding"
+        assert client.get("/api/onboarding").status_code == 200
+        status = 503
+        assert client.get("/api/onboarding").status_code == 503
+        status = event if isinstance(event, int) else 200
+        if event == "subject":
+            idp.info["sub"] = "other"
+        elif isinstance(event, str):
+            idp.info[event] = True
+        assert client.get("/api/onboarding").status_code == 401
+        idp.info = {"sub": "alex"}
+        status = 200
+        assert client.get("/api/onboarding").status_code == 401
+        assert client.get("/onboarding").headers["location"] == "/"

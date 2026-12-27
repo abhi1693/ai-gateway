@@ -111,3 +111,16 @@ async def test_unusable_session_requires_a_fresh_sign_in(storage, change):
         assert c.get("/api/account").status_code == 401
         assert idp.login(c, "one").status_code == 303
         assert account(c)["workspaces"]
+
+
+async def test_hosted_grant_cannot_move_between_sessions_for_the_same_user(storage):
+    idp = IdP()
+    with app(storage, idp) as first, app(storage, idp) as second:
+        idp.login(first, "one", register=True)
+        idp.login(second, "one")
+        async with AsyncSession(storage) as s, s.begin():
+            source = await s.get(db.Browser, db.digest(first.cookies[COOKIE]))
+            target = await s.get(db.Browser, db.digest(second.cookies[COOKIE]))
+            target.data = {**target.data, "userinfo": source.data["userinfo"]}
+        assert second.get("/api/account").status_code == 401
+        assert first.get("/api/account").status_code == 200

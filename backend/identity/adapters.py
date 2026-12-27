@@ -1,16 +1,27 @@
 """Server-selected login providers. Browser input never chooses an adapter."""
 
+import asyncio
 import base64
 import re
+import time
 from typing import Any
 
+import httpx
 from concurrency.async_work import compute
-from identity.oidc import HostedOIDC, verified_claims
+from fastapi import HTTPException
+from identity.oidc import HostedOIDC, blocked, verified_claims
+from storage import database as db
 
 
 class Zitadel(HostedOIDC):
     # ZITADEL supports prompt=create even when its discovery omits prompts.
     default_prompts = ("login", "create")
+
+    def userinfo_url(self, doc: dict[str, Any]) -> str:
+        return (
+            super().userinfo_url(doc)
+            or self.config.issuer.rstrip("/") + "/oidc/v1/userinfo"
+        )
 
 
 def clerk_issuer(key: str) -> str:
@@ -61,16 +72,10 @@ class Clerk(HostedOIDC):
         user_id, sid = await compute(
             _verified_session, token, keys, self.config.issuer, origin
         )
-        session = await self._backend("sessions/" + sid)
-        if (
-            session["id"] != sid
-            or session["user_id"] != user_id
-            or session["status"] != "active"
-        ):
+        result = await self._active_user(sid, db.identity(self.config.issuer, user_id))
+        if result is None:
             raise ValueError
-        user = await self._backend("users/" + user_id)
-        if user["id"] != user_id or user.get("banned") or user.get("locked"):
-            raise ValueError
+        user, expires = result
         primary = user.get("primary_email_address_id")
         email = next(
             (
@@ -88,12 +93,46 @@ class Clerk(HostedOIDC):
         return {
             "sub": user_id,
             "sid": sid,
-            "exp": int(session["expire_at"]) // 1000,
+            "exp": expires,
             "name": name or user.get("username"),
             "picture": user.get("image_url"),
             "email": email,
             "email_verified": bool(email),
         }
+
+    async def _active_user(
+        self, sid: str, identity: str
+    ) -> tuple[dict[str, Any], int] | None:
+        try:
+            session = await self._backend("sessions/" + sid)
+            user_id = session["user_id"]
+            if (
+                session["id"] != sid
+                or session["status"] != "active"
+                or not re.fullmatch("user_[a-zA-Z0-9]+", user_id)
+                or db.identity(self.config.issuer, user_id) != identity
+            ):
+                return None
+            expires = int(session["expire_at"]) // 1000
+            if expires <= time.time():
+                return None
+            user = await self._backend("users/" + user_id)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+        if user["id"] != user_id or blocked(user):
+            return None
+        return user, expires
+
+    async def active_session(self, row: db.Browser) -> bool:
+        if not self.config.embedded_clerk:
+            return await super().active_session(row)
+        profile = row.data["account"]
+        sid = profile.get("clerk_session")
+        if not sid:
+            return False
+        return await self._active_user(sid, profile["identity"]) is not None
 
     def prompts(self, doc: dict[str, Any], register: bool) -> dict[str, str]:
         # Clerk's hosted sign-in offers sign-up according to its instance policy.
@@ -117,6 +156,34 @@ class Clerk(HostedOIDC):
 
 
 class BetterAuth(HostedOIDC):
+    async def active_session(self, row: db.Browser) -> bool:
+        socket = self.config.better_auth_session_socket
+        if not socket:
+            return await super().active_session(row)
+        sid = row.data.get("provider_session")
+        identity: str = row.data["account"]["identity"]
+        if not sid:
+            return False
+        try:
+            async with (
+                asyncio.timeout(2),
+                httpx.AsyncClient(
+                    transport=httpx.AsyncHTTPTransport(uds=socket, trust_env=False),
+                    timeout=1.5,
+                    trust_env=False,
+                ) as client,
+            ):
+                response = await client.get(
+                    "http://better-auth/session", headers={"X-Session-ID": sid}
+                )
+        except (TimeoutError, httpx.HTTPError):
+            raise HTTPException(503, "Sign-in temporarily unavailable") from None
+        if response.status_code == 401:
+            return False
+        if response.status_code != 200 or not response.text:
+            raise HTTPException(503, "Sign-in temporarily unavailable")
+        return db.identity(self.config.issuer, response.text) == identity
+
     # The OAuth Provider plugin sends profile and email to UserInfo for code
     # grants. Its issuer can include a base path such as /api/auth.
     def userinfo_url(self, doc: dict[str, Any]) -> str:

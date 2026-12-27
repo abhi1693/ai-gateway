@@ -50,6 +50,7 @@ class IdentitySettings(Environment):
     auth_provider: Provider = DEFAULT_PROVIDER
     next_public_clerk_publishable_key: str = ""
     clerk_secret_key: SecretStr = SecretStr("")
+    better_auth_session_socket: str = ""
     oidc_issuer: str = ""
     oidc_client_id: str = ""
     oidc_client_secret: SecretStr = SecretStr("")
@@ -61,6 +62,7 @@ class IdentitySettings(Environment):
 class Login(Strict):
     embedded_clerk: bool = False
     provider: Provider = DEFAULT_PROVIDER
+    better_auth_session_socket: str = ""
     issuer: str = Field(min_length=1)
     client_id: str = Field(pattern=r"\S")
     origin: str = Field(min_length=1)
@@ -106,6 +108,11 @@ class Login(Strict):
         return cls(
             provider=env.auth_provider,
             issuer=env.oidc_issuer,
+            better_auth_session_socket=(
+                env.better_auth_session_socket
+                if env.auth_provider == "better-auth"
+                else ""
+            ),
             extra_scopes=env.oidc_extra_scopes,
             client_id=env.oidc_client_id,
             origin=env.oidc_origin,
@@ -261,11 +268,22 @@ class BrowserAuth:
     def request_origin(self, request: Request) -> str:
         return self._login_context(request)[1]
 
-    async def browser(
-        self, s: AsyncSession, request: Request, *, lock: bool = False
-    ) -> db.Browser:
-        origin = self.request_origin(request)
-        return await sessions.load(s, request, origin, self.session_binding, lock=lock)
+    async def browser(self, request: Request) -> db.Browser:
+        adapter, origin = self._login_context(request)
+        # Release the database connection before the provider round trip.
+        async with AsyncSession(self.engine) as s:
+            row = await sessions.load(s, request, origin, self.session_binding)
+        try:
+            active = await adapter.active_session(row)
+        except _PROVIDER_ERRORS:
+            raise HTTPException(503, "Sign-in temporarily unavailable") from None
+        if not active:
+            async with AsyncSession(self.engine) as s, s.begin():
+                await s.exec(
+                    delete(db.Browser).where(col(db.Browser.digest) == row.digest)
+                )
+            raise HTTPException(401, "Sign in required")
+        return row
 
     async def _grant(
         self, s: AsyncSession, request: Request, who: str, *, scoped: bool
@@ -327,14 +345,13 @@ class BrowserAuth:
 
     async def person(self, request: Request) -> dict[str, Any]:
         """Authenticate the person without selecting an organization."""
-        async with AsyncSession(self.engine) as s, s.begin():
-            row = await self.browser(s, request)
-            profile: sessions.Profile = row.data["account"]
-            return {**profile, "member": profile["identity"], "csrf": row.data["csrf"]}
+        row = await self.browser(request)
+        profile: sessions.Profile = row.data["account"]
+        return {**profile, "member": profile["identity"], "csrf": row.data["csrf"]}
 
     async def authenticate(self, request: Request, *, scoped: bool) -> dict[str, Any]:
+        row = await self.browser(request)
         async with AsyncSession(self.engine) as s, s.begin():
-            row = await self.browser(s, request)
             profile: sessions.Profile = row.data["account"]
             who = profile["identity"]
             return {
@@ -439,14 +456,14 @@ class BrowserAuth:
         try:
             if len(q.getlist("code")) != 1 or not q["code"] or "error" in q:
                 raise ValueError
-            claims = await adapter.exchange(
+            claims, userinfo = await adapter.exchange(
                 origin + CALLBACK_PATH, q["code"], flow["proof"], flow["started"]
             )
         except _PROVIDER_ERRORS:
             return _failed_login(request, origin, flow)
         response = redirect(origin, "/")
         response.headers["location"] = await self._complete(
-            request, response, origin, flow, claims, adapter.config
+            request, response, origin, flow, claims, adapter.config, userinfo
         )
         return response
 
@@ -478,8 +495,17 @@ class BrowserAuth:
         flow: dict[str, Any],
         claims: dict[str, Any],
         login: Login,
+        userinfo: tuple[str, str] | None = None,
     ) -> str:
         now = int(time.time())
+        provider_session = (
+            claims.get("sid") if login.better_auth_session_socket else None
+        )
+        if login.better_auth_session_socket and (
+            not isinstance(provider_session, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", provider_session)
+        ):
+            raise HTTPException(400, "Missing or invalid provider session")
         until = min(now + 28800, claims["exp"])
         if until <= now:
             raise HTTPException(400, "Sign-in expired")
@@ -513,14 +539,24 @@ class BrowserAuth:
             ):
                 profile["clerk_session"] = claims["sid"]
             await sessions.replace(
-                s, response, origin, self.session_binding, current, profile, until
+                s,
+                response,
+                origin,
+                self.session_binding,
+                current,
+                profile,
+                until,
+                provider_session=provider_session,
+                userinfo=None if provider_session else userinfo,
             )
             return destination
 
     async def logout(self, request: Request, response: Response) -> None:
         origin = self.request_origin(request)
         async with AsyncSession(self.engine) as s, s.begin():
-            current = await self.browser(s, request, lock=True)
+            current = await sessions.load(
+                s, request, origin, self.session_binding, lock=True
+            )
             sid = current.data["account"].get("clerk_session")
             await sessions.replace(
                 s, response, origin, self.session_binding, current, None

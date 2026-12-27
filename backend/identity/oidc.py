@@ -11,6 +11,8 @@ from urllib.parse import quote_plus, urlencode, urlsplit
 import httpx
 import jwt
 from concurrency.async_work import TLS, compute, decode
+from identity.browser_sessions import userinfo_credentials
+from storage import database as db
 
 if TYPE_CHECKING:
     from identity.auth import Login
@@ -122,8 +124,12 @@ def _client_method(config: "Login", methods: list[str] | None) -> str:
     raise ValueError("Incompatible OIDC client authentication")
 
 
+def blocked(user: dict[str, Any]) -> bool:
+    return any(user.get(key) for key in ("banned", "locked", "deleted", "disabled"))
+
+
 class HostedOIDC:
-    """One configured issuer. Only per-attempt state goes into the database."""
+    """One configured issuer for sign-in and ongoing UserInfo checks."""
 
     default_prompts: tuple[str, ...] = ("login",)
 
@@ -244,7 +250,7 @@ class HostedOIDC:
 
     async def exchange(
         self, redirect_uri: str, code: str, proof: dict[str, str], started: int
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], tuple[str, str]]:
         doc, method = await self._discover()
         if (
             method != proof["method"]
@@ -275,9 +281,35 @@ class HostedOIDC:
             proof["nonce"],
         )
         self._verify_login(claims, started)
-        if url := doc.get("userinfo_endpoint"):
-            await self._profile(url, tokens, claims)
-        return claims
+        url = doc["userinfo_endpoint"]
+        await self._profile(url, tokens, claims)
+        return claims, (url, tokens["access_token"])
+
+    async def active_session(self, row: db.Browser) -> bool:
+        credentials = userinfo_credentials(row)
+        if not credentials:
+            return False
+        url, token = credentials
+        try:
+            info = await self._json(
+                "GET",
+                url,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Cache-Control": "no-cache",
+                },
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (401, 403):
+                return False
+            raise
+        subject = info["sub"]
+        return (
+            isinstance(subject, str)
+            and db.identity(self.config.issuer, subject)
+            == row.data["account"]["identity"]
+            and not blocked(info)
+        )
 
     async def _profile(
         self, url: str, tokens: dict[str, Any], claims: dict[str, Any]
@@ -292,7 +324,7 @@ class HostedOIDC:
         info = await self._json(
             "GET", url, headers={"Authorization": f"Bearer {token}"}
         )
-        if info["sub"] != claims["sub"]:
+        if info["sub"] != claims["sub"] or blocked(info):
             raise ValueError
         # Only take profile attributes. Never mix an address from one
         # assertion with a verification flag from the other.

@@ -1,0 +1,60 @@
+services:
+  router:
+    ports: !reset []
+    environment:
+      BETTER_AUTH_SESSION_SOCKET: /run/gateway-auth/session.sock
+    volumes:
+      - better-auth-sessions:/run/gateway-auth:ro
+    depends_on:
+      better-auth:
+        condition: service_healthy
+  auth-proxy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export HOST_BRIDGE=$$(ip route show default | awk '{ print $$3; exit }')
+        test -n "$$HOST_BRIDGE"
+        exec caddy run --config /etc/caddy/Caddyfile
+    environment:
+      OIDC_ISSUER: ${OIDC_ISSUER:?Set OIDC_ISSUER}
+      LAN_IP: ${LAN_IP:-}
+    volumes:
+      - ./deploy/better-auth/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:4501:4501"
+    depends_on:
+      - router
+      - better-auth
+  better-auth:
+    build: ./deploy/better-auth
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      BETTER_AUTH_IDENTIFY_URL: ${BETTER_AUTH_IDENTIFY_URL:-}
+      BETTER_AUTH_API_KEY: ${BETTER_AUTH_API_KEY:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${OIDC_ISSUER:?Set OIDC_ISSUER}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID}
+      OIDC_ADDITIONAL_ORIGINS: ${OIDC_ADDITIONAL_ORIGINS:-[]}
+      OIDC_ORIGIN: ${OIDC_ORIGIN:-http://localhost:4501}
+    volumes:
+      - better-auth-data:/data
+      - better-auth-sessions:/run/gateway-auth
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/auth/ok',{headers:{'X-Gateway-Client-IP':'127.0.0.1'}}).then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    develop:
+      watch:
+        - action: rebuild
+          path: ./deploy/better-auth
+          ignore: ["node_modules/", "*.test.mjs"]
+volumes:
+  better-auth-sessions:
+  better-auth-data:

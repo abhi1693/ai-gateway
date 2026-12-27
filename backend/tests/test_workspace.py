@@ -43,6 +43,7 @@ class IdP:
         self.age = 0
         self.methods = ["S256"]
         self.claims = {}
+        self.subjects = {}
 
     def __call__(self, request):
         if request.url.path.endswith("openid-configuration"):
@@ -56,6 +57,9 @@ class IdP:
                     "code_challenge_methods_supported": self.methods,
                 },
             )
+        if request.url.path == "/oidc/v1/userinfo":
+            token = request.headers["authorization"].removeprefix("Bearer ")
+            return httpx.Response(200, json={"sub": self.subjects[token]})
         if request.url.path == "/keys":
             return httpx.Response(
                 200,
@@ -85,7 +89,12 @@ class IdP:
             self.key,
             algorithm="RS256",
         )
-        return httpx.Response(200, json={"id_token": token})
+        access = str(len(self.subjects))
+        self.subjects[access] = self.claims.get("sub", form["code"][0])
+        return httpx.Response(
+            200,
+            json={"id_token": token, "access_token": access, "token_type": "Bearer"},
+        )
 
     def login(self, client, user, *, register=False, tamper=False, onboard=True):
         start = start_login(

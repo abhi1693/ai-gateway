@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AI Gateway</title>
+    <link rel="stylesheet" href="/auth.css" />
+    <meta name="identify-url" content="" />
+    <script defer src="/auth.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>AI Gateway</h1>
+      <form method="post" hidden>
+        <label hidden
+          >Name<input name="name" maxlength="80" autocomplete="name"
+        /></label>
+        <label
+          >Email address<input
+            type="email"
+            name="email"
+            autocomplete="email"
+            required
+        /></label>
+        <label
+          >Password<input
+            type="password"
+            name="password"
+            autocomplete="current-password"
+            required
+        /></label>
+        <p role="alert"></p>
+        <button type="submit">Sign in</button>
+        <a href="/">Back to AI Gateway</a>
+      </form>
+      <noscript>Enable JavaScript to continue.</noscript>
+    </main>
+  </body>
+</html>
