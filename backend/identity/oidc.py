@@ -51,7 +51,15 @@ def challenge(verifier: str) -> str:
     )
 
 
-def signing_key(token: str, keys: dict[str, Any], algorithms: list[str]) -> jwt.PyJWK:
+def verified_claims(
+    token: str,
+    keys: dict[str, Any],
+    *,
+    algorithms: list[str],
+    issuer: str,
+    required: list[str],
+    audience: str | None = None,
+) -> dict[str, Any]:
     # Use the header only for key selection. No claims are read until verification.
     header = jwt.get_unverified_header(token)
     alg = header["alg"]
@@ -67,23 +75,27 @@ def signing_key(token: str, keys: dict[str, Any], algorithms: list[str]) -> jwt.
     ]
     if len(matches) != 1:
         raise ValueError
-    return jwt.PyJWK.from_dict(matches[0], algorithm=alg)
+    key = jwt.PyJWK.from_dict(matches[0], algorithm=alg)
+    return jwt.decode(
+        token,
+        key,
+        algorithms=algorithms,
+        audience=audience,
+        issuer=issuer,
+        options={"verify_signature": True, "require": required},
+    )
 
 
 def user_claims(
     token: str, keys: dict[str, Any], config: "Login", nonce: str
 ) -> dict[str, Any]:
-    key = signing_key(token, keys, ALGS)
-    claims = jwt.decode(
+    claims = verified_claims(
         token,
-        key,
+        keys,
         algorithms=ALGS,
         audience=config.client_id,
         issuer=config.issuer,
-        options={
-            "verify_signature": True,
-            "require": ["iss", "aud", "sub", "iat", "exp", "nonce"],
-        },
+        required=["iss", "aud", "sub", "iat", "exp", "nonce"],
     )
     aud = claims["aud"]
     if (

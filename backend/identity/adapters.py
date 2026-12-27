@@ -4,9 +4,8 @@ import base64
 import re
 from typing import Any
 
-import jwt
 from concurrency.async_work import compute
-from identity.oidc import HostedOIDC, signing_key
+from identity.oidc import HostedOIDC, verified_claims
 
 
 class Zitadel(HostedOIDC):
@@ -26,13 +25,12 @@ def clerk_issuer(key: str) -> str:
 def _verified_session(
     token: str, keys: dict[str, Any], issuer: str, origin: str
 ) -> tuple[str, str]:
-    algorithms = ["RS256"]
-    claims = jwt.decode(
+    claims = verified_claims(
         token,
-        signing_key(token, keys, algorithms),
-        algorithms=algorithms,
+        keys,
+        algorithms=["RS256"],
         issuer=issuer,
-        options={"require": ["exp", "iat", "nbf", "iss", "azp", "sub", "sid"]},
+        required=["exp", "iat", "nbf", "iss", "azp", "sub", "sid"],
     )
     if (
         claims["azp"] != origin

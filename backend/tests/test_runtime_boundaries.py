@@ -43,6 +43,16 @@ def test_oidc_requires_unique_matching_key_and_valid_signature():
         oidc.user_claims(token, keys, config, "different")
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     wrong = jwt.encode(claims, other, algorithm="RS256", headers={"kid": "one"})
+    # Both sign-in adapters must reject an untrusted signature before returning claims.
+    with pytest.raises(jwt.InvalidSignatureError):
+        oidc.verified_claims(
+            wrong,
+            keys,
+            algorithms=["RS256"],
+            issuer=config.issuer,
+            audience=config.client_id,
+            required=["sub"],
+        )
     with pytest.raises(jwt.InvalidSignatureError):
         oidc.user_claims(wrong, keys, config, "nonce")
 
