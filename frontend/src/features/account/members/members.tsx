@@ -18,16 +18,14 @@ export function MembersPage() {
   const { path, open, close: closePath } = useDialogPath("/members");
   const [invitation, setInvitation] = useState<string>();
   const close = () => {
-    if (invitation) setInvitation(undefined);
-    else closePath();
-  };
-  useEffect(() => {
-    const id = invitationId();
-    if (!id) return;
-    setInvitation(id);
+    if (!invitation) return closePath();
     const url = new URL(location.href);
     url.searchParams.delete("invitation");
-    history.replaceState(null, "", url);
+    history.replaceState(history.state, "", url);
+    setInvitation(undefined);
+  };
+  useEffect(() => {
+    setInvitation(invitationId());
   }, []);
   return (
     <Account

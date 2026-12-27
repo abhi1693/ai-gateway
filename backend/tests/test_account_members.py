@@ -971,3 +971,65 @@ def test_removal_during_account_refresh_returns_missing_instead_of_old_workspace
         response = guest.get("/api/account")
         assert response.status_code == 404
         assert response.json() == {"detail": "Account not found"}
+
+
+async def test_upgrade_expires_unattributed_background_copies_only(empty_database):
+    from storage import job_store
+
+    job = db.InferenceJob(
+        id="ordinary",
+        owner="one",
+        token_id="token",
+        scope="scope",
+        dedupe="ordinary",
+        fingerprint="test",
+        status="succeeded",
+        created=1,
+        available=1,
+        deadline=2,
+        finished=2,
+    )
+    payload = job_store.encrypt(job, "response", b"ordinary result")
+    async with empty_database.begin() as conn:
+        await conn.run_sync(_upgrade, "003")
+        await conn.execute(text("""
+            INSERT INTO workspace(id,identity,registered_at,revision,config,rules,credentials)
+            VALUES ('one',repeat('a',64),1,1,'{}','{}','{}')
+        """))
+        await conn.execute(
+            text("""
+            INSERT INTO inferencejob(id,owner,token_id,scope,dedupe,fingerprint,
+                created,available,deadline,finished,status,group_id,request,response,expires)
+            VALUES
+              ('ordinary','one','token','scope','ordinary','test',1,1,2,2,'succeeded',
+                NULL,NULL,:payload,4102444800),
+              ('private','one','token','scope','private','test',1,1,2,2,'succeeded',
+                'resp_bg_private','input','output',4102444800),
+              ('pending','one','token','scope','pending','test',1,1,2,NULL,'queued',
+                'resp_bg_pending','input',NULL,NULL)
+        """),
+            {"payload": payload},
+        )
+        await conn.run_sync(_upgrade, "005")
+        await conn.execute(text("""
+            INSERT INTO inferencejob(id,owner,token_id,scope,dedupe,fingerprint,
+                created,available,deadline,finished,status,group_id,playground_author,response)
+            VALUES ('attributed','one','token','scope','attributed','test',
+                1,1,2,2,'succeeded','resp_bg_attributed',repeat('a',64),'preserved')
+        """))
+        await conn.run_sync(_upgrade, "head")
+    async with AsyncSession(empty_database) as s:
+        attributed = await s.get(db.InferenceJob, "attributed")
+        assert attributed.status == "succeeded"
+        assert attributed.response == b"preserved"
+        ordinary = await s.get(db.InferenceJob, job.id)
+        assert (
+            job_store.decrypt(ordinary, "response", ordinary.response)
+            == b"ordinary result"
+        )
+        for key in ("private", "pending"):
+            copy = await s.get(db.InferenceJob, key)
+            assert copy.status == "expired"
+            assert copy.request is None
+            assert copy.response is None
+            assert copy.group_id is None

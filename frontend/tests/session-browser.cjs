@@ -256,12 +256,15 @@ async function run({ origin }) {
     assert.equal((await p.goto(origin + shared)).status(), 404);
     // A verified invitation survives registration. The first person can
     // transfer ownership and leave without closing the organization.
-    await p.goto(origin + "/");
-    await action("User menu").click();
-    await action("Sign out").click();
-    await signIn.waitFor();
-    person = "third";
     await p.goto(invitation);
+    await p.getByText(/This invitation is unavailable/).waitFor();
+    await p
+      .getByRole("dialog")
+      .getByRole("button", { name: "Sign out" })
+      .click();
+    await signIn.waitFor();
+    assert.equal(p.url(), invitation);
+    person = "third";
     await p.getByText(/with the invited email address/).waitFor();
     await signIn.click();
     await p.getByText(/No account found/).waitFor();

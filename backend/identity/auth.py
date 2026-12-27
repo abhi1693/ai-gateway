@@ -353,6 +353,12 @@ class BrowserAuth:
     async def account(self, request: Request) -> dict[str, Any]:
         return await self.authenticate(request, scoped=False)
 
+    @staticmethod
+    async def _prune_expired(s: AsyncSession) -> None:
+        await s.exec(
+            delete(db.Browser).where(col(db.Browser.expires) <= int(time.time()))
+        )
+
     async def start(
         self, request: Request, response: Response, data: AuthRequest
     ) -> AuthRedirect:
@@ -370,9 +376,7 @@ class BrowserAuth:
         except _PROVIDER_ERRORS:
             raise HTTPException(503, "Identity provider unavailable") from None
         async with AsyncSession(self.engine) as s, s.begin():
-            await s.exec(
-                delete(db.Browser).where(col(db.Browser.expires) <= int(time.time()))
-            )
+            await self._prune_expired(s)
             s.add(
                 db.Browser(
                     digest=db.digest(flow_cookie),
@@ -482,6 +486,8 @@ class BrowserAuth:
         if until <= now:
             raise HTTPException(400, "Sign-in expired")
         async with AsyncSession(self.engine) as s, s.begin():
+            # Embedded sign-ins skip the hosted authorization start.
+            await self._prune_expired(s)
             current = await s.get(
                 db.Browser, sessions.session_key(request, origin), with_for_update=True
             )

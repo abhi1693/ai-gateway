@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from api import web
+from costs import totals
 from costs.models import CostCall
 from costs.totals import DAY, RAW_DAYS
 from sqlalchemy import text
@@ -12,7 +13,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
 from test_account import SCOPE, account, create, headers
-from test_account_members import ACCEPT, ROOT, invite, team
+from test_account_members import ACCEPT, ROOT, _upgrade, invite, team
 from test_workspace import ISSUER, ORIGIN, IdP, app
 
 START = "/api/onboarding"
@@ -277,23 +278,29 @@ async def test_only_a_successful_answer_completes_setup(storage):
 
 
 @pytest.mark.parametrize(("age", "expected"), [(1, False), (RAW_DAYS + 1, True)])
-async def test_setup_stays_complete_after_call_details_expire(storage, age, expected):
-    # Recent totals can describe failures only. Older ones have no calls left.
-    idp = IdP()
-    with app(storage, idp) as c:
-        idp.login(c, "one", register=True)
-        async with AsyncSession(storage) as s, s.begin():
-            await s.exec(
-                text(
-                    "INSERT INTO costbucket(owner,span,bucket,data) "
-                    "VALUES (:owner,86400,:bucket,'[]')"
-                ),
-                params={
-                    "owner": c.headers[SCOPE],
-                    "bucket": (int(time.time()) // DAY - age) * DAY,
-                },
-            )
-        assert answered(c) is expected
+async def test_setup_stays_complete_after_call_details_expire(
+    empty_database, age, expected
+):
+    # Older deployments retained daily totals without per-call success flags.
+    async with empty_database.begin() as conn:
+        await conn.run_sync(_upgrade, "005")
+        await conn.execute(text("""
+            INSERT INTO workspace(id,revision,config,rules,credentials)
+            VALUES ('old',1,'{}','{}','{}'), ('recent',1,'{}','{}','{}')
+        """))
+        await conn.execute(
+            text(
+                "INSERT INTO costbucket(owner,span,bucket,data) VALUES ('old',86400,:bucket,'[]')"
+            ),
+            {"bucket": (int(time.time()) // DAY - age) * DAY},
+        )
+    async with AsyncSession(empty_database) as s, s.begin():
+        s.add(call("recent", success=True))
+    async with empty_database.begin() as conn:
+        await conn.run_sync(_upgrade, "head")
+    await totals.refresh(empty_database, int(time.time()) + 500 * DAY)
+    assert await totals.answered(empty_database, "old") is expected
+    assert await totals.answered(empty_database, "recent") is True
 
 
 def test_workspace_reports_the_viewers_role(storage):
@@ -327,3 +334,26 @@ def test_page_paths_bind_organization_and_workspace(storage):
             ).status_code
             == 404
         )
+
+
+async def test_setup_survives_entire_cost_retention_window(storage):
+    idp = IdP()
+    with app(storage, idp) as c:
+        idp.login(c, "one", register=True)
+        owner = c.headers[SCOPE]
+        other = create(c, "Other")["id"]
+        async with AsyncSession(storage) as s, s.begin():
+            s.add(call(owner, success=None))
+            s.add(call(other, success=False, ordinal=1))
+        async with AsyncSession(storage) as s, s.begin():
+            await s.exec(
+                text("UPDATE costcall SET success=true WHERE owner=:id"),
+                params={"id": owner},
+            )
+        await totals.refresh(storage, int(time.time()))
+        await totals.refresh(storage, int(time.time()) + 500 * DAY)
+        async with AsyncSession(storage) as s:
+            assert not await s.scalar(text("SELECT count(*) FROM costcall"))
+            assert not await s.scalar(text("SELECT count(*) FROM costbucket"))
+        assert answered(c) is True
+        assert answered(c, other) is False

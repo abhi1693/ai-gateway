@@ -8,6 +8,8 @@ import httpx
 import jwt
 import pytest
 from api import web
+from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import database as db
 from test_login_adapters import client_for, configure
 from test_workspace import ISSUER, ORIGIN, IdP, start_login
 
@@ -195,3 +197,16 @@ def test_clerk_avatar_is_limited_to_provider_images(embedded, trusted):
         "/o/" + client.get("/api/account").json()["account"]["id"] + "/profile"
     ).headers["content-security-policy"]
     assert "https://img.clerk.com" in policy.split("img-src ")[1].split(";")[0]
+
+
+async def test_embedded_sign_in_prunes_abandoned_sessions(storage, embedded):
+    client, clerk = embedded
+    now = int(time.time())
+    async with AsyncSession(storage) as s, s.begin():
+        s.add(db.Browser(digest="expired", expires=now - 1, data={"name": "old"}))
+        s.add(db.Browser(digest="active", expires=now + 300, data={"name": "other"}))
+    assert post(client, clerk.token()).status_code == 200
+    async with AsyncSession(storage) as s:
+        assert await s.get(db.Browser, "expired") is None
+        assert await s.get(db.Browser, "active") is not None
+    assert client.get("/api/onboarding").is_success

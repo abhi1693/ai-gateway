@@ -937,6 +937,10 @@ The router uses PostgreSQL through SQLAlchemy’s async engine, SQLModel AsyncSe
 
 The migration service runs Alembic through the current head. Revision `004` assigns each existing sign-in a private organization, preserving workspace IDs, account labels, API tokens, budgets, cache settings and Playground chat ownership. Workspaces managed outside browser sign-in keep their existing ownership. Revision `005` records registered sign-ins separately from organization memberships. Existing members keep their access. New users can return to onboarding after signing out or leaving their last team.
 
+Revision `006` records workspace setup completion independently of cost retention. It preserves the previous setup state using successful calls or daily summaries older than 35 days. It cannot recover activity that had already aged out. Future completions require a successful call.
+
+Before upgrading, stop the old router and worker and let background Responses finish. Save any results you still need. Earlier versions kept Playground and API background Responses in the same format, even after a chat was deleted. Revision `006` expires unattributed `resp_bg_` copies, including pending requests and API-created copies. Ordinary jobs, attributed responses and the encrypted chat history stay intact.
+
 Back up the database before migration and allow time for the chat ownership backfill. Run the matching router and worker after the migration succeeds. There is no automatic downgrade from shared organizations to single-user ownership. To return to the earlier release, restore its database backup and matching application version. Changes made since the backup would be lost.
 
 Provider configuration is stored in PostgreSQL. Accounts, projects, routing policies and credentials belong to registered workspaces. The API never seeds them from the deployment environment. Multiple accounts can use the same provider. Local provider accounts can each use a different base URL.

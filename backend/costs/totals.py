@@ -576,21 +576,6 @@ async def refresh(engine: AsyncEngine, now: int | None = None, limit: int = 128)
 
 
 async def answered(engine: AsyncEngine, owner: str) -> bool:
-    """Whether a provider has ever completed a request in this workspace.
-
-    Calls expire after RAW_DAYS. Daily totals don't record success, so an older
-    total counts as an established workspace.
-    """
+    """The first successful answer remains recorded until workspace deletion."""
     async with AsyncSession(engine) as s:
-        found = await s.scalar(
-            text("""SELECT EXISTS(SELECT 1 FROM costcall
-                WHERE owner=:owner AND success)
-                OR EXISTS(SELECT 1 FROM costbucket
-                WHERE owner=:owner AND span=:day AND bucket<:raw)"""),
-            {
-                "owner": owner,
-                "day": DAY,
-                "raw": (int(time.time()) // DAY - RAW_DAYS) * DAY,
-            },
-        )
-    return bool(found)
+        return await s.get(db.WorkspaceAnswer, owner) is not None

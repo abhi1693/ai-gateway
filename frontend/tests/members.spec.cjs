@@ -650,10 +650,47 @@ test("a verified invitation can be shared without a code in the link", async ({
   await expect(app.button("Join organization")).toHaveCount(0);
   pending.resolve();
   await expect(page.getByText(/This invitation is unavailable/)).toBeVisible();
+  await expect(page).toHaveURL(
+    "https://router.invalid" + app.root + "/members" + url.search,
+  );
   await expect(app.button("Join organization")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(
+    "https://router.invalid" + app.root + "/members",
+  );
 });
+
+for (const phase of ["wrong email", "expired session"]) {
+  test(
+    "invitation survives reauthentication after " + phase,
+    async ({ page, app }) => {
+      await alone(page);
+      const wrong = phase === "wrong email";
+      await page.route("**/api/account/invitations/" + invitation.id, (route) =>
+        route.fulfill(
+          wrong
+            ? { status: 404, json: error("Invitation unavailable") }
+            : { json: invitationPreview },
+        ),
+      );
+      await page.route("**/auth/logout", (route) =>
+        route.fulfill({ status: 204 }),
+      );
+      await page.route("**/api/account/invitations/accept", (route) =>
+        route.fulfill({ status: 401, json: error("Sign in again") }),
+      );
+      await app.account("members?invitation=" + invitation.id);
+      const dialog = page.getByRole("dialog");
+      await dialog
+        .getByRole("button", { name: wrong ? "Sign out" : "Join organization" })
+        .click();
+      await expect(page).toHaveURL(
+        "https://router.invalid/?invitation=" + invitation.id,
+      );
+    },
+  );
+}
 
 test("a failed invitation leaves the current account in place until a successful retry", async ({
   app,
@@ -696,7 +733,10 @@ test("a failed invitation leaves the current account in place until a successful
   await app.button("Join organization").click();
   await expect(app.error("Please retry")).toBeVisible();
   await expect(page).toHaveURL(
-    "https://router.invalid" + app.root + "/members",
+    "https://router.invalid" +
+      app.root +
+      "/members?invitation=" +
+      invitation.id,
   );
   await expect(dialog).toBeVisible();
   await expect(app.button("Join organization")).toBeEnabled();

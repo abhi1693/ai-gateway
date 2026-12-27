@@ -131,6 +131,10 @@ class RetainedCost(SQLModel, table=True):
     data: list[dict[str, Any]] = Field(sa_column=Column(JSONB, nullable=False))
 
 
+class WorkspaceAnswer(SQLModel, table=True):
+    owner: str = Field(primary_key=True, foreign_key=WORKSPACE_FK, ondelete="CASCADE")
+
+
 class Workspace(SQLModel, table=True):
     cache_revision: int = 1
     cache_config: dict[str, Any] = Field(

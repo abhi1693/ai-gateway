@@ -25,7 +25,7 @@ import {
 import { AccountControl } from "@/features/account/account-control";
 import { useSessionChanges } from "@/features/account/session";
 import { BrandMark } from "@/ui/molecules/brand";
-import { accountHref } from "@/lib/account-scope";
+import { accountHref, withInvitation } from "@/lib/account-scope";
 import {
   accountSections,
   canManage,
@@ -147,7 +147,7 @@ export function Shell(props: ShellProps) {
   function fail(e: unknown) {
     if (e instanceof ApiError && e.status === 401) {
       client.clear();
-      location.replace("/");
+      location.replace(withInvitation("/"));
       return e.message;
     }
     const message = describe(e);
@@ -160,7 +160,7 @@ export function Shell(props: ShellProps) {
   useEffect(() => {
     if (failure instanceof ApiError && failure.status === 401) {
       client.clear();
-      location.replace("/");
+      location.replace(withInvitation("/"));
     }
   }, [failure, client]);
   const parent = destinations.find(([label]) => title === label);
