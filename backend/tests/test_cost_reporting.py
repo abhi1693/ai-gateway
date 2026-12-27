@@ -173,3 +173,14 @@ async def test_retained_aggregates_cannot_be_exported_as_individual_calls(storag
     wide = CostFilters(period="custom", start=now - 401 * DAY, end=now)
     with pytest.raises(HTTPException, match="400 days"):
         wide.dates(now)
+
+
+async def test_cost_history_covers_the_full_retention_window(storage):
+    now = int(time.time())
+    owner = "a" * 32
+    async with db.AsyncSession(storage) as session, session.begin():
+        workspace = await session.get(db.Workspace, "local")
+        workspace.identity = owner
+        workspace.registered_at = now - 400 * DAY
+    report = await totals.report(storage, owner, "local", CostFilters(), now=now)
+    assert report.history_since == totals.calendar_floor(now)

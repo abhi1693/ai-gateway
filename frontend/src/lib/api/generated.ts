@@ -179,7 +179,6 @@ export interface AccountRef {
   created: number;
   id: string;
   name: string;
-  own: boolean;
   role: AccountRefRole;
 }
 
@@ -702,7 +701,6 @@ export type AuditEntryAction = typeof AuditEntryAction[keyof typeof AuditEntryAc
 
 
 export const AuditEntryAction = {
-  personal_created: 'personal_created',
   team_created: 'team_created',
   account_renamed: 'account_renamed',
   ownership_transferred: 'ownership_transferred',
@@ -2177,7 +2175,6 @@ export interface Member {
   created: number;
   email: string | null;
   id: string;
-  is_holder: boolean;
   is_self: boolean;
   name: string | null;
   role: MemberRole;

@@ -1,13 +1,14 @@
 import { organizationHref } from "@/lib/navigation";
 import type { ReactNode } from "react";
 import { Link } from "../atoms";
-import { AccountSwitcher, type AccountChoice } from "./account-switcher";
+import type { PickerChoice } from "./picker";
+import { AccountSwitcher } from "./account-switcher";
 import { WorkspaceSwitcher, type WorkspaceChoice } from "./workspace-switcher";
 
 export type ScopeProps = {
   mark: ReactNode;
   account: string;
-  accounts: AccountChoice[];
+  accounts: PickerChoice[];
   workspace?: string;
   choices: WorkspaceChoice[];
   canCreate: boolean;

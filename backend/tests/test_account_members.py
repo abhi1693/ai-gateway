@@ -6,8 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 import pytest
-from alembic import command
-from costs.models import CostBudget, CostCall, CostPeriod
+from costs.models import CostCall
 from fastapi.routing import APIRoute
 from identity import access
 from sqlalchemy import text
@@ -90,21 +89,8 @@ def team(storage, *roles):
             c.__exit__(None, None, None)
 
 
-async def provision_personal(storage, *names):
-    """Existing private accounts predate the invitation-ready onboarding form."""
-    async with AsyncSession(storage) as session, session.begin():
-        for name in names:
-            org, _ = await db.create_account(
-                session, db.identity(ISSUER, name), name=name.title(), personal=True
-            )
-            session.add(db.new_workspace(org.id))
-
-
 @pytest.mark.parametrize("chosen", ["Studio", "Personal"])
-async def test_personal_organization_keeps_its_chosen_name_after_sign_in(
-    storage, chosen
-):
-    await provision_personal(storage, "one")
+def test_organization_keeps_its_chosen_name_after_sign_in(storage, chosen):
     idp = IdP()
     with app(storage, idp) as c, app(storage, idp) as other:
         person(c, idp, "one")
@@ -112,8 +98,8 @@ async def test_personal_organization_keeps_its_chosen_name_after_sign_in(
         body = account(c)
         mine = body["account"]
         assert body["accounts"] == [mine]
-        assert (mine["name"], mine["own"], mine["role"]) == ("One", True, "owner")
-        # The internal key is derived from the sign-in and stays on the server.
+        assert set(mine) == {"id", "name", "created", "role"}
+        assert (mine["name"], mine["role"]) == ("One", "owner")
         assert db.identity(ISSUER, "one") not in c.get("/api/account").text
         assert other.get(f"{ROOT}/{mine['id']}/members").status_code == 404
         assert other.get("/api/account", headers={ORG: mine["id"]}).status_code == 404
@@ -128,15 +114,16 @@ async def test_personal_organization_keeps_its_chosen_name_after_sign_in(
         assert account(c)["account"]["name"] == chosen
 
 
-async def test_personal_accounts_cannot_be_shared_or_abandoned(storage):
-    await provision_personal(storage, "one")
+def test_first_organization_allows_invitations_and_protects_its_last_owner(
+    storage,
+):
     idp = IdP()
     with app(storage, idp) as c:
         person(c, idp, "one")
         mine = account(c)["account"]
-        assert invite(c, mine).status_code == 403
+        assert invite(c, mine).status_code == 201
         holder = members(c, mine)["One"]
-        assert holder["is_holder"]
+        assert holder["is_self"] and "is_holder" not in holder
         path = f"{ROOT}/{mine['id']}/members/{holder['id']}"
         assert c.delete(path, headers=headers(c)).status_code == 409
         assert (
@@ -145,9 +132,11 @@ async def test_personal_accounts_cannot_be_shared_or_abandoned(storage):
         assert c.post(ROOT, json={"name": "Team"}).status_code == 403
         assert c.post(ROOT, headers=headers(c), json={"name": "   "}).status_code == 422
         second = shared(c, "  Studio  ")
-        assert second["name"] == "Studio" and not second["own"]
+        assert second["name"] == "Studio"
         assert second["id"] != mine["id"]
-        assert account(c)["account"] == mine
+        assert (
+            c.get("/api/account", headers={ORG: mine["id"]}).json()["account"] == mine
+        )
         assert len(workspaces(c, second)) == 1
         assert workspaces(c, second)[0]["is_default"]
 
@@ -171,7 +160,6 @@ def test_invalid_display_name_does_not_prevent_sign_in_or_team_membership(storag
 def test_transfer_hands_over_the_team_without_moving_its_workspaces(storage):
     with team(storage, "member") as (org, space, founder, partner):
         people = members(founder, org)
-        assert not any(p["is_holder"] for p in people.values())
         root = f"{ROOT}/{org['id']}"
         path = root + "/members/" + people["Owner"]["id"]
         assert founder.delete(path, headers=headers(founder)).status_code == 409
@@ -243,13 +231,12 @@ def test_simultaneous_owner_departures_leave_one_owner(storage):
         assert len(members((first, second)[codes.index(409)], org)) == 1
 
 
-async def test_shared_workspaces_stay_apart_from_the_members_own(storage):
-    await provision_personal(storage, "admin1")
+def test_shared_workspaces_stay_apart_from_the_members_own(storage):
     with team(storage, "admin") as (org, space, owner, admin):
         listed = {a["name"]: a for a in account(admin)["accounts"]}
-        assert listed["Acme"]["role"] == "admin" and not listed["Acme"]["own"]
+        assert listed["Acme"]["role"] == "admin"
         assert [w["id"] for w in workspaces(admin, org)] == [space]
-        # Without a workspace or account, a request means their own.
+        admin.headers[ORG] = listed["Admin1"]["id"]
         del admin.headers[SCOPE]
         personal = account(admin)["workspaces"]
         assert space not in {w["id"] for w in personal}
@@ -263,6 +250,7 @@ async def test_shared_workspaces_stay_apart_from_the_members_own(storage):
         )
         assert made.status_code == 201
         assert made.json()["id"] in {w["id"] for w in workspaces(owner, org)}
+        del admin.headers[ORG]
         admin.headers[SCOPE] = space
         saved = admin.post(
             "/api/workspace/providers/hosted",
@@ -275,8 +263,7 @@ async def test_shared_workspaces_stay_apart_from_the_members_own(storage):
         assert response.status_code == 404
 
 
-async def test_removed_member_loses_access_on_the_next_request(storage):
-    await provision_personal(storage, "member1")
+def test_removed_member_loses_access_on_the_next_request(storage):
     with team(storage, "member") as (org, _, owner, member):
         assert member.get("/api/workspace").status_code == 200
         target = members(owner, org)["Member1"]
@@ -288,7 +275,7 @@ async def test_removed_member_loses_access_on_the_next_request(storage):
         assert owner.delete(path, headers=headers(owner)).status_code == 404
         assert member.get("/api/account").status_code == 404
         del member.headers[SCOPE]
-        assert account(member)["account"]["own"]
+        assert account(member)["account"]["name"] == "Member1"
 
 
 def test_member_can_use_but_not_configure_a_workspace(storage):
@@ -607,171 +594,16 @@ async def test_deleted_workspace_keeps_its_costs_with_the_account(storage):
     assert sum(item["calls"] for item in recent) == 2
 
 
-def _upgrade(connection, revision):
-    config = db.migration_config()
-    config.attributes["connection"] = connection
-    command.upgrade(config, revision)
-
-
-async def test_large_chat_upgrade_bounds_writes_and_preserves_every_author(
-    empty_database,
-):
-    # Simulate a database that refuses large updates without relying on CI timing.
-    async with empty_database.begin() as conn:
-        await conn.run_sync(_upgrade, "003")
-        for sql in (
-            """
-            INSERT INTO workspace(id,identity,registered_at,revision,config,rules,credentials)
-            VALUES ('one',repeat('a',64),1,1,'{}','{}','{}'),
-                   ('two',repeat('b',64),2,1,'{}','{}','{}'),
-                   ('local',NULL,NULL,1,'{}','{}','{}')
-            """,
-            """
-            INSERT INTO playgroundchat(id,owner,title,updated,head,turns)
-            SELECT lpad(n::text,32,'0'),
-                   CASE WHEN n <= 10000 THEN 'local' WHEN n%2=0 THEN 'one' ELSE 'two' END,
-                   'x',n,'h',1 FROM generate_series(1,30001) n
-            """,
-            """
-            CREATE FUNCTION bound_writes() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN
-              IF (SELECT count(*) FROM changed) > 10000 THEN
-                RAISE EXCEPTION 'Too many chats in one statement';
-              END IF;
-              RETURN NULL;
-            END $$
-            """,
-            """
-            CREATE TRIGGER bound_writes AFTER UPDATE ON playgroundchat
-            REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION bound_writes()
-            """,
-        ):
-            await conn.execute(text(sql))
-        await conn.run_sync(_upgrade, "head")
-        counts = await conn.execute(text("""
-            SELECT c.owner, count(*) FROM playgroundchat c JOIN workspace w ON w.id=c.owner
-            WHERE c.author IS NOT DISTINCT FROM w.identity GROUP BY c.owner
-            """))
-        assert dict(counts.all()) == {"local": 10000, "one": 10000, "two": 10001}
-
-
-async def test_upgrade_gives_existing_sign_ins_their_own_organization(empty_database):
-    who, waiting = "a" * 64, "b" * 64
-
-    insert = text(
-        "INSERT INTO workspace(id,identity,registered_at,revision,config,rules,"
-        "credentials,name,is_default) VALUES (:id,:who,:at,1,'{}','{}','{}',:name,:d)"
-    )
-    async with empty_database.begin() as conn:
-        await conn.run_sync(_upgrade, "003")
-        for values in (
-            {"id": "1" * 32, "who": who, "at": 5, "name": "A", "d": True},
-            {"id": "2" * 32, "who": who, "at": 9, "name": "B", "d": False},
-            {"id": "3" * 32, "who": waiting, "at": None, "name": "C", "d": True},
-            {"id": "local", "who": None, "at": None, "name": "D", "d": True},
-        ):
-            await conn.execute(insert, values)
-        await conn.execute(
-            text(
-                "INSERT INTO playgroundchat(id,owner,title,updated,head,turns) "
-                "VALUES ('c',:o,'x',1,'h',1)"
-            ),
-            {"o": "2" * 32},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO accountprofile(identity,label,cache_config,cache_revision) VALUES(:who,'Home lab',jsonb_build_object('prompt','off'),3)"
-            ),
-            {"who": who},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO apitoken(digest,id,owner,issued_to,label,project,created) VALUES(:digest,'app',:workspace,:who,'Tool','_personal',9)"
-            ),
-            {"digest": "9" * 64, "workspace": "2" * 32, "who": who},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO costbudget(id,identity,scope,subject,period,mode,limit_usd) VALUES('existing',:who,'account','','month','enforce',100)"
-            ),
-            {"who": who},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO costperiod(budget_id,start,spent,reserved,unresolved) VALUES('existing',0,5,1,2)"
-            )
-        )
-        await conn.run_sync(_upgrade, "head")
-    async with AsyncSession(empty_database) as s:
-        assert (await s.exec(select(db.RegisteredIdentity.identity))).all() == [who]
-        orgs = {o.id: o for o in (await s.exec(select(db.Organization))).all()}
-        assert orgs.keys() == {who, waiting}
-        assert orgs[who].name == "Home lab"
-        assert orgs[waiting].name == "Personal"
-        profile = await s.get(db.AccountProfile, who)
-        assert (profile.cache_revision, profile.cache_config) == (3, {"prompt": "off"})
-        token = await s.get(db.ApiToken, "9" * 64)
-        assert (token.owner, token.issued_to, token.label) == ("2" * 32, who, "Tool")
-        budget = await s.get(CostBudget, "existing")
-        assert (budget.identity, budget.limit_usd, budget.mode) == (who, 100, "enforce")
-        balance = await s.get(CostPeriod, ("existing", 0))
-        assert (balance.spent, balance.reserved, balance.unresolved) == (5, 1, 2)
-        assert all(o.personal for o in orgs.values())
-        assert len({o.public_id for o in orgs.values()}) == 2
-        assert not {o.public_id for o in orgs.values()} & orgs.keys()
-        links = (await s.exec(select(db.Membership))).all()
-        assert {(m.organization, m.identity, m.role) for m in links} == {
-            (who, who, "owner"),
-            (waiting, waiting, "owner"),
-        }
-        assert (await s.exec(select(db.PlaygroundChat.author))).all() == [who]
-        kept = (await s.exec(select(db.Workspace.id, db.Workspace.identity))).all()
-        assert ("2" * 32, who) in kept and ("local", None) in kept
-
-
-async def test_upgrade_registers_people_without_treating_a_team_as_a_sign_in(
-    empty_database,
-):
-    owner, guest = db.identity(ISSUER, "owner"), db.identity(ISSUER, "guest")
-    async with empty_database.begin() as conn:
-        await conn.run_sync(_upgrade, "004")
-    async with AsyncSession(empty_database) as s, s.begin():
-        personal, _ = await db.create_account(s, owner)
-        team_org, _ = await db.create_account(s, owner, personal=False, name="Studio")
-        s.add(db.new_workspace(personal.id))
-        s.add(db.new_workspace(team_org.id))
-        await db.add_member(s, team_org.id, guest, "member")
-        team_id = team_org.id
-    async with empty_database.begin() as conn:
-        await conn.run_sync(_upgrade, "head")
-    async with AsyncSession(empty_database) as s, s.begin():
-        assert set((await s.exec(select(db.RegisteredIdentity.identity))).all()) == {
-            owner,
-            guest,
-        }
-        participant = await s.get(db.Membership, (team_id, guest))
-        assert participant.role == "member"
-        await s.delete(participant)
-    # A person who leaves their last team can sign in and finish setup.
-    idp = IdP()
-    with app(empty_database, idp) as c:
-        assert idp.login(c, "guest", onboard=False).headers["location"] == "/onboarding"
-    async with AsyncSession(empty_database) as s:
-        assert await db.login_state(s, owner, register=False) == "active"
-        assert await db.login_state(s, team_id, register=False) == "unknown"
-
-
-async def test_account_follows_the_workspace_and_names_the_account(storage):
-    await provision_personal(storage, "owner", "member1")
+def test_account_follows_the_workspace_and_names_the_account(storage):
     with team(storage, "member") as (org, space, owner, member):
         for c, role in ((owner, "owner"), (member, "member")):
             # A workspace page knows only its workspace.
             body = c.get("/api/account").json()
             assert [w["id"] for w in body["workspaces"]] == [space]
-            assert body["account"] == {**org, "role": role, "own": False}
+            assert body["account"] == {**org, "role": role}
             del c.headers[SCOPE]
-            own = c.get("/api/account").json()["account"]
-            assert own["own"]
+            own = next(a for a in body["accounts"] if a["id"] != org["id"])
+            assert own["role"] == "owner"
             # An explicit account wins over the workspace.
             chosen = {ORG: own["id"], SCOPE: space}
             assert c.get("/api/account", headers=chosen).json()["account"] == own
@@ -789,7 +621,7 @@ def test_account_rejects_workspaces_from_other_accounts(storage):
             assert response.json() == {"detail": "Workspace not found"}
 
 
-def test_ambiguous_account_headers_do_not_fall_back_to_a_private_account(storage):
+def test_ambiguous_account_headers_do_not_fall_back_to_another_organization(storage):
     with team(storage, "member") as (org, space, _, member):
         del member.headers[SCOPE]
         mine = account(member)
@@ -971,65 +803,3 @@ def test_removal_during_account_refresh_returns_missing_instead_of_old_workspace
         response = guest.get("/api/account")
         assert response.status_code == 404
         assert response.json() == {"detail": "Account not found"}
-
-
-async def test_upgrade_expires_unattributed_background_copies_only(empty_database):
-    from storage import job_store
-
-    job = db.InferenceJob(
-        id="ordinary",
-        owner="one",
-        token_id="token",
-        scope="scope",
-        dedupe="ordinary",
-        fingerprint="test",
-        status="succeeded",
-        created=1,
-        available=1,
-        deadline=2,
-        finished=2,
-    )
-    payload = job_store.encrypt(job, "response", b"ordinary result")
-    async with empty_database.begin() as conn:
-        await conn.run_sync(_upgrade, "003")
-        await conn.execute(text("""
-            INSERT INTO workspace(id,identity,registered_at,revision,config,rules,credentials)
-            VALUES ('one',repeat('a',64),1,1,'{}','{}','{}')
-        """))
-        await conn.execute(
-            text("""
-            INSERT INTO inferencejob(id,owner,token_id,scope,dedupe,fingerprint,
-                created,available,deadline,finished,status,group_id,request,response,expires)
-            VALUES
-              ('ordinary','one','token','scope','ordinary','test',1,1,2,2,'succeeded',
-                NULL,NULL,:payload,4102444800),
-              ('private','one','token','scope','private','test',1,1,2,2,'succeeded',
-                'resp_bg_private','input','output',4102444800),
-              ('pending','one','token','scope','pending','test',1,1,2,NULL,'queued',
-                'resp_bg_pending','input',NULL,NULL)
-        """),
-            {"payload": payload},
-        )
-        await conn.run_sync(_upgrade, "005")
-        await conn.execute(text("""
-            INSERT INTO inferencejob(id,owner,token_id,scope,dedupe,fingerprint,
-                created,available,deadline,finished,status,group_id,playground_author,response)
-            VALUES ('attributed','one','token','scope','attributed','test',
-                1,1,2,2,'succeeded','resp_bg_attributed',repeat('a',64),'preserved')
-        """))
-        await conn.run_sync(_upgrade, "head")
-    async with AsyncSession(empty_database) as s:
-        attributed = await s.get(db.InferenceJob, "attributed")
-        assert attributed.status == "succeeded"
-        assert attributed.response == b"preserved"
-        ordinary = await s.get(db.InferenceJob, job.id)
-        assert (
-            job_store.decrypt(ordinary, "response", ordinary.response)
-            == b"ordinary result"
-        )
-        for key in ("private", "pending"):
-            copy = await s.get(db.InferenceJob, key)
-            assert copy.status == "expired"
-            assert copy.request is None
-            assert copy.response is None
-            assert copy.group_id is None

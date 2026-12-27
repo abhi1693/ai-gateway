@@ -103,7 +103,7 @@ Preview the change and check the difference and released amount before confirmin
 
 The reporting worker builds private hourly and daily summaries. A report uses raw calls for uncovered intervals and avoids counting a summarized interval twice. Individual calls are normally retained for 35 days, with daily summaries kept from the start of the month 13 months ago. Trace logs have their own [retention policy](monitoring.md). Long ranges may be incomplete, especially just after migration. Historical entries use only the evidence available in retained records.
 
-Account reports and budgets cover the selected personal account or team. Workspace reports, private rates and adjustments are scoped to that workspace. Owners and admins can correct charges and compare statements. The Billing role can manage budgets and view costs. A member can view costs.
+Account reports and budgets cover the selected organization. Workspace reports, private rates and adjustments are scoped to that workspace. Owners and admins can correct charges and compare statements. The Billing role can manage budgets and view costs. A member can view costs.
 
 Deleting a workspace removes its individual calls. The account keeps hourly summaries for the 35-day detail window and daily summaries for the same period as its other workspaces. The summaries retain cost dimensions and totals, including unresolved charges and reservations. They exclude prompts, responses, credentials and individual request IDs. Creating or rebuilding a budget still counts deleted workspace spend in the applicable account, provider or model period.
 

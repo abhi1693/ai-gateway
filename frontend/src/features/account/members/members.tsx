@@ -31,7 +31,6 @@ export function MembersPage() {
     <Account
       title="Members"
       action={({ account }) =>
-        !account.own &&
         canManage(account.role) && (
           <Button variant="primary" onClick={() => open("/members/add")}>
             Invite people
@@ -44,27 +43,17 @@ export function MembersPage() {
         const role = roles[account.role];
         return (
           <div className="members">
-            {account.own ? (
-              <p>
-                This organization is private. Only you can access its
-                workspaces.
-              </p>
-            ) : (
-              <p>
-                Your role in <strong>{account.name}</strong>: {role.label}.{" "}
-                {role.access}
-              </p>
-            )}
+            <p>
+              Your role in <strong>{account.name}</strong>: {role.label}.{" "}
+              {role.access}
+            </p>
             <Members ctx={ctx} />
-            {!account.own && canManage(account.role) && (
-              <Invitations ctx={ctx} />
-            )}
+            {canManage(account.role) && <Invitations ctx={ctx} />}
             {invitation && (
               <InvitationDialog id={invitation} ctx={ctx} close={close} />
             )}
             {!invitation &&
               path === "/members/add" &&
-              !account.own &&
               canManage(account.role) && (
                 <InviteDialog
                   ctx={ctx}

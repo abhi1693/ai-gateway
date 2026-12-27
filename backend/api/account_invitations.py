@@ -91,7 +91,7 @@ async def _lookup(
     if not row or row.expires <= int(time.time()):
         raise HTTPException(404, UNAVAILABLE)
     org = await s.get(db.Organization, row.organization)
-    if not org or org.personal:
+    if not org:
         raise HTTPException(404, UNAVAILABLE)
     return row, org
 
@@ -146,8 +146,6 @@ def install(api: FastAPI, session: params.Depends, engine: AsyncEngine) -> None:
         now = int(time.time())
         async with AsyncSession(engine) as s, s.begin():
             org, actor = await managed(s, user["member"], account_id)
-            if org.personal:
-                raise HTTPException(403, "Create a team to invite people.")
             check_grant(actor, body.role)
             await s.exec(
                 delete(db.Invitation).where(
@@ -246,4 +244,4 @@ def install(api: FastAPI, session: params.Depends, engine: AsyncEngine) -> None:
                 s, added, "member_joined", added.public_id, added.name, after=row.role
             )
             await s.delete(row)
-            return account_ref(org, row.role, user["member"])
+            return account_ref(org, row.role)

@@ -117,16 +117,6 @@ def snap(call: CostCall) -> dict[str, Any]:
     }
 
 
-def _legacy_cost(record: dict[str, Any]) -> dict[str, Any]:
-    """Older traces stored only a numeric estimate and a subscription flag."""
-    value = record.get("usage_estimate_usd")
-    state = "estimated" if value is not None else "unknown"
-    return {
-        "usd": str(value) if value is not None else None,
-        "state": "subscription" if record.get("subscription") else state,
-    }
-
-
 def _sync_receipts(data: dict[str, Any], items: list[CostCall]) -> None:
     for item in items:
         # Standalone simulation classifiers were recorded as attempts.
@@ -142,9 +132,6 @@ def _sync_receipts(data: dict[str, Any], items: list[CostCall]) -> None:
         for record in data.get(group, [])
         if record.get("dispatched")
     ]
-    for record in calls:
-        if "cost" not in record:
-            record["cost"] = _legacy_cost(record)
     ledger.record_cost(data, ledger.summary(calls))
 
 
@@ -305,12 +292,7 @@ async def compare(
     since = await s.scalar(
         select(db.Workspace.registered_at).where(db.Workspace.id == owner)
     )
-    from sqlalchemy import text
-
-    horizon = await s.scalar(text("SELECT applied FROM costhistory"))
-    incomplete = statement.start < max(
-        since or 0, horizon - 30 * totals.DAY, totals.calendar_floor(now)
-    )
+    incomplete = statement.start < max(since or 0, totals.calendar_floor(now))
     return Comparison(
         provider=statement.provider,
         connection_id=statement.connection_id,

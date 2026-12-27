@@ -84,18 +84,15 @@ class WorkspaceSummary(WorkspaceVersion):
 class AccountRef(Strict):
     id: str
     name: str
-    # Whether this is the signed-in person's own account.
-    own: bool
     role: Role
     created: int
 
 
-def account_ref(org: db.Organization, role: str, who: str) -> AccountRef:
+def account_ref(org: db.Organization, role: str) -> AccountRef:
     return AccountRef.model_validate(
         {
             "id": org.public_id,
             "name": org.name,
-            "own": org.id == who,
             "role": role,
             "created": org.created,
         }
@@ -108,9 +105,9 @@ async def joined_accounts(s: AsyncSession, who: str) -> list[AccountRef]:
         select(org, member.role)
         .join(member, col(member.organization) == col(org.id))
         .where(member.identity == who)
-        .order_by((col(org.id) == who).desc(), func.lower(col(org.name)), col(org.id))
+        .order_by(func.lower(col(org.name)), col(org.id))
     )
-    return [account_ref(row, role, who) for row, role in rows]
+    return [account_ref(row, role) for row, role in rows]
 
 
 class AccountInfo(Strict):

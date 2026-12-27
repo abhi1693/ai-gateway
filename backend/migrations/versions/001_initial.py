@@ -1,11 +1,8 @@
-"""Current PostgreSQL schema, constraints, and indexes.
-
-This is the current schema baseline; no historical transition steps are retained.
-"""
+"""PostgreSQL tables, constraints and indexes."""
 
 from alembic import op
 
-revision = "001"
+revision = "schema"
 down_revision = None
 
 
@@ -27,7 +24,6 @@ CREATE TABLE providercircuit (
     op.execute("""
 CREATE TABLE accountprofile (
     identity character varying NOT NULL,
-    label character varying(50),
     cache_config jsonb DEFAULT '{}'::jsonb NOT NULL,
     cache_revision integer DEFAULT 1 NOT NULL
 );
@@ -83,7 +79,7 @@ CREATE TABLE batchinput (
     scope character varying NOT NULL,
     created double precision NOT NULL,
     payload bytea NOT NULL,
-    size_bytes integer
+    size_bytes integer NOT NULL
 );
     """)
     op.execute("""
@@ -253,11 +249,6 @@ CREATE TABLE costcall (
 );
     """)
     op.execute("""
-CREATE TABLE costhistory (
-    applied bigint NOT NULL
-);
-    """)
-    op.execute("""
 CREATE TABLE costperiod (
     budget_id character varying NOT NULL,
     start bigint NOT NULL,
@@ -316,7 +307,8 @@ CREATE TABLE inferencejob (
     CONSTRAINT inferencejob_check1 CHECK ((((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying, 'cancelling'::character varying])::text[])) = (finished IS NULL))),
     CONSTRAINT inferencejob_check3 CHECK ((((status)::text = 'succeeded'::text) = (response IS NOT NULL))),
     CONSTRAINT inferencejob_provider_status_check CHECK (((provider_status >= 100) AND (provider_status <= 599))),
-    CONSTRAINT inferencejob_status_check CHECK (((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying, 'cancelling'::character varying, 'cancelled'::character varying, 'succeeded'::character varying, 'failed'::character varying, 'expired'::character varying, 'interrupted'::character varying])::text[])))
+    CONSTRAINT inferencejob_status_check CHECK (((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying, 'cancelling'::character varying, 'cancelled'::character varying, 'succeeded'::character varying, 'failed'::character varying, 'expired'::character varying, 'interrupted'::character varying])::text[]))),
+    playground_author character varying(64)
 );
     """)
     op.execute("""
@@ -381,7 +373,8 @@ CREATE TABLE playgroundchat (
     title bytea NOT NULL,
     updated double precision NOT NULL,
     head character varying NOT NULL,
-    turns integer NOT NULL
+    turns integer NOT NULL,
+    author character varying(64)
 );
     """)
     op.execute("""
@@ -908,9 +901,96 @@ ALTER TABLE ONLY sessionpin
 ALTER TABLE ONLY storedresponse
     ADD CONSTRAINT storedresponse_owner_fkey FOREIGN KEY (owner) REFERENCES workspace(id) ON DELETE CASCADE;
     """)
-    op.execute(
-        "INSERT INTO costhistory(applied) VALUES (floor(extract(epoch from now()))::bigint)"
-    )
+    op.execute("""
+CREATE TABLE organization (
+    id character varying(64) PRIMARY KEY,
+    public_id character varying(32) NOT NULL UNIQUE,
+    name character varying(80) NOT NULL,
+    created bigint NOT NULL
+);
+    """)
+    op.execute("""
+CREATE TABLE membership (
+    organization character varying(64) NOT NULL
+        REFERENCES organization(id) ON DELETE CASCADE,
+    identity character varying(64) NOT NULL,
+    public_id character varying(32) NOT NULL UNIQUE,
+    role character varying(16) NOT NULL
+        CHECK (role IN ('owner', 'admin', 'member', 'billing')),
+    name character varying(120),
+    email character varying(254),
+    created bigint NOT NULL,
+    PRIMARY KEY (organization, identity)
+);
+    """)
+    op.execute("""
+CREATE INDEX membership_identity ON membership(identity)
+    """)
+    op.execute("""
+CREATE TABLE invitation (
+    id character varying(32) PRIMARY KEY,
+    digest character varying(64) NOT NULL UNIQUE,
+    organization character varying(64) NOT NULL
+        REFERENCES organization(id) ON DELETE CASCADE,
+    inviter character varying(64) NOT NULL,
+    role character varying(16) NOT NULL
+        CHECK (role IN ('owner', 'admin', 'member', 'billing')),
+    email character varying(254),
+    created bigint NOT NULL,
+    expires bigint NOT NULL
+);
+    """)
+    op.execute("""
+CREATE INDEX invitation_organization ON invitation(organization)
+    """)
+    op.execute("""
+CREATE TABLE auditevent (
+    position bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id character varying(32) NOT NULL UNIQUE,
+    organization character varying(64) NOT NULL REFERENCES organization(id),
+    created bigint NOT NULL,
+    actor_id character varying(32) NOT NULL,
+    actor character varying(120),
+    action character varying(48) NOT NULL,
+    target_id text NOT NULL,
+    label text,
+    workspace_id character varying(64),
+    before text,
+    after text
+);
+    """)
+    op.execute("""
+CREATE INDEX auditevent_organization ON auditevent(organization, position DESC)
+    """)
+    op.execute("""
+CREATE TABLE retainedcost (
+    workspace_id character varying(64) NOT NULL,
+    span integer NOT NULL CHECK (span IN (3600, 86400)),
+    bucket bigint NOT NULL,
+    organization character varying(64) NOT NULL REFERENCES organization(id),
+    workspace_name character varying(80) NOT NULL,
+    deleted bigint NOT NULL,
+    data jsonb NOT NULL,
+    PRIMARY KEY (workspace_id, span, bucket)
+);
+    """)
+    op.execute("""
+CREATE INDEX retainedcost_organization ON retainedcost(organization, bucket)
+    """)
+    op.execute("""
+ALTER TABLE workspace ADD CONSTRAINT workspace_organization_fkey
+    FOREIGN KEY (identity) REFERENCES organization(id);
+    """)
+    op.execute("""
+CREATE TABLE registeredidentity (
+    identity character varying(64) PRIMARY KEY
+);
+    """)
+    op.execute("""
+CREATE TABLE workspaceanswer (
+    owner character varying PRIMARY KEY REFERENCES workspace(id) ON DELETE CASCADE
+)
+    """)
 
 
 def downgrade():

@@ -50,7 +50,7 @@ export function Members({ ctx }: Readonly<{ ctx: AccountContext }>) {
     memberId: member.id,
   });
   const editable = (member: Member) =>
-    !member.is_self && !member.is_holder && allowed.includes(member.role);
+    !member.is_self && allowed.includes(member.role);
 
   function leave(member: Member) {
     const remaining = ctx.data.accounts.find(
@@ -89,7 +89,6 @@ export function Members({ ctx }: Readonly<{ ctx: AccountContext }>) {
                 <div className="member-name">
                   <span>
                     {memberName(m)} {m.is_self && <Badge muted>You</Badge>}{" "}
-                    {m.is_holder && <Badge muted>Personal</Badge>}
                   </span>
                   {m.email && m.name && <small>{m.email}</small>}
                 </div>
@@ -134,10 +133,7 @@ export function Members({ ctx }: Readonly<{ ctx: AccountContext }>) {
               label: "Actions",
               rowAction: true,
               render: (m) => {
-                if (
-                  m.is_holder ||
-                  (m.is_self && m.role === "owner" && !anotherOwner)
-                )
+                if (m.is_self && m.role === "owner" && !anotherOwner)
                   return null;
                 if (m.is_self)
                   return (
@@ -156,7 +152,7 @@ export function Members({ ctx }: Readonly<{ ctx: AccountContext }>) {
                 if (!editable(m)) return null;
                 return (
                   <div className="actions">
-                    {account.role === "owner" && !account.own && (
+                    {account.role === "owner" && (
                       <Confirm
                         label="Transfer ownership"
                         title={"Transfer ownership to " + memberName(m)}

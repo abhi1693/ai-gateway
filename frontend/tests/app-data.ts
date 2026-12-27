@@ -28,7 +28,6 @@ const now = Math.floor(Date.now() / 1000);
 export const personal: AccountRef = {
   id: "b".repeat(32),
   name: "River",
-  own: true,
   role: "owner",
   created: now,
 };

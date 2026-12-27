@@ -202,7 +202,7 @@ A browser holds one sign-in at a time. Open your avatar in the top-right corner 
 After registration, [onboarding](http://localhost:4501/onboarding) asks you to create or join an organization. You must finish this step before opening account or workspace pages. If you sign out first, you’ll return to this step the next time you sign in.
 
 * Enter an organization name of up to 80 characters and choose **Create organization**. The gateway creates **Default workspace** automatically. You start as the only member and owner. You can invite people later from **Members**.
-* If you have an invitation link, open it and sign in or register with the matching verified email. Review the organization and role, then choose **Join organization**. For a one-time invitation code, choose **Join with a code**. Joining opens the organization’s workspaces without creating a personal organization.
+* If you have an invitation link, open it and sign in or register with the matching verified email. Review the organization and role, then choose **Join organization**. For a one-time invitation code, choose **Join with a code**. Joining opens the organization’s workspaces without creating another organization.
 
 Each organization has its own workspaces, API tokens, provider connections, cache defaults, costs and budgets. If you leave or lose access to your last organization, you’ll return to onboarding.
 
@@ -227,7 +227,7 @@ AI Gateway does not send email. Invitations work once and expire after seven day
 
 The Billing role manages spending limits on provider usage. AI Gateway has no subscription or payment requirement for teams or self-hosted accounts.
 
-Each organization must keep at least one owner. On **Members**, use **Transfer ownership** beside another person to make them an owner and become an admin yourself. You can then leave. A personal account always stays with its original sign-in.
+Each organization must keep at least one owner. On **Members**, use **Transfer ownership** beside another person to make them an owner and become an admin yourself. You can then leave.
 
 Removing a member ends their access on the next request. API tokens belong to the workspace and keep working when a member leaves. Rotate or revoke any credentials they may have copied.
 
@@ -237,13 +237,13 @@ Playground chats, cached answers and background responses are private to the aut
 
 Owners and admins can open **Audit history** to review changes to the current account, newest first. It records account creation, membership and invitation changes, ownership transfers, workspace changes, provider and token management, aliases, cache settings, budgets, cost corrections and statement comparisons. Entries identify the person and target at the time of the change. They remain available after a member leaves or a workspace is deleted. The history excludes invitation codes, credentials, prompts and responses. It starts when organization support is installed.
 
-Browser requests under `/api/account` select an account using `X-Account-ID` or the workspace in `X-Workspace-ID`. If both are present the account header takes precedence. With neither, requests use the personal account if one exists, otherwise the earliest team membership. Routes under `/api/accounts/{account_id}` check membership of the account in the path. The server checks the caller’s role and requires the session’s CSRF token and origin for writes.
+Browser requests under `/api/account` select an account using `X-Account-ID` or the workspace in `X-Workspace-ID`. If both are present the account header takes precedence. With neither, requests use the earliest organization membership. Routes under `/api/accounts/{account_id}` check membership of the account in the path. The server checks the caller’s role and requires the session’s CSRF token and origin for writes.
 
 ### Workspaces
 
 Browser URLs use the organization’s public ID. Copying the URL into another tab keeps the same organization and workspace. A resource list ends with its collection name, creation uses `/add`, a record uses `/<id>`, and editing uses `/<id>/edit`. For example, a workspace is created at `/o/<org-id>/workspaces/add` and edited at `/o/<org-id>/workspaces/<workspace-id>/edit`. Its API tokens are managed under `/o/<org-id>/w/<workspace-id>/tokens`. These are browser paths. API clients continue to use their existing endpoints.
 
-After sign-in, **Workspaces** at `/o/<org-id>/workspaces` lists the workspaces in the selected account. Each new organization starts with one default workspace. Upgrading keeps the original workspace ID, provider accounts, policies, API tokens, jobs and request history in place.
+After sign-in, **Workspaces** at `/o/<org-id>/workspaces` lists the workspaces in the selected account. Each new organization starts with one default workspace.
 
 * Choose **New workspace** and enter a name (1–80 characters) and optional description (up to 500 characters). Names are unique within your account, ignoring case. A new workspace starts empty with its own provider credentials, tokens and aliases.
 * Select a name to open **Overview**. The spend column opens the workspace’s current UTC month in Costs. Use the sidebar selector to change workspaces or return to the account. Switching keeps the section and clears record IDs and filters. Tabs can stay in different workspaces at the same time.
@@ -935,13 +935,7 @@ Do not commit `.env` or share rendered Compose output. Docker administrators can
 
 The router uses PostgreSQL through SQLAlchemy’s async engine, SQLModel AsyncSession and psycopg 3 for all application data, including reset attempts. There is no runtime SQLite fallback. Codex manages its own worker files and diagnostic logs separately.
 
-The migration service runs Alembic through the current head. Revision `004` assigns each existing sign-in a private organization, preserving workspace IDs, account labels, API tokens, budgets, cache settings and Playground chat ownership. Workspaces managed outside browser sign-in keep their existing ownership. Revision `005` records registered sign-ins separately from organization memberships. Existing members keep their access. New users can return to onboarding after signing out or leaving their last team.
-
-Revision `006` records workspace setup completion independently of cost retention. It preserves the previous setup state using successful calls or daily summaries older than 35 days. It cannot recover activity that had already aged out. Future completions require a successful call.
-
-Before upgrading, stop the old router and worker and let background Responses finish. Save any results you still need. Earlier versions kept Playground and API background Responses in the same format, even after a chat was deleted. Revision `006` expires unattributed `resp_bg_` copies, including pending requests and API-created copies. Ordinary jobs, attributed responses and the encrypted chat history stay intact.
-
-Back up the database before migration and allow time for the chat ownership backfill. Run the matching router and worker after the migration succeeds. There is no automatic downgrade from shared organizations to single-user ownership. To return to the earlier release, restore its database backup and matching application version. Changes made since the backup would be lost.
+The migration service creates the PostgreSQL schema and installs the database functions and triggers before the router and worker start. Sign-ins are independent of organization memberships. A person without a membership can create an organization or accept an invitation. Each workspace records its first successful answer independently of cost history retention.
 
 Provider configuration is stored in PostgreSQL. Accounts, projects, routing policies and credentials belong to registered workspaces. The API never seeds them from the deployment environment. Multiple accounts can use the same provider. Local provider accounts can each use a different base URL.
 

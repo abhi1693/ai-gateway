@@ -72,9 +72,6 @@ def attribute[T](field: T) -> InstrumentedAttribute[T]:
     return field
 
 
-UNNAMED = "Personal"
-
-
 class RegisteredIdentity(SQLModel, table=True):
     """An explicit OIDC registration survives leaving the last organization."""
 
@@ -82,16 +79,11 @@ class RegisteredIdentity(SQLModel, table=True):
 
 
 class Organization(SQLModel, table=True):
-    """An account: its workspaces, budgets, cache settings and members.
+    """An organization owns workspaces, budgets, cache settings and memberships."""
 
-    The API and interface call this an account.
-    """
-
-    # Personal accounts reuse the sign-in key. Teams have an independent key.
-    id: str = Field(primary_key=True)
+    id: str = Field(default_factory=lambda: secrets.token_hex(32), primary_key=True)
     public_id: str = Field(default_factory=lambda: secrets.token_hex(16))
     name: str
-    personal: bool
     created: int = Field(default_factory=lambda: int(time.time()))
 
 
@@ -544,14 +536,10 @@ async def create_account(
     s: AsyncSession,
     who: str,
     *,
-    name: str = UNNAMED,
-    personal: bool = True,
+    name: str,
     profile: Mapping[str, Any] | None = None,
 ) -> tuple[Organization, Membership]:
-    """Only personal organizations share their key with the founding member."""
-    org = Organization(
-        id=who if personal else secrets.token_hex(32), name=name, personal=personal
-    )
+    org = Organization(name=name)
     s.add(org)
     await s.flush()
     actor = await add_member(s, org.id, who, "owner", profile)
@@ -609,11 +597,14 @@ async def login_state(s: AsyncSession, who: str, *, register: bool) -> LoginStat
         await s.exec(
             insert(RegisteredIdentity).values(identity=who).on_conflict_do_nothing()
         )
-        # An operator may have provisioned a workspace before registration.
+        # Only an owner can activate a pre-provisioned workspace.
+        owned = select(Membership.organization).where(
+            Membership.identity == who, Membership.role == "owner"
+        )
         await s.exec(
             update(Workspace)
             .where(
-                col(Workspace.identity) == who,
+                col(Workspace.identity).in_(owned),
                 col(Workspace.is_default),
                 col(Workspace.registered_at).is_(None),
             )
@@ -1600,7 +1591,7 @@ class BatchInput(SQLModel, table=True):
     scope: str
     created: float
     payload: bytes
-    size_bytes: int | None = None
+    size_bytes: int
 
 
 class InferenceJob(SQLModel, table=True):

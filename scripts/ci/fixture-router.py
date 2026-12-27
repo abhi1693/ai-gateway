@@ -53,7 +53,9 @@ async def seed():
                     accounts={"one": {}, "two": {}}, projects={"test": {"codex": True}}
                 )
             who = database.identity("https://fixture.invalid", "test")
-            organization, _ = await database.create_account(s, who)
+            organization, _ = await database.create_account(
+                s, who, name="Test organization"
+            )
             row = database.Workspace(
                 id=secrets.token_hex(16), config=config.model_dump()
             )

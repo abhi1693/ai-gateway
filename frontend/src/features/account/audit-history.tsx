@@ -16,7 +16,6 @@ import { PagerLayout } from "@/ui/molecules/pager-layout";
 import { Table } from "@/ui/organisms/table";
 
 const actions: Record<AuditEntry["action"], string> = {
-  personal_created: "Personal organization created",
   team_created: "Organization created",
   account_renamed: "Organization renamed",
   ownership_transferred: "Ownership transferred",

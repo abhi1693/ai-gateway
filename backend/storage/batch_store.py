@@ -98,12 +98,12 @@ async def find_file(
     return row
 
 
-def describe_file(row: BatchInput, size: int) -> dict[str, Any]:
+def describe_file(row: BatchInput) -> dict[str, Any]:
     return {
         "id": row.id,
         "object": "file",
         "purpose": "batch",
-        "bytes": size,
+        "bytes": row.size_bytes,
         "filename": "batch.jsonl",
         "created_at": int(row.created),
         "expires_at": int(row.created + store.RETENTION_SECONDS),
@@ -135,13 +135,7 @@ async def file_metadata(
                 missing="file_not_found",
                 maximum=10000,
             )
-    data = []
-    for row in rows:
-        size = row.size_bytes
-        if size is None:
-            # Pre-046 uploads expire naturally. Read only one legacy file at a time.
-            size = len(await input_file(meter, row.id))
-        data.append(describe_file(row, size))
+    data = [describe_file(row) for row in rows]
     return data[0] if identifier is not None else queue_pages.listing(data, more)
 
 

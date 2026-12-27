@@ -48,15 +48,14 @@ OWNERS = (
 
 
 async def own(session, workspace, who):
-    """Give a pre-provisioned workspace a private organization."""
-    await db.create_account(session, who)
-    workspace.identity = who
+    org, _ = await db.create_account(session, who, name="Test organization")
+    workspace.identity = org.id
     return workspace
 
 
-async def personal_workspace(session, who):
-    await db.create_account(session, who)
-    workspace = db.new_workspace(who)
+async def member_workspace(session, who):
+    org, _ = await db.create_account(session, who, name="Test organization")
+    workspace = db.new_workspace(org.id)
     session.add(workspace)
     await session.flush()
     return workspace
@@ -96,7 +95,9 @@ async def storage(empty_database):
     async with AsyncSession(empty_database) as session, session.begin():
         assert (await session.exec(select(db.Workspace))).all() == []
         for who in OWNERS:
-            await db.create_account(session, who)
+            session.add(db.Organization(id=who, name="Test organization"))
+            await session.flush()
+            await db.add_member(session, who, who, "owner")
         session.add(
             db.Workspace(
                 id="local",

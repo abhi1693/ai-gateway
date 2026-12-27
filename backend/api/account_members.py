@@ -47,7 +47,6 @@ class Member(Strict):
     role: Role
     created: int
     is_self: bool
-    is_holder: bool
 
 
 class Transfer(Strict):
@@ -67,7 +66,6 @@ def _member(row: M, who: str) -> Member:
             "role": row.role,
             "created": row.created,
             "is_self": row.identity == who,
-            "is_holder": row.identity == row.organization,
         }
     )
 
@@ -122,8 +120,6 @@ async def keep_owner(s: AsyncSession, target: M) -> None:
     """The caller holds the organization lock until the change commits."""
     if target.role != "owner":
         return
-    if target.identity == target.organization:
-        raise HTTPException(409, "The account holder always stays an owner.")
     other = await s.scalar(
         select(M.public_id)
         .where(
@@ -161,11 +157,11 @@ def _account_routes(api: FastAPI, session: params.Depends, engine: AsyncEngine) 
             if not await db.has_organization(s, user["member"]):
                 raise OrganizationRequired()
             org, actor = await db.create_account(
-                s, user["member"], name=body.name, personal=False, profile=user
+                s, user["member"], name=body.name, profile=user
             )
             audit.record(s, actor, "team_created", org.public_id, org.name)
             s.add(db.new_workspace(org.id))
-            return account_ref(org, "owner", user["member"])
+            return account_ref(org, "owner")
 
     @api.post(
         ROOT + "/{account_id}/transfer",
@@ -182,7 +178,7 @@ def _account_routes(api: FastAPI, session: params.Depends, engine: AsyncEngine) 
     ) -> None:
         async with AsyncSession(engine) as s, s.begin():
             org, actor = await managed(s, user["member"], account_id)
-            if org.personal or actor.role != "owner":
+            if actor.role != "owner":
                 raise HTTPException(403, "Only a team owner can transfer ownership.")
             target = await _target(s, org, body.member_id)
             if target.identity == actor.identity:
@@ -224,7 +220,7 @@ def _account_routes(api: FastAPI, session: params.Depends, engine: AsyncEngine) 
                     after=body.name,
                 )
                 org.name = body.name
-            return account_ref(org, actor.role, user["member"])
+            return account_ref(org, actor.role)
 
 
 def _member_routes(api: FastAPI, session: params.Depends, engine: AsyncEngine) -> None:

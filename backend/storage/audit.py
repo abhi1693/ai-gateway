@@ -16,7 +16,6 @@ if TYPE_CHECKING:
     from .database import Membership
 
 Action = Literal[
-    "personal_created",
     "team_created",
     "account_renamed",
     "ownership_transferred",

@@ -7,13 +7,13 @@ import pytest
 from api import web
 from costs import totals
 from costs.models import CostCall
-from costs.totals import DAY, RAW_DAYS
+from costs.totals import DAY
 from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
 from test_account import SCOPE, account, create, headers
-from test_account_members import ACCEPT, ROOT, _upgrade, invite, team
+from test_account_members import ACCEPT, ROOT, invite, team
 from test_workspace import ISSUER, ORIGIN, IdP, app
 
 START = "/api/onboarding"
@@ -156,6 +156,7 @@ async def test_first_workspace_and_its_history_commit_together(storage):
     with app(storage, idp) as c:
         auth = pending(c, idp)
         async with storage.begin() as conn:
+            organizations = await conn.scalar(text("SELECT count(*) FROM organization"))
             before = await conn.scalar(text("SELECT count(*) FROM workspace"))
             await conn.execute(
                 text(
@@ -166,8 +167,9 @@ async def test_first_workspace_and_its_history_commit_together(storage):
         assert c.get(START).status_code == 200
         assert c.get("/api/account").status_code == 403
         async with storage.begin() as conn:
-            assert not await conn.scalar(
-                text("SELECT EXISTS (SELECT 1 FROM organization WHERE NOT personal)")
+            assert (
+                await conn.scalar(text("SELECT count(*) FROM organization"))
+                == organizations
             )
             assert await conn.scalar(text("SELECT count(*) FROM workspace")) == before
             await conn.execute(
@@ -194,7 +196,7 @@ def test_onboarding_creates_default_workspace_from_organization_name(storage):
         (org,) = body["accounts"]
         (space,) = body["workspaces"]
         assert created.json() == {"account_id": org["id"], "workspace_id": space["id"]}
-        assert org["name"] == "Fieldwork" and org["role"] == "owner" and not org["own"]
+        assert org["name"] == "Fieldwork" and org["role"] == "owner"
         assert space["is_default"] and space["name"] == "Default workspace"
         assert invite(c, org).status_code == 201
         assert c.post(START, headers=auth, json=ORGANIZATION).status_code == 409
@@ -275,32 +277,6 @@ async def test_only_a_successful_answer_completes_setup(storage):
             s.add(call(space, success=True, ordinal=2))
         assert answered(c) is True
         assert answered(c, other) is False
-
-
-@pytest.mark.parametrize(("age", "expected"), [(1, False), (RAW_DAYS + 1, True)])
-async def test_setup_stays_complete_after_call_details_expire(
-    empty_database, age, expected
-):
-    # Older deployments retained daily totals without per-call success flags.
-    async with empty_database.begin() as conn:
-        await conn.run_sync(_upgrade, "005")
-        await conn.execute(text("""
-            INSERT INTO workspace(id,revision,config,rules,credentials)
-            VALUES ('old',1,'{}','{}','{}'), ('recent',1,'{}','{}','{}')
-        """))
-        await conn.execute(
-            text(
-                "INSERT INTO costbucket(owner,span,bucket,data) VALUES ('old',86400,:bucket,'[]')"
-            ),
-            {"bucket": (int(time.time()) // DAY - age) * DAY},
-        )
-    async with AsyncSession(empty_database) as s, s.begin():
-        s.add(call("recent", success=True))
-    async with empty_database.begin() as conn:
-        await conn.run_sync(_upgrade, "head")
-    await totals.refresh(empty_database, int(time.time()) + 500 * DAY)
-    assert await totals.answered(empty_database, "old") is expected
-    assert await totals.answered(empty_database, "recent") is True
 
 
 def test_workspace_reports_the_viewers_role(storage):

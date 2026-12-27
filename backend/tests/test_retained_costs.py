@@ -214,12 +214,17 @@ async def test_account_reports_identify_deleted_workspaces_and_exclude_raw_expor
                     "job_id",
                 ):
                     assert private not in values
-        # The team owner's personal account never inherits the archived charges.
-        who = db.identity(ISSUER, "owner")
-        personal = await totals.report(
-            storage, who, None, totals.CostFilters(period="7d")
+            other = await s.scalar(
+                select(db.Membership.organization).where(
+                    db.Membership.identity == db.identity(ISSUER, "owner"),
+                    db.Membership.organization != owning_team,
+                )
+            )
+            assert other is not None
+        report = await totals.report(
+            storage, other, None, totals.CostFilters(period="7d")
         )
-        assert not personal.retained_workspaces
+        assert not report.retained_workspaces
 
 
 async def test_deleted_workspace_stays_identifiable_across_empty_periods(storage):

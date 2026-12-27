@@ -55,7 +55,6 @@ const test = base.extend({
           ...this.identity.account,
           id: "a".repeat(32),
           role,
-          own: false,
           name: "Studio team",
         };
         this.identity.accounts = [this.identity.account];

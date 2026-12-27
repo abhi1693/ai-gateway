@@ -1248,11 +1248,11 @@ async def test_provider_model_limits_use_actual_provider_and_can_change_period(s
     from fastapi import HTTPException
 
     await seed(storage, Policy())
-    who = db.identity("issuer", "budget-tests")
     now = int(time.time())
     async with db.AsyncSession(storage) as s, s.begin():
         workspace = await s.get(db.Workspace, "local")
-        await own(s, workspace, who)
+        await own(s, workspace, db.identity("issuer", "budget-tests"))
+        who = workspace.identity
         # Both accounts published the same private ID through different providers.
         workspace.config = {
             **workspace.config,
@@ -1567,7 +1567,7 @@ async def test_settlement_paths_keep_only_unresolved_reservations(storage):
         assert period.unresolved == 3
 
 
-async def test_journal_correction_preserves_legacy_and_current_receipts(storage):
+async def test_journal_correction_preserves_explicit_receipts(storage):
     from costs import reconcile
 
     await seed(storage, Policy())
@@ -1577,14 +1577,15 @@ async def test_journal_correction_preserves_legacy_and_current_receipts(storage)
     data = {
         "attempts": [
             {"dispatched": True, "usage_estimate_usd": 0.01},
-            {"dispatched": True, "usage_estimate_usd": 0},
+            {"dispatched": True, "cost": {"state": "estimated", "usd": "0"}},
             {"dispatched": True, "cost": existing},
             {"dispatched": False, "usage_estimate_usd": 99},
         ],
         "auxiliary": [
             {"dispatched": True},
-            {"dispatched": True, "subscription": True},
-            {"dispatched": True},
+            {"dispatched": True, "cost": {"state": "subscription", "usd": None}},
+            {"dispatched": True, "cost": {"state": "unknown", "usd": None}},
+            {"dispatched": True, "usage_estimate_usd": 99},
         ],
     }
     async with db.AsyncSession(storage) as s, s.begin():

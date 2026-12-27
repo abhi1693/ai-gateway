@@ -304,9 +304,7 @@ class BrowserAuth:
             elif public_id is not None:
                 missing = HTTPException(404, "Account not found")
             else:
-                # People can join directly without ever owning a personal account.
                 query = query.order_by(
-                    (col(member.organization) == who).desc(),
                     col(member.created),
                     col(member.organization),
                 ).limit(1)

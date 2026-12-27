@@ -8,7 +8,7 @@ const {
 } = require("./app-data.ts");
 
 const now = Math.floor(Date.now() / 1000);
-const acme = { ...personal, id: "c".repeat(32), name: "Acme", own: false };
+const acme = { ...personal, id: "c".repeat(32), name: "Acme" };
 const root = "**/api/accounts";
 const person = (id, name, role, more) => ({
   id: id.repeat(32),
@@ -17,7 +17,6 @@ const person = (id, name, role, more) => ({
   role,
   created: now,
   is_self: false,
-  is_holder: false,
   ...more,
 });
 const invitation = {
@@ -55,7 +54,7 @@ const alone = (page) =>
   page.route(`${root}/${personal.id}/*`, (route) =>
     route.fulfill({
       json: route.request().url().endsWith("/members")
-        ? [person("1", "River", "owner", { is_self: true, is_holder: true })]
+        ? [person("1", "River", "owner", { is_self: true })]
         : [],
     }),
   );
@@ -91,10 +90,9 @@ test("switching accounts stays with this tab", async ({ app, page }) => {
   await app.account("workspaces");
   const trigger = app.button("Organization menu");
   await trigger.click();
-  await expect(page.getByRole("link", { name: "River Yours" })).toHaveAttribute(
-    "aria-current",
-    "true",
-  );
+  await expect(
+    page.locator(".scope-menu").getByRole("link", { name: "River" }),
+  ).toHaveAttribute("aria-current", "true");
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -153,18 +151,18 @@ test("an organization can be renamed from Settings", async ({ app, page }) => {
   await expect(scope(page)).toHaveText(["Acme Labs"]);
 });
 
-test("personal workspaces are private and creating an organization opens its own member directory", async ({
+test("a single-owner organization allows invitations and creating an organization opens its own member directory", async ({
   app,
   page,
 }) => {
   await alone(page);
   await app.account("members");
-  const row = page.getByRole("row").filter({ hasText: "Personal" });
+  const row = page.getByRole("row").filter({ hasText: "River" });
   await expect(row).toContainText("River");
   await expect(row.getByRole("combobox")).toHaveCount(0);
   await expect(row.getByRole("button")).toHaveCount(0);
   await expect(app.button("Leave River")).toHaveCount(0);
-  await expect(app.button("Invite people")).toHaveCount(0);
+  await expect(app.button("Invite people")).toBeVisible();
   await expect(app.button("Create organization")).toHaveCount(0);
   await app.button("Organization menu").click();
   await page.getByRole("link", { name: "Create organization" }).click();
@@ -589,7 +587,7 @@ for (const [width, height] of [
     expect(invite).toEqual(rename);
     expect(rename.height).toBe(width <= 900 ? 44 : 36);
     await app.button("Organization menu").click();
-    await expect(page.getByRole("link", { name: "River Yours" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "River" })).toBeVisible();
     expect(await overflow()).toBeLessThanOrEqual(0);
     await shot("switcher");
     app.identity.workspaces[0].name = "Studio " + "long ".repeat(12);
@@ -747,7 +745,7 @@ test("a failed invitation leaves the current account in place until a successful
   );
   await expect(scope(page)).toHaveText([invited.name]);
   await app.button("Organization menu").click();
-  await expect(page.getByRole("link", { name: "River Yours" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "River" })).toBeVisible();
 });
 
 test("audit history preserves exact names and handles empty results", async ({

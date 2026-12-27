@@ -455,13 +455,7 @@ async def report(
         rows, retained = await owned(s, who, owner, f)
         owners = [r.id for r in rows]
         labels = await _labels(s, rows, f.group)
-        # Only retained traces were importable when this installation upgraded.
-        first = await s.scalar(text("SELECT min(applied) FROM costhistory"))
-        # No traffic was possible before registration. Only older workspaces
-        # may have lost history to log expiry before the ledger was installed.
         history = calendar_floor(now)
-        if first and any((r.registered_at or 0) < first - 30 * DAY for r in rows):
-            history = max(history, first - 30 * DAY)
         raw_since = now // DAY * DAY - RAW_DAYS * DAY
         organization = who if owner is None else None
         current, archived = await _period(s, owners, organization, f, start, end)

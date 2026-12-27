@@ -56,9 +56,7 @@ def install(api: FastAPI, session: params.Depends, engine: AsyncEngine) -> None:
             await db.lock_account(s, who)
             if await db.has_organization(s, who):
                 raise HTTPException(409, ALREADY_JOINED)
-            org, actor = await db.create_account(
-                s, who, name=body.name, personal=False, profile=user
-            )
+            org, actor = await db.create_account(s, who, name=body.name, profile=user)
             workspace = db.new_workspace(org.id)
             s.add(workspace)
             audit.record(

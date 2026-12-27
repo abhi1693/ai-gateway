@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 from browser_support import run_browser
 from config.settings import Provider
-from conftest import personal_workspace
+from conftest import member_workspace
 from costs.budgets import interval
 from costs.models import CostCall
 from storage import database as db
@@ -92,7 +92,7 @@ async def test_account_browser(storage, monkeypatch):
     now = time.time()
     async with db.AsyncSession(storage) as session, session.begin():
         who = db.identity(ISSUER, "workspace-owner")
-        owner = await personal_workspace(session, who)
+        owner = await member_workspace(session, who)
         owner.registered_at = int(now) - 21 * 86400
         owner.config = {
             **owner.config,

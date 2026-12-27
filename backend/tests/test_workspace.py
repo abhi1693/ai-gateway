@@ -8,7 +8,7 @@ import jwt
 import pytest
 from api.workspace import FeatureChange, workspace_app
 from config.settings import Provider, Settings
-from conftest import own, personal_workspace
+from conftest import member_workspace, own
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from identity.auth import Login
@@ -148,8 +148,8 @@ async def test_workspace_accounts_are_database_bound(storage):
     from gateway import workspace_root
 
     async with AsyncSession(storage) as session, session.begin():
-        owner = await personal_workspace(session, db.identity(ISSUER, "subscriber"))
-        other = await personal_workspace(session, db.identity(ISSUER, "second"))
+        owner = await member_workspace(session, db.identity(ISSUER, "subscriber"))
+        other = await member_workspace(session, db.identity(ISSUER, "second"))
         assert not owner.config["accounts"]
         assert not owner.config["providers"]
         assert not owner.config["auto_reset"]
@@ -618,6 +618,18 @@ async def test_per_user_crud_and_revocation(storage):
         async with AsyncSession(storage) as s:
             for row in await s.exec(select(db.Workspace)):
                 assert "user-secret" not in repr(row)
+
+
+async def test_only_an_owner_can_activate_a_provisioned_workspace(storage):
+    founder = db.identity(ISSUER, "founder")
+    guest = db.identity(ISSUER, "guest")
+    async with AsyncSession(storage) as session, session.begin():
+        row = await session.get(db.Workspace, "local")
+        await own(session, row, founder)
+        await db.add_member(session, row.identity, guest, "member")
+        assert await db.login_state(session, guest, register=True) == "onboarding"
+        assert await db.login_state(session, founder, register=True) == "active"
+        assert await db.login_state(session, guest, register=False) == "active"
 
 
 async def test_registered_workspace_tokens_and_restart(storage):

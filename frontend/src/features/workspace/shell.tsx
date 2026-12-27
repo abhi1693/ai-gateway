@@ -255,7 +255,6 @@ export function Shell(props: ShellProps) {
         accounts: account.data.accounts.map((a) => ({
           id: a.id,
           label: a.name,
-          own: a.own,
           current: a.id === account.data.account.id,
           href: accountHref(a.id),
         })),

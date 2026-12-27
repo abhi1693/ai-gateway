@@ -326,7 +326,7 @@ def install(
                     assemble, rows, ids, view["bytes"], data.get("md5"), validate
                 )
                 file = await batch_store.add_file(session, meter, raw)
-                view["file"] = batch_store.describe_file(file, len(raw))
+                view["file"] = batch_store.describe_file(file)
             await session.exec(
                 delete(Record).where(col(Record.id).in_([row.id, *parts]))
             )

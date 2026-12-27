@@ -37,8 +37,8 @@ function Gallery() {
         mark: <BrandMark />,
         account: "Acme",
         accounts: [
-          { id: "a", label: "Acme", href: "#a", current: true, own: true },
-          { id: "b", label: "Client", href: "#b", current: false, own: false },
+          { id: "a", label: "Acme", href: "#a", current: true },
+          { id: "b", label: "Client", href: "#b", current: false },
         ],
         workspace: "Studio",
         choices: [

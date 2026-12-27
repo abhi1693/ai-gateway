@@ -274,10 +274,6 @@
             "title": "Name",
             "type": "string"
           },
-          "own": {
-            "title": "Own",
-            "type": "boolean"
-          },
           "role": {
             "enum": [
               "owner",
@@ -292,7 +288,6 @@
         "required": [
           "id",
           "name",
-          "own",
           "role",
           "created"
         ],
@@ -1249,7 +1244,6 @@
         "properties": {
           "action": {
             "enum": [
-              "personal_created",
               "team_created",
               "account_renamed",
               "ownership_transferred",
@@ -6517,10 +6511,6 @@
             "title": "Id",
             "type": "string"
           },
-          "is_holder": {
-            "title": "Is Holder",
-            "type": "boolean"
-          },
           "is_self": {
             "title": "Is Self",
             "type": "boolean"
@@ -6553,8 +6543,7 @@
           "email",
           "role",
           "created",
-          "is_self",
-          "is_holder"
+          "is_self"
         ],
         "title": "Member",
         "type": "object"

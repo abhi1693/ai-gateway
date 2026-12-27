@@ -130,11 +130,7 @@ export function RenameDialog({ ctx, close }: Props) {
     >
       <Field
         label="Organization name"
-        hint={
-          account.own
-            ? "Only you see this name."
-            : "Everyone in this organization sees this name."
-        }
+        hint="Everyone in this organization sees this name."
       >
         {(props) => (
           <Input
