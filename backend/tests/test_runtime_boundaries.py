@@ -37,6 +37,14 @@ def test_oidc_requires_unique_matching_key_and_valid_signature():
     token = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "one"})
     keys = {"keys": [public]}
     assert oidc.user_claims(token, keys, config, "nonce") == claims
+    # A key ID must identify one signing key even across algorithm changes.
+    with pytest.raises(ValueError):
+        oidc.user_claims(
+            token, {"keys": [public, {**public, "alg": "RS512"}]}, config, "nonce"
+        )
+    # Providers may omit alg on a signing key. Keep the configured RSA options.
+    alternate = jwt.encode(claims, key, algorithm="RS512", headers={"kid": "one"})
+    assert oidc.user_claims(alternate, keys, config, "nonce") == claims
     with pytest.raises(ValueError):
         oidc.user_claims(token, {"keys": [public, public]}, config, "nonce")
     with pytest.raises(ValueError):

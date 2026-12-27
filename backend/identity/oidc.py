@@ -60,25 +60,25 @@ def verified_claims(
     required: list[str],
     audience: str | None = None,
 ) -> dict[str, Any]:
-    # Use the header only for key selection. No claims are read until verification.
-    header = jwt.get_unverified_header(token)
-    alg = header["alg"]
-    if alg not in algorithms:
-        raise ValueError
+    # Only the key ID is needed before verification. The provider configuration
+    # and the issuer's signing key constrain the accepted algorithms.
+    kid = jwt.get_unverified_header(token).get("kid")
     matches = [
         k
         for k in keys["keys"]
         if k.get("use", "sig") == "sig"
-        and k.get("alg", alg) == alg
-        and ("kid" not in header or header["kid"] == k.get("kid"))
+        and (kid is None or kid == k.get("kid"))
         and k.get("kty") in ("RSA", "EC", "OKP")
     ]
     if len(matches) != 1:
         raise ValueError
-    key = jwt.PyJWK.from_dict(matches[0], algorithm=alg)
+    jwk = matches[0]
+    if "alg" in jwk and jwk["alg"] not in algorithms:
+        raise ValueError
+    key = jwt.PyJWK.from_dict(jwk)
     return jwt.decode(
         token,
-        key,
+        key if "alg" in jwk else key.key,
         algorithms=algorithms,
         audience=audience,
         issuer=issuer,
