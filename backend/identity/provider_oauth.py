@@ -1,6 +1,7 @@
 """Delegated HTTP credentials. Workspace sign-in and provider grants are independent."""
 
 import asyncio
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -730,6 +731,13 @@ def _openrouter_grant(
     return result
 
 
+def openrouter_denial_path(organization: str) -> str:
+    """Only a public organization ID can form the denial return path."""
+    if not re.fullmatch(r"[a-f0-9]{32}", organization):
+        raise HTTPException(400, "Invalid organization ID")
+    return f"/o/{organization}/workspaces?oauth=openrouter_failed"
+
+
 def _openrouter_routes(
     api: FastAPI,
     session: params.Depends,
@@ -831,7 +839,7 @@ def _openrouter_routes(
         # OpenRouter omits state on denial. Never consume another pending grant.
         if not query.get("state"):
             return RedirectResponse(
-                f"/o/{account['account']}/workspaces?oauth=openrouter_failed",
+                openrouter_denial_path(account["account"]),
                 303,
                 headers=PRIVATE,
             )

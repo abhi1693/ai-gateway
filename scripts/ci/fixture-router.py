@@ -52,6 +52,8 @@ async def seed():
                 config = Settings(
                     accounts={"one": {}, "two": {}}, projects={"test": {"codex": True}}
                 )
+            who = database.identity("https://fixture.invalid", "test")
+            organization, _ = await database.create_account(s, who)
             row = database.Workspace(
                 id=secrets.token_hex(16), config=config.model_dump()
             )
@@ -59,13 +61,13 @@ async def seed():
                 database.set_account(row, name, "sk-test-" + secrets.token_hex(24))
             s.add(row)
             row.registered_at = 1
-            row.identity = database.identity("https://fixture.invalid", "test")
+            row.identity = organization.id
             await s.flush()
             project = next(iter(row.config["projects"]))
             s.add(
                 database.ApiToken(
                     owner=row.id,
-                    issued_to=row.identity,
+                    issued_to=who,
                     label="fixture",
                     project=project,
                     digest=database.digest(token),

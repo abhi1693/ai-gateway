@@ -291,3 +291,12 @@ def test_openrouter_invalid_issued_key_does_not_replace_credentials(storage):
         assert "malformed value" not in response.text
         assert c.post(COMPLETE, json=body).status_code == 404
         assert "studio" not in c.get("/api/workspace").json()["providers"]
+
+
+@pytest.mark.parametrize("organization", ["../other", "//example.org", "a" * 33])
+def test_denial_rejects_invalid_organization_destinations(organization):
+    from identity.provider_oauth import openrouter_denial_path
+
+    with pytest.raises(HTTPException) as error:
+        openrouter_denial_path(organization)
+    assert error.value.status_code == 400
