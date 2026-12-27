@@ -48,7 +48,7 @@ test("a rejected bookmark cannot read the valid chat from the other parameter", 
   await expect(message(page, "Invalid workspace link.")).toBeVisible();
   await expect(page.getByRole("link", { name: "New chat" })).toHaveAttribute(
     "href",
-    "/w/" + app.data.owner + path,
+    app.workspaceRoot + path,
   );
   await app.snapshot();
   expect(reads).toEqual([]);
@@ -157,7 +157,7 @@ test("missing job images stay recoverable via the originating job", async ({
   await expect(message(page, "The image is unavailable.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Back to job" })).toHaveAttribute(
     "href",
-    "/w/" + app.data.owner + "/jobs/" + jobId,
+    app.workspaceRoot + "/jobs/" + jobId,
   );
 });
 
@@ -401,7 +401,7 @@ test("an earlier saved turn preserves both neighbours and warns about newer answ
     route.fulfill({ json: previous }),
   );
   await app.open(chatUrl + "&turn=2");
-  const href = "/w/" + app.data.owner + chatUrl + "&turn=";
+  const href = app.workspaceRoot + chatUrl + "&turn=";
   await expect(link(page, "Previous turn")).toHaveAttribute("href", href + "1");
   await expect(link(page, "Next turn")).toHaveAttribute("href", href + "3");
   await expect(page.getByText(/keeps later versions/)).toBeVisible();

@@ -1,11 +1,23 @@
+export const organization = "b".repeat(32);
 export const owner = "a".repeat(32);
 
 export function tab(t, respond) {
-  const initial = { location: globalThis.location, window: globalThis.window };
+  const initial = {
+    location: globalThis.location,
+    window: globalThis.window,
+    sessionStorage: globalThis.sessionStorage,
+  };
+  const saved = new Map();
+  globalThis.sessionStorage = {
+    getItem: (key) => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+    removeItem: (key) => saved.delete(key),
+  };
   const redirects = [];
   globalThis.location = {
     origin: "https://gateway.test",
-    pathname: "/w/" + owner + "/jobs",
+    pathname: "/o/" + organization + "/w/" + owner + "/jobs",
+    search: "",
     replace: (target) => redirects.push(target),
   };
   globalThis.window = globalThis;

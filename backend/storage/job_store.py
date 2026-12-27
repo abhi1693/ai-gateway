@@ -36,20 +36,19 @@ SUMMARY = select(Job).options(
 
 
 def binding(job: Job, purpose: str) -> bytes:
-    return (
-        json.dumps(
-            [
-                "inference",
-                purpose,
-                job.owner,
-                job.token_id,
-                job.scope,
-                job.id,
-                job.dedupe,
-            ]
-        ).encode()
-        + b"\n"
-    )
+    fields = [
+        "inference",
+        purpose,
+        job.owner,
+        job.token_id,
+        job.scope,
+        job.id,
+        job.dedupe,
+    ]
+    # Bind private results to the author without changing ordinary job payloads.
+    if job.playground_author is not None:
+        fields.append(job.playground_author)
+    return json.dumps(fields).encode() + b"\n"
 
 
 def encrypt(job: Job, purpose: str, data: bytes) -> bytes:
@@ -169,6 +168,7 @@ def prepare(
         id=secrets.token_hex(16),
         owner=meter.owner,
         token_id=meter.identifier,
+        playground_author=meter.playground_author,
         target=target,
         video_options=(
             body.get("video", {}) if "video" in body.get("modalities", ()) else None
@@ -254,6 +254,7 @@ def _matches_replay(job: Job, old: Job) -> bool:
         old.scope == job.scope
         and old.token_id == job.token_id
         and old.owner == job.owner
+        and old.playground_author == job.playground_author
         and (job.group_id is None or old.group_id is not None)
         and old.restart_of == job.restart_of
         and old.fingerprint == job.fingerprint
@@ -327,10 +328,22 @@ def retained(now: float) -> sqlalchemy.ColumnElement[bool]:
     return or_(col(Job.finished).is_(None), col(Job.finished) > now - RETENTION_SECONDS)
 
 
+def visible_to(author: str | None) -> sqlalchemy.ColumnElement[bool]:
+    """A shared token or workspace grant does not grant access to private chats."""
+    ordinary = col(Job.playground_author).is_(None)
+    if author is None:
+        return ordinary
+    return or_(ordinary, col(Job.playground_author) == author)
+
+
 def scoped(
     meter: "Meter", *, workspace: bool = False, include_input: bool = False
 ) -> SelectOfScalar[Job]:
-    query = select(Job).where(col(Job.owner) == meter.owner, retained(time.time()))
+    query = select(Job).where(
+        col(Job.owner) == meter.owner,
+        retained(time.time()),
+        visible_to(meter.playground_author),
+    )
     if not workspace:
         query = query.where(
             col(Job.token_id) == meter.identifier,

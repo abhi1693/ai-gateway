@@ -61,28 +61,30 @@ cd ai-gateway
 install -m 600 .env.example .env
 ```
 
-Register a public OIDC client with authorization code flow, PKCE S256 and the callback URL `http://localhost:4501/auth/callback`. Your issuer must support fresh authentication and return `auth_time`. See [sign-in settings](#sign-in-and-issue-a-token) for confidential clients and registration options.
+Choose [ZITADEL, Clerk or Better Auth](docs/authentication.md). For Gateway forms with Clerk set `AUTH_PROVIDER=clerk`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` on the router. Leave the OIDC issuer and client credentials empty. For hosted sign-in, register an OIDC client for the authorization code flow with PKCE S256 and allow `http://localhost:4501/auth/callback` for local use. If your provider requires HTTPS for web clients, set `OIDC_ORIGIN` to your HTTPS origin and register its `/auth/callback` URL instead.
 
-Fill in these values in `.env`. Keep the default `OIDC_ORIGIN=http://localhost:4501` for local use.
+Fill in these values in `.env`.
 
 | Setting | Value |
 | --- | --- |
+| `AUTH_PROVIDER` | One of `zitadel` (default), `clerk` or `better-auth` |
 | `OIDC_ISSUER` | Your issuer's HTTPS URL |
 | `OIDC_CLIENT_ID` | The client ID from your identity provider |
+| `OIDC_CLIENT_SECRET` | Only for confidential clients. Leave blank for public clients. |
 | `DB_PASSWORD` | Output of `openssl rand -hex 32` |
 | `CREDENTIAL_ENCRYPTION_KEY` | Output of `openssl rand -base64 32 \| tr '+/' '-_'` |
 
 Back up the encryption key separately. Losing it makes stored provider credentials unreadable.
 
 ```sh
-python3 scripts/dev-watch.py
+docker compose up --build --watch
 ```
 
-Once migrations finish and the router starts, open [AI Gateway](http://localhost:4501/) and choose **Create account**. Registration creates your first workspace.
+Once migrations finish and the router starts, open [AI Gateway](http://localhost:4501/) and choose **Create account**. After registration, name your organization. Choose **Create organization** to create the default workspace and continue to provider selection.
 
 ### 2. Connect a provider
 
-1. Open your workspace and choose **Provider accounts → Add account** for your provider. Enter your credentials, test the connection and save it.
+1. Choose your provider and follow the connection prompts. Connecting opens **Overview**. If you choose **Skip for now**, select **Resume setup** on **Overview** to return. You can edit advanced settings and add more connections under **Provider accounts**.
 2. Under **Aliases → Add alias**, name the alias `research`, choose **Published** access and select **Direct** routing. Pick your account and a chat model, then save.
 3. Under **API tokens → Add token**, create a token with access to the alias. Copy it now and set it as `API_TOKEN` in a second terminal.
 
@@ -164,12 +166,16 @@ Keep your existing `.env`, including `PGUSER`, `PGDATABASE`, database password a
 
 **Deployment settings**
 
-* Use `OIDC_EXTRA_SCOPES` for provider-specific routing on both sign-in and registration. It accepts a JSON array of scope names. For example, ZITADEL accepts `["urn:zitadel:iam:org:id:<organization-id>"]`. The router always includes `openid`. Recreate the router after changes.
+* Use `OIDC_EXTRA_SCOPES` for provider-specific routing on both sign-in and registration. It accepts a JSON array of scope names. For example, ZITADEL accepts `["urn:zitadel:iam:org:id:<organization-id>"]`. The router always requests `openid`, `profile` and `email`.
 * All built-in providers are available in **Provider accounts**. Each user connects their own credentials. Local servers still require private network approval.
 
 **Check startup**
 
-`scripts/dev-watch.py` requires Docker Compose 2.24.4 or newer. It waits for healthy PostgreSQL, runs the one-shot migration, then starts the router and worker. Alembic runs under a PostgreSQL transaction lock. During Watch, ordinary backend and frontend edits rebuild the application without starting `migrate`. Editing `backend/migrations/` stops the application, runs the migration, and rebuilds both services after it succeeds. If migration fails, the application stays stopped. Follow the launcher's output for migration results and check `docker compose ps -a` for router and worker status. The API also refuses to start against an outdated schema. Run one watcher at a time. Restart the launcher after changing Compose or `.env`. For an explicit deployment or upgrade, use the normal `docker compose up --build` flow, which retains the migration dependency gate. A container restart alone skips dependencies.
+Run `docker compose up --build --watch` from the repository root for local development. Compose automatically loads an optional `compose.override.yaml`. It waits for PostgreSQL, runs the one-shot migration, then starts the router and worker. The migration container should exit with code 0.
+
+Changes to backend code, migrations, frontend source or the Dockerfile rebuild the shared application image. Compose reruns the migration check before starting either application service. If migration fails, check `docker compose logs migrate`, correct the migration and save it again. Check `docker compose ps -a` for the router and worker. A container restart alone skips dependencies.
+
+Run one watcher at a time. Use Ctrl+C to stop the attached stack. For a deployment or upgrade without file watching, use `docker compose up --build`.
 
 </details>
 
@@ -178,30 +184,72 @@ Keep your existing `.env`, including `PGUSER`, `PGDATABASE`, database password a
 
 ## Sign in and issue a token
 
-Register an OpenID Connect authorization-code client with PKCE S256. Register `http://localhost:4501/auth/callback` and the corresponding callback for each additional origin. Use `OIDC_AUTH_METHOD=none` for a public client. Confidential clients use `client_secret_basic` or `client_secret_post` and `OIDC_CLIENT_SECRET`. Discovery and identity endpoints require HTTPS. Login verifies state, nonce, issuer, audience and the ID token signature. Browser writes require a valid session, matching Origin and CSRF token.
+[Configure one identity provider](docs/authentication.md) for the installation. Open [AI Gateway](http://localhost:4501/) and choose **Sign in** for an existing account or **Create account** to register. The provider supplies the current sign-in methods, required fields and verification steps. Enable self-registration there if you want people to create new identities.
 
-Open [AI Gateway](http://localhost:4501/) and choose **Sign in** or **Create account**. Registration goes directly to the identity provider. Enable self-registration there for new users. The default `OIDC_REGISTRATION_PROMPT=auto` requests `prompt=create` if advertised, otherwise `prompt=login`. Set `create` for issuers that support signup without advertising it, or `login` for issuers with a shared screen.
+Sign-in alone cannot register a new gateway account. The router records the choice and any public invitation ID in a single-use login flow. A new member can join an invited organization directly or create their own before opening a workspace.
 
-**Sign in** only opens an already registered account. Both flows require fresh authentication. The issuer must honor `max_age=0` and include a signed `auth_time` at or after the start of the flow. Keep clocks synchronized. The router stores registration intent in a single-use server-side flow. Callback parameters cannot switch sign-in to registration.
+Sessions use an HttpOnly cookie and a PostgreSQL record. They survive a router restart and end on sign-out, after eight hours, or when the ID token expires, whichever comes first. Each browser origin has its own session. Changing the provider, issuer, client ID, public or confidential mode, or requested scopes requires a fresh sign-in.
 
-Browser sessions use a persistent HttpOnly cookie and a server-side record in PostgreSQL. A router restart or rebuild keeps the session until logout or expiry (the earlier of eight hours and the verified ID token expiry). Keep the PostgreSQL volume and use the same browser hostname and scheme. Localhost and LAN sessions are separate. Changing issuer, client, client authentication method or authorization scopes requires fresh sign-in. Provider endpoint changes leave current sessions intact.
-
-After editing Compose or `.env`, stop the old Watch process and restart `python3 scripts/dev-watch.py`. A running watcher may recreate containers from the configuration it loaded at startup. Recreating only the router leaves that watcher unchanged.
+After editing Compose or `.env`, stop the old Watch process and restart `docker compose up --build --watch`. A running watcher may recreate containers from the configuration it loaded at startup. Recreating only the router leaves that watcher unchanged.
 
 
 ## Account and workspaces
 
-Use **Switch account** at the bottom of the sidebar to manage sign-ins on this browser. Choose **Add account** and authenticate with your identity provider. If the identity is new, choose **Create account** to register it explicitly. Use the pencil to change the name shown in **Switch account** and **Profile**. Leave the field blank to reset it.
+A browser holds one sign-in at a time. Open your avatar in the top-right corner to see your name and email or **Sign out**. Owners, admins and members can also open **Profile** there. Signing out ends the session in every open tab, and signing in as someone else replaces it. Provider credentials, API tokens and workspaces stay in place.
 
-Choose a signed-in account to switch all AI Gateway tabs on the same origin. Each sign-in keeps its own expiry. Switching rotates the session cookie and CSRF token, clears cached views and opens the selected account’s workspaces. Signing out of the active account opens the chooser if other sign-ins remain. **Sign out of all accounts** ends all AI Gateway sign-ins on this browser. Provider credentials, API tokens and workspaces stay separate.
+### Organizations and members
 
-After sign-in, [Workspaces](http://localhost:4501/account/workspaces) lists only the workspaces you own. Registration creates one default workspace. Upgrading keeps the original workspace ID, provider accounts, policies, API tokens, jobs and request history in place.
+After registration, [onboarding](http://localhost:4501/onboarding) asks you to create or join an organization. You must finish this step before opening account or workspace pages. If you sign out first, you’ll return to this step the next time you sign in.
 
-* Choose **New workspace** and enter a name (1–80 characters) and optional description (up to 500 characters). Names are unique within your account, ignoring case. A new workspace starts empty. It shares no provider credentials, tokens, aliases with your other workspaces.
+* Enter an organization name of up to 80 characters and choose **Create organization**. The gateway creates **Default workspace** automatically. You start as the only member and owner. You can invite people later from **Members**.
+* If you have an invitation link, open it and sign in or register with the matching verified email. Review the organization and role, then choose **Join organization**. For a one-time invitation code, choose **Join with a code**. Joining opens the organization’s workspaces without creating a personal organization.
+
+Each organization has its own workspaces, API tokens, provider connections, cache defaults, costs and budgets. If you leave or lose access to your last organization, you’ll return to onboarding.
+
+Open the organization menu next to the organization name in the header to switch organizations, **Create organization** or **Join with a code**. Creating an organization gives it an empty default workspace. Your existing workspaces stay where they are. Each tab keeps its own selection.
+
+Owners and admins can open **Organization settings** from this menu or choose **Settings** in the **Organization** section of the sidebar. Here you can copy the organization ID or choose **Rename organization**. Renaming preserves organization and workspace IDs.
+
+### Invite people to an organization
+
+1. Open **Members** in the organization you want people to join.
+2. Choose **Invite people** and select a role. Access covers every workspace in the organization. Members can see each other’s names, verified email addresses and roles.
+3. To invite a specific person, enter their email and send them the link. Otherwise send the one-time code privately. Anyone with the code can use it during onboarding or choose **Join with a code** in the organization menu.
+
+AI Gateway does not send email. Invitations work once and expire after seven days. Owners and admins can revoke pending invitations within their authority. Changing or removing a member’s role withdraws invitations they sent.
+
+| Role | Access |
+| --- | --- |
+| Owner | Manage the entire organization, including admins, other owners and ownership transfers. |
+| Admin | Configure workspaces, providers, aliases, tokens, cache settings and budgets. Manage members and billing contacts. View audit history. |
+| Member | View workspace configuration, activity, logs and costs. Use the Playground. Saved job results and cached answers are restricted to owners and admins. |
+| Billing | View the member directory and costs, export calls and manage budgets. Workspace content and request logs stay private. |
+
+The Billing role manages spending limits on provider usage. AI Gateway has no subscription or payment requirement for teams or self-hosted accounts.
+
+Each organization must keep at least one owner. On **Members**, use **Transfer ownership** beside another person to make them an owner and become an admin yourself. You can then leave. A personal account always stays with its original sign-in.
+
+Removing a member ends their access on the next request. API tokens belong to the workspace and keep working when a member leaves. Rotate or revoke any credentials they may have copied.
+
+Playground chats, cached answers and background responses are private to the author. Other members, including owners, cannot open these responses through Caching, Jobs or a shared API token. The team's cost report still includes the usage.
+
+### Audit history
+
+Owners and admins can open **Audit history** to review changes to the current account, newest first. It records account creation, membership and invitation changes, ownership transfers, workspace changes, provider and token management, aliases, cache settings, budgets, cost corrections and statement comparisons. Entries identify the person and target at the time of the change. They remain available after a member leaves or a workspace is deleted. The history excludes invitation codes, credentials, prompts and responses. It starts when organization support is installed.
+
+Browser requests under `/api/account` select an account using `X-Account-ID` or the workspace in `X-Workspace-ID`. If both are present the account header takes precedence. With neither, requests use the personal account if one exists, otherwise the earliest team membership. Routes under `/api/accounts/{account_id}` check membership of the account in the path. The server checks the caller’s role and requires the session’s CSRF token and origin for writes.
+
+### Workspaces
+
+Browser URLs use the organization’s public ID. Copying the URL into another tab keeps the same organization and workspace. A resource list ends with its collection name, creation uses `/add`, a record uses `/<id>`, and editing uses `/<id>/edit`. For example, a workspace is created at `/o/<org-id>/workspaces/add` and edited at `/o/<org-id>/workspaces/<workspace-id>/edit`. Its API tokens are managed under `/o/<org-id>/w/<workspace-id>/tokens`. These are browser paths. API clients continue to use their existing endpoints.
+
+After sign-in, **Workspaces** at `/o/<org-id>/workspaces` lists the workspaces in the selected account. Each new organization starts with one default workspace. Upgrading keeps the original workspace ID, provider accounts, policies, API tokens, jobs and request history in place.
+
+* Choose **New workspace** and enter a name (1–80 characters) and optional description (up to 500 characters). Names are unique within your account, ignoring case. A new workspace starts empty with its own provider credentials, tokens and aliases.
 * Select a name to open **Overview**. The spend column opens the workspace’s current UTC month in Costs. Use the sidebar selector to change workspaces or return to the account. Switching keeps the section and clears record IDs and filters. Tabs can stay in different workspaces at the same time.
 * Choose **Edit** in Workspaces to update the name or description and copy the workspace ID. Use the star to set the default and place it first. Changing the default leaves open tabs and API tokens in their original workspace.
-* To **Delete** a workspace, make a different workspace the default, finish active requests, finish or cancel queued jobs, cancel device sign-ins and disconnect ChatGPT subscriptions. Type the current name to confirm. Deletion permanently removes the workspace and its local data, including tokens, Playground chats and attachments, job results and history. Revoke provider-side credentials separately if needed.
-* **Profile** shows usage and the API token inventory across your workspaces. The name and verified email appear when supplied in the identity token. Configure the provider and `OIDC_EXTRA_SCOPES` for `profile` and `email` if needed. Open a token to manage it in its own workspace. The inventory never exposes provider secrets or token values.
+* To **Delete** a workspace, make a different workspace the default, finish active requests, finish or cancel queued jobs, cancel device sign-ins and disconnect ChatGPT subscriptions. Type the current name to confirm. Deletion permanently removes tokens, Playground chats and attachments, job results and individual call records. The account keeps [cost summaries](docs/costs.md#retention-and-scope) and audit history. Revoke provider-side credentials separately if needed.
+* **Profile** shows usage and the API token inventory across your workspaces. Your name and verified email appear when supplied by your sign-in provider. Open a token to manage it in its own workspace. The inventory never exposes provider secrets or token values.
 
 The browser derives `X-Workspace-ID` from the page URL for every `/api/workspace` request. The server checks it against the signed-in identity. Provider sign-in callbacks use the workspace recorded when authorization began. `/api/account` is session-only. Applications keep using `/v1` with their existing workspace-bound bearer token.
 
@@ -542,7 +590,7 @@ To cache summaries for a single alias, open **Caching** in its workspace. **Loca
 
 **Provider prompt caching** lets a provider reuse processing of a shared prefix while generating a new answer. Put stable instructions before changing text. The gateway adds scoped hints on supported OpenAI and OpenRouter chat endpoints. Paid prompt writes require explicit alias permission and a verifiable price for Claude through OpenRouter or native Anthropic. For [Anthropic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), the gateway marks the last stable system text block. A hint cannot guarantee a discount. Provider cache reads and writes are counted for each settled answer attempt, including failed validation and retries, separately from response hits. See [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) and [OpenRouter prompt caching](https://openrouter.ai/docs/guides/best-practices/prompt-caching).
 
-**Cached responses** on each connection shows one row per retained answer, most recently used first. Search by target, provider, model, source or trace ID. Open the original trace or Playground turn, or choose **View answer** to fetch the text as the signed-in workspace owner. The table loads metadata only. Opening or refreshing it makes no provider call, counts no hits and leaves expiry and eviction order unchanged. **Hits** counts successful replays of this entry. A refresh starts a new entry with a new trace.
+**Cached responses** shows owners and admins the workspace’s cached API answers and their own cached Playground answers, most recently used first. Search by target, provider, model, source or trace ID. Open the original trace or Playground turn, or choose **View answer** to fetch the text. The table loads metadata only. Opening or refreshing it makes no provider call, counts no hits and leaves expiry and eviction order unchanged. **Hits** counts successful replays of this entry. A refresh starts a new entry with a new trace.
 
 **Response activity** reports completed requests on this router since startup. Hit rate is hits divided by hits plus misses. Shared requests are counted separately. Estimated savings use known charges or complete estimates only. Pricing coverage shows how many avoided calls have that information. Bypass reasons, provider prompt usage, classifier hits, evictions and expiry appear under **Costs, bypasses and provider reuse**.
 
@@ -641,7 +689,7 @@ Audio and video require a provider that generates the requested media. For audio
 
 ### Background inference
 
-Open **Jobs** at `/w/<workspace-id>/jobs` to see work submitted in your signed-in workspace, including submissions from API clients. Search by target, job ID or trace ID and filter by status or API token. Open a job to inspect its trace, timing and errors or cancel pending work. The answer appears automatically when the job succeeds. You can copy the answer or switch to **Full JSON**. **Erase result** permanently removes the saved response for the workspace and the submitting client.
+Open **Jobs** at `/o/<org-id>/w/<workspace-id>/jobs` to see work submitted in your signed-in workspace, including submissions from API clients. Search by target, job ID or trace ID and filter by status or API token. Open a job to inspect its trace, timing and errors or cancel pending work. The answer appears automatically when the job succeeds. You can copy the answer or switch to **Full JSON**. **Erase result** permanently removes the saved response for the workspace and the submitting client.
 
 **Continue in Playground** starts a draft from visible messages and the answer. **Reuse prompt** copies only the latest user text. Reattach files as needed. **Edit image** loads the chosen result as a source image. Sending any draft creates a separate saved conversation. Erasing or expiring the job result leaves that chat intact.
 
@@ -784,7 +832,7 @@ Use the same IDs for jobs and Playground. `X-AI-Provider` filters model discover
 
 ### Monitoring
 
-Open [Activity](http://localhost:4501/account/activity) to compare usage across your workspaces. In [Logs](http://localhost:4501/account/logs), search for the response's `X-AI-Trace-ID` to inspect the decision, calls, validation, retries and delivery. Open a workspace for its own **Overview** and **Logs**. The newest requests update every five seconds. The charts update every ten seconds for the last hour or day and every thirty seconds for longer periods. Updates pause in hidden tabs and resume when you return.
+Open **Activity** at `/o/<org-id>/activity` to compare usage across your workspaces. In **Logs** at `/o/<org-id>/logs`, search for the response's `X-AI-Trace-ID` to inspect the decision, calls, validation, retries and delivery. Open a workspace for its own **Overview** and **Logs**. The newest requests update every five seconds. The charts update every ten seconds for the last hour or day and every thirty seconds for longer periods. Updates pause in hidden tabs and resume when you return.
 
 ### Costs and budgets
 
@@ -823,7 +871,7 @@ Use **Model activity** in workspace **Overview** or account **Activity** to sear
 
 Exact provider, channel and model keys join public facts to trusted endpoints. Google resource prefixes are stripped for lookups only. Private destinations never inherit hosted pricing. Subscription connections use quota. Workspace overrides and fresh provider facts take precedence over reviewed rates. The router requires a matching price rule to estimate variable charges.
 
-The Compose `worker` and Kubernetes `metadata-worker` use the router image. Migration 023 creates the tables. The migration process seeds a fresh installation and the worker checks for reviewed YAML changes. A PostgreSQL advisory lock prevents overlapping worker passes.
+The Compose `worker` and Kubernetes `metadata-worker` use the router image. The migration process seeds a fresh installation and the worker checks for reviewed YAML changes. A PostgreSQL advisory lock prevents overlapping worker passes.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -887,7 +935,9 @@ Do not commit `.env` or share rendered Compose output. Docker administrators can
 
 The router uses PostgreSQL through SQLAlchemy’s async engine, SQLModel AsyncSession and psycopg 3 for all application data, including reset attempts. There is no runtime SQLite fallback. Codex manages its own worker files and diagnostic logs separately.
 
-Fresh installations start at PostgreSQL revision 008. Existing databases at 008 upgrade directly. For an earlier database, first use [the migration build at f65c6b7](https://github.com/abhi1693/ai-gateway/tree/f65c6b7) with the original account volume to reach 008 and import reset history. Never stamp an older schema as current.
+The migration service runs Alembic through the current head. Revision `004` assigns each existing sign-in a private organization, preserving workspace IDs, account labels, API tokens, budgets, cache settings and Playground chat ownership. Workspaces managed outside browser sign-in keep their existing ownership. Revision `005` records registered sign-ins separately from organization memberships. Existing members keep their access. New users can return to onboarding after signing out or leaving their last team.
+
+Back up the database before migration and allow time for the chat ownership backfill. Run the matching router and worker after the migration succeeds. There is no automatic downgrade from shared organizations to single-user ownership. To return to the earlier release, restore its database backup and matching application version. Changes made since the backup would be lost.
 
 Provider configuration is stored in PostgreSQL. Accounts, projects, routing policies and credentials belong to registered workspaces. The API never seeds them from the deployment environment. Multiple accounts can use the same provider. Local provider accounts can each use a different base URL.
 
@@ -910,7 +960,7 @@ docker compose stop router
 docker compose run --rm --entrypoint router-admin router --workspace "$WORKSPACE" set-account primary
 docker compose run --rm router device-login "$WORKSPACE" primary
 docker compose run --rm --entrypoint router-admin router --workspace "$WORKSPACE" set-project app --provider codex --pin primary
-python3 scripts/dev-watch.py
+docker compose up --build --watch
 ```
 
 * Repeat `set-account` and `device-login` for each subscription. All eligible accounts are shared across the workspace by default. Create a round-robin alias to distribute requests. A pin never falls back.
@@ -932,7 +982,7 @@ python3 scripts/dev-watch.py
 
 * `backend/` keeps router, metadata worker and operator entrypoints at its root. Domain modules live in `api/`, `inference/`, `identity/`, `storage/`, `media/`, `jobs/`, `observability/`, `catalog_sync/`, `costs/`, `providers/` and `protocols/`. Alembic migrations are in `backend/migrations/`, and backend tests are in `backend/tests/`.
 * `frontend/` contains Next.js App Router, TypeScript, TanStack Table and React Query hooks generated by Orval from `frontend/openapi.json`. Update FastAPI response models and regenerate the client when editing the API.
-* The Docker build exports separate Next.js documents. FastAPI serves account pages under `/account/` and workspace pages under `/w/<workspace-id>/`. It verifies the session and ownership independently for each protected page and API request. Pages and APIs share port 4501. Use Compose Watch for integrated development.
+* The Docker build exports separate Next.js documents. FastAPI serves organization pages under `/o/<org-id>/` and workspace pages under `/o/<org-id>/w/<workspace-id>/`. It verifies the session and ownership independently for each protected page and API request. Pages and APIs share port 4501. Use Compose Watch for integrated development.
 
 ## Deployment and tests
 

@@ -24,6 +24,9 @@ export function authLabel(
 
 export const base = "/providers/connections";
 
+export const connectHref = (id: string) =>
+  base + "/add?provider=" + encodeURIComponent(id);
+
 export const groupHref = (id: string) =>
   base + "?provider=" + encodeURIComponent(id);
 

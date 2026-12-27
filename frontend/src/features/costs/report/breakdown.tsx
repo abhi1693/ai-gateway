@@ -33,8 +33,18 @@ export function Breakdown({
   const total = Number(data.current.known);
   const range = (r: SpendingGroup) =>
     r.previous ? Number(r.current.known) - Number(r.previous.known) : null;
-  const drill = (r: SpendingGroup) =>
-    update({ [fieldFor(group)]: r.id }, "calls");
+  const selectedArchive =
+    !!f.workspace_id && !!data.retained_workspaces?.[f.workspace_id];
+  function drill(r: SpendingGroup) {
+    if (group === "workspace" && data.retained_workspaces?.[r.id]) {
+      update({ workspace_id: r.id, group: "provider" }, "summary");
+    } else {
+      update(
+        { [fieldFor(group)]: r.id },
+        selectedArchive ? "summary" : "calls",
+      );
+    }
+  }
   return (
     <>
       {data.current.calls > 0 && (
@@ -170,7 +180,7 @@ export function Breakdown({
         />
         <small>
           Change compares known spend with the preceding equal time span. Select
-          a row to inspect the calls.
+          a row to filter the report.
         </small>
       </section>
       <Efficiency s={data.current} />

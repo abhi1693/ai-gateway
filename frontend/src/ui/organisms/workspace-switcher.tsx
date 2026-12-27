@@ -1,137 +1,82 @@
 "use client";
 
-import { type KeyboardEvent, useId, useRef, useState, useEffect } from "react";
-import {
-  Check,
-  ChevronsUpDown,
-  CircleUserRound,
-  PanelsTopLeft,
-  Settings2,
-  Plus,
-} from "lucide-react";
-import { nextOption } from "../option-navigation";
-import { Button, Icon, Link } from "../atoms";
+import { organizationHref } from "@/lib/navigation";
+import { useState } from "react";
+import { PanelsTopLeft, Plus, Settings2 } from "lucide-react";
+import { Icon, Link } from "../atoms";
 import { SearchField } from "../molecules/fields";
+import {
+  Picker,
+  PickerOption,
+  type PickerChoice,
+  type PickerKeys,
+} from "./picker";
 
-export type WorkspaceChoice = {
-  id: string;
-  label: string;
-  href: string;
-  current: boolean;
-  isDefault: boolean;
-};
+export type WorkspaceChoice = PickerChoice & { isDefault: boolean };
+
+function Choices({
+  choices,
+  navigate,
+}: Readonly<{ choices: WorkspaceChoice[]; navigate: PickerKeys }>) {
+  // The menu unmounts on close, so each opening starts with every workspace.
+  const [search, setSearch] = useState("");
+  const matches = choices.filter((w) =>
+    w.label.toLowerCase().includes(search.toLowerCase().trim()),
+  );
+  return (
+    <>
+      <SearchField
+        onKeyDown={navigate}
+        label="Find workspace"
+        autoFocus
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      <div className="workspace-options">
+        {matches.map((choice) => (
+          <PickerOption
+            key={choice.id}
+            {...{ choice, navigate }}
+            icon={PanelsTopLeft}
+          >
+            {choice.isDefault && <small>Default</small>}
+          </PickerOption>
+        ))}
+        {!matches.length && <small>No matching workspace</small>}
+      </div>
+    </>
+  );
+}
 
 export function WorkspaceSwitcher({
   workspace,
   choices,
+  canCreate = true,
 }: Readonly<{
-  workspace?: string;
+  workspace: string;
   choices: WorkspaceChoice[];
+  canCreate?: boolean;
 }>) {
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const id = useId();
-  const matches = choices.filter((w) =>
-    w.label.toLowerCase().includes(search.toLowerCase().trim()),
-  );
-  useEffect(() => {
-    if (!open) return;
-    function outside(e: PointerEvent) {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [open]);
-  function navigate(e: KeyboardEvent<HTMLElement>) {
-    if (!open || !root.current) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
-      trigger.current?.focus();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      const items = Array.from(
-        root.current.querySelectorAll<HTMLAnchorElement>("a"),
-      );
-      if (!items.length) return;
-      e.preventDefault();
-      const index = items.indexOf(e.target as HTMLAnchorElement);
-      const next = nextOption(
-        items.length,
-        index,
-        e.key === "ArrowDown" ? 1 : -1,
-      );
-      items[next]?.focus();
-    }
-  }
   return (
-    <div
-      className="workspace-picker"
-      ref={root}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
-      }}
-    >
-      <Button
-        onKeyDown={navigate}
-        type="button"
-        ref={trigger}
-        onClick={() => {
-          setSearch("");
-          setOpen(!open);
-        }}
-        aria-label="Switch workspace"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        title={workspace ?? "All workspaces"}
-      >
-        <Icon icon={workspace ? PanelsTopLeft : CircleUserRound} />
-        <span>
-          <small>{workspace ? "Workspace" : "Account"}</small>
-          <strong>{workspace ?? "All workspaces"}</strong>
-        </span>
-        <Icon icon={ChevronsUpDown} />
-      </Button>
-      {open && (
-        <div className="workspace-popover" id={id}>
-          <div className="switch-label">Workspaces</div>
-          <SearchField
-            onKeyDown={navigate}
-            label="Find workspace"
-            autoFocus
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <div className="workspace-options">
-            {matches.map((w) => (
-              <Link
-                onKeyDown={navigate}
-                key={w.id}
-                href={w.href}
-                aria-current={w.current ? "true" : undefined}
-              >
-                <Icon icon={PanelsTopLeft} />
-                <span>
-                  {w.label}
-                  {w.isDefault && <small>Default</small>}
-                </span>
-                {w.current && <Icon icon={Check} />}
-              </Link>
-            ))}
-            {!matches.length && <small>No matching workspace</small>}
-          </div>
-          <Link onKeyDown={navigate} href="/account/workspaces">
+    <Picker label="Switch workspace" value={workspace} href="/overview">
+      {(navigate) => (
+        <>
+          <Choices {...{ choices, navigate }} />
+          <Link onKeyDown={navigate} href={organizationHref("/workspaces")}>
             <Icon icon={Settings2} />
             Manage workspaces
           </Link>
-          <Link onKeyDown={navigate} href="/account/workspaces?new=1">
-            <Icon icon={Plus} />
-            New workspace
-          </Link>
-        </div>
+          {canCreate && (
+            <Link
+              onKeyDown={navigate}
+              href={organizationHref("/workspaces/add")}
+            >
+              <Icon icon={Plus} />
+              New workspace
+            </Link>
+          )}
+        </>
       )}
-    </div>
+    </Picker>
   );
 }

@@ -20,6 +20,7 @@ def connect(origin, idp):
                 {
                     "origin": origin,
                     "workspace": c.headers["X-Workspace-ID"],
+                    "organization": c.get("/api/account").json()["account"]["id"],
                     "cookies": dict(c.cookies),
                 }
             ),

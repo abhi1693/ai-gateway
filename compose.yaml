@@ -1,6 +1,16 @@
 x-application: &application
   image: ${AI_GATEWAY_IMAGE:-ai-gateway:local}
   build: .
+  develop:
+    watch:
+      - action: rebuild
+        path: ./backend
+        ignore: [".venv/", "tests/", ".ruff_cache/", ".pytest_cache/", "**/__pycache__/", "**/*.pyc"]
+      - action: rebuild
+        path: ./frontend
+        ignore: ["node_modules/", ".next/", "out/", "tests/", "diagnostics/", "*.tsbuildinfo", "next-env.d.ts"]
+      - action: rebuild
+        path: ./Dockerfile
   read_only: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
@@ -98,15 +108,16 @@ services:
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
       OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-0.1}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
-      OIDC_EXTRA_SCOPES: ${OIDC_EXTRA_SCOPES:-[]}
+      AUTH_PROVIDER: ${AUTH_PROVIDER:-zitadel}
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:-}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_ORIGIN: ${OIDC_ORIGIN:-http://localhost:4501}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_EXTRA_SCOPES: ${OIDC_EXTRA_SCOPES:-[]}
       OIDC_ADDITIONAL_ORIGINS: ${OIDC_ADDITIONAL_ORIGINS:-[]}
-      OIDC_REGISTRATION_PROMPT: ${OIDC_REGISTRATION_PROMPT:-auto}
-      OIDC_AUTH_METHOD: ${OIDC_AUTH_METHOD:-none}
       GEMINI_OAUTH_CLIENT_ID: ${GEMINI_OAUTH_CLIENT_ID:-}
       GEMINI_OAUTH_CLIENT_SECRET: ${GEMINI_OAUTH_CLIENT_SECRET:-}
       PROVIDER_PRIVATE_HOSTS: ${PROVIDER_PRIVATE_HOSTS:-[]}

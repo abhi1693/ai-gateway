@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from inference.pool import Account
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import audit
 from storage import database as db
 from websockets.asyncio.client import connect
 
@@ -172,10 +173,12 @@ async def save(
         if previous is not None and not previous.get("home_id"):
             raise HTTPException(409, "This account is managed by the operator.")
         if home_id is None:
+            event: audit.Action = "provider_removed"
             _check_removal(row, name)
             await db.adjust_grants(session, row.id, "codex/" + name)
             del accounts[name]
         else:
+            event = "provider_saved"
             await db.clear_quota(session, row.id, name)
             accounts[name] = {**(previous or {}), "auth": "chatgpt", "home_id": home_id}
         row.config = {**row.config, "accounts": accounts}
@@ -192,6 +195,7 @@ async def save(
                 "Check the account limit and project pins before changing this account.",
             ) from None
         row.revision += 1
+        await audit.workspace(session, user, event, name, name)
         return cfg.auto_reset
 
 

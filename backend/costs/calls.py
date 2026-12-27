@@ -15,7 +15,7 @@ from sqlalchemy import RowMapping, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from . import totals
+from . import retention, totals
 from .pricing import money
 from .queries import where
 
@@ -177,7 +177,16 @@ async def list_calls(
         connection = await s.connection(
             execution_options={"isolation_level": "REPEATABLE READ"}
         )
-        owners = await totals.owned(s, who, owner, f)
+        owners, selected_archive = await totals.owned(s, who, owner, f)
+        if download and selected_archive:
+            raise HTTPException(
+                422, "Individual calls are unavailable for a deleted workspace."
+            )
+        archived = (
+            not owner
+            and not download
+            and bool((await retention.coverage(s, who, f, start, end)).names)
+        )
         limit = MAX_CSV if download else PAGE
         params = {
             "owners": [x.id for x in owners],
@@ -200,5 +209,5 @@ async def list_calls(
     return CostCalls(
         items=[values(row) for row in rows[:limit]],
         more=len(rows) > limit,
-        incomplete=start < since,
+        incomplete=start < since or archived,
     )

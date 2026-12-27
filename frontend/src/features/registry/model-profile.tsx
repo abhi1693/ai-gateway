@@ -1,5 +1,6 @@
 "use client";
 
+import { organizationHref } from "@/lib/navigation";
 import { Summary as CostSummary } from "@/features/costs/summary";
 import { DetailHeader } from "@/ui/organisms/detail";
 import { Link } from "@/ui/atoms";
@@ -33,7 +34,7 @@ export function ModelProfile({
         {model.family && <span>Family · {model.family}</span>}
         {model.released && <span>Released {reviewed(model.released)}</span>}
         {!ctx.workspace && model.offerings.some((o) => o.implemented) && (
-          <Link href="/account/workspaces">
+          <Link href={organizationHref("/workspaces")}>
             Open a workspace to check access
           </Link>
         )}

@@ -43,6 +43,19 @@ class BalanceSource(ABC):
         spent, reserved, unresolved = await self.amounts(
             session, owners, filters, start, end
         )
+        if budget.owner is None:
+            from . import retention, totals
+
+            rows = await retention.read(
+                session,
+                budget.identity,
+                totals.CostFilters.model_validate({**filters, "channel": "api"}),
+                start,
+                end,
+            )
+            spent += sum((row["known"] for row in rows), ZERO)
+            reserved += sum((row["reserved"] for row in rows), ZERO)
+            unresolved += sum(int(row["unresolved"]) for row in rows)
         return CostPeriod(
             budget_id=budget.id,
             start=start,

@@ -18,7 +18,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
 
-from . import budgets
+from . import budgets, retention
 from .pricing import ZERO, money, usd
 from .queries import (
     BY_DIM,
@@ -171,6 +171,7 @@ class CostReport(Strict):
     current: Spend
     previous: Spend | None
     groups: list[SpendingGroup]
+    retained_workspaces: dict[str, str] = Field(default_factory=dict)
     days: list[DailySpend]
 
 
@@ -260,11 +261,14 @@ def build(
     previous: Sequence[RowMapping] | None,
     history: int,
     raw_since: int,
+    missing_detail: bool = False,
+    retained_workspaces: dict[str, str] | None = None,
 ) -> CostReport:
     total, days, groups = summarize(current)
     prev, _, prior = summarize(previous or [])
     incomplete = (
-        start < history
+        missing_detail
+        or start < history
         or end > now + DAY
         or (
             start < raw_since
@@ -330,6 +334,7 @@ def build(
         detail_since=raw_since,
         history_since=history,
         incomplete=incomplete,
+        retained_workspaces=retained_workspaces or {},
         current=spend(total, whole=whole),
         previous=spend(prev, whole=whole) if previous is not None else None,
         groups=rows,
@@ -339,7 +344,8 @@ def build(
 
 async def owned(
     s: AsyncSession, who: str, owner: str | None, f: CostFilters
-) -> Sequence[Row[Any]]:
+) -> tuple[Sequence[Row[Any]], dict[str, str]]:
+    """Live workspaces and the selected archive, even for an empty date range."""
     if owner and (
         f.group == "workspace" or (f.workspace_id and f.workspace_id != owner)
     ):
@@ -355,8 +361,81 @@ async def owned(
     connection = await s.connection()
     rows = (await connection.execute(q)).all()
     if not rows and key:
+        if not owner and (
+            name := await s.scalar(
+                select(db.RetainedCost.workspace_name)
+                .where(
+                    db.RetainedCost.organization == who,
+                    db.RetainedCost.workspace_id == key,
+                )
+                .limit(1)
+            )
+        ):
+            return [], {key: name + " (deleted)"}
         raise HTTPException(404, "Workspace not found.")
-    return rows
+    return rows, {}
+
+
+async def _period(
+    s: AsyncSession,
+    owners: list[str],
+    organization: str | None,
+    f: CostFilters,
+    start: int,
+    end: int,
+) -> tuple[Sequence[RowMapping], retention.Archive]:
+    current = await read(s, owners, f, start, end)
+    if organization is None:
+        return current, retention.Archive({}, False)
+    archived = await retention.coverage(s, organization, f, start, end)
+    if archived.names:
+        current = [*current, *await retention.read(s, organization, f, start, end)]
+    return current, archived
+
+
+async def _labels(
+    s: AsyncSession, rows: Sequence[Row[Any]], group: Group
+) -> dict[str, str]:
+    if group == "workspace":
+        return {r.id: r.name for r in rows}
+    if group == "connection":
+        return {v: k for r in rows for k, v in r.connection_ids.items()}
+    if group == "token":
+        return dict(
+            (
+                await s.exec(
+                    select(db.ApiToken.id, db.ApiToken.label).where(
+                        col(db.ApiToken.owner).in_([r.id for r in rows])
+                    )
+                )
+            ).all()
+        )
+    if group == "provider":
+        from providers import BUILTINS
+
+        return {p.id: p.name for p in BUILTINS} | {"custom": "Custom endpoint"}
+    if group in ("canonical", "offering"):
+        connection = await s.connection()
+        lookup = (
+            "SELECT id,canonical_id FROM catalogmodel"
+            if group == "canonical"
+            else "SELECT id,provider || ' / ' || upstream_id || ' · ' || channel FROM catalogoffering"
+        )
+        return dict(
+            (
+                await connection.execute(
+                    text(lookup + " WHERE revision=(SELECT revision FROM catalogstate)")
+                )
+            ).all()
+        )
+    if group == "role":
+        return {
+            "classifier": "Classifier",
+            "answer": "First answer",
+            "retry": "Retry",
+            "evaluator": "Evaluator",
+        }
+    return {}
 
 
 async def report(
@@ -372,53 +451,10 @@ async def report(
     now = int(now or time.time())
     start, end = f.dates(now)
     async with AsyncSession(engine) as s, s.begin():
-        connection = await s.connection(
-            execution_options={"isolation_level": "REPEATABLE READ"}
-        )
-        rows = await owned(s, who, owner, f)
+        await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        rows, retained = await owned(s, who, owner, f)
         owners = [r.id for r in rows]
-        labels = {}
-        if f.group == "workspace":
-            labels = {r.id: r.name for r in rows}
-        if f.group == "connection":
-            labels = {v: k for r in rows for k, v in r.connection_ids.items()}
-        if f.group == "token":
-            labels = dict(
-                (
-                    await s.exec(
-                        select(db.ApiToken.id, db.ApiToken.label).where(
-                            col(db.ApiToken.owner).in_(owners)
-                        )
-                    )
-                ).all()
-            )
-        if f.group == "provider":
-            from providers import BUILTINS
-
-            labels = {p.id: p.name for p in BUILTINS} | {"custom": "Custom endpoint"}
-        if f.group in ("canonical", "offering"):
-            lookup = (
-                "SELECT id,canonical_id FROM catalogmodel"
-                if f.group == "canonical"
-                else "SELECT id,provider || ' / ' || upstream_id || ' · ' || channel FROM catalogoffering"
-            )
-            labels = dict(
-                (
-                    await connection.execute(
-                        text(
-                            lookup
-                            + " WHERE revision=(SELECT revision FROM catalogstate)"
-                        )
-                    )
-                ).all()
-            )
-        if f.group == "role":
-            labels = {
-                "classifier": "Classifier",
-                "answer": "First answer",
-                "retry": "Retry",
-                "evaluator": "Evaluator",
-            }
+        labels = await _labels(s, rows, f.group)
         # Only retained traces were importable when this installation upgraded.
         first = await s.scalar(text("SELECT min(applied) FROM costhistory"))
         # No traffic was possible before registration. Only older workspaces
@@ -427,7 +463,10 @@ async def report(
         if first and any((r.registered_at or 0) < first - 30 * DAY for r in rows):
             history = max(history, first - 30 * DAY)
         raw_since = now // DAY * DAY - RAW_DAYS * DAY
-        current = await read(s, owners, f, start, end)
+        organization = who if owner is None else None
+        current, archived = await _period(s, owners, organization, f, start, end)
+        retained.update(archived.names)
+        missing_detail = archived.partial or (bool(archived.names) and f.detail())
         previous = None
         prior = start - (min(end, now + 1) - start)
         if (
@@ -436,9 +475,27 @@ async def report(
             and (prior >= raw_since or not prior % DAY)
             and prior < start
         ):
-            previous = await read(s, owners, f, prior, start)
+            prior_rows, earlier = await _period(
+                s, owners, organization, f, prior, start
+            )
+            if not earlier.partial:
+                previous = prior_rows
+                retained.update(earlier.names)
+        if f.group == "workspace":
+            labels.update(retained)
     return await compute(
-        build, f, now, start, end, labels, current, previous, history, raw_since
+        build,
+        f,
+        now,
+        start,
+        end,
+        labels,
+        current,
+        previous,
+        history,
+        raw_since,
+        missing_detail,
+        retained,
     )
 
 
@@ -448,6 +505,15 @@ async def refresh(engine: AsyncEngine, now: int | None = None, limit: int = 128)
         await connection.execute(
             text("""DELETE FROM costbucket WHERE
             (span=3600 AND bucket<:raw) OR (span=86400 AND bucket<:cutoff)"""),
+            parameters={
+                "raw": now // DAY * DAY - RAW_DAYS * DAY,
+                "cutoff": calendar_floor(now),
+            },
+        )
+        await connection.execute(
+            text(
+                "DELETE FROM retainedcost WHERE (span=3600 AND bucket<:raw) OR bucket<:cutoff"
+            ),
             parameters={
                 "raw": now // DAY * DAY - RAW_DAYS * DAY,
                 "cutoff": calendar_floor(now),
@@ -507,3 +573,24 @@ async def refresh(engine: AsyncEngine, now: int | None = None, limit: int = 128)
             },
         )
     return len(work)
+
+
+async def answered(engine: AsyncEngine, owner: str) -> bool:
+    """Whether a provider has ever completed a request in this workspace.
+
+    Calls expire after RAW_DAYS. Daily totals don't record success, so an older
+    total counts as an established workspace.
+    """
+    async with AsyncSession(engine) as s:
+        found = await s.scalar(
+            text("""SELECT EXISTS(SELECT 1 FROM costcall
+                WHERE owner=:owner AND success)
+                OR EXISTS(SELECT 1 FROM costbucket
+                WHERE owner=:owner AND span=:day AND bucket<:raw)"""),
+            {
+                "owner": owner,
+                "day": DAY,
+                "raw": (int(time.time()) // DAY - RAW_DAYS) * DAY,
+            },
+        )
+    return bool(found)

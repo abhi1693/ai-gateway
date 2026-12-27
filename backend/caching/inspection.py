@@ -91,7 +91,9 @@ def install(
         async with AsyncSession(engine) as s:
             store, bucket = await inspector(s, user["owner"], cid)
         async with store_operation():
-            return await store.list_entries(bucket, offset, limit, search)
+            return await store.list_entries(
+                bucket, offset, limit, search, member=user["member"]
+            )
 
     @api.get(
         path + "/{trace}",
@@ -111,7 +113,7 @@ def install(
         async with AsyncSession(engine) as s:
             store, bucket = await inspector(s, owner, cid)
             async with store_operation():
-                found = await store.peek(bucket, trace)
+                found = await store.peek(bucket, trace, member=user["member"])
             if not found:
                 raise HTTPException(404, MISSING)
             # Resolve the original signing key without storing it in the cache.
@@ -134,9 +136,9 @@ def install(
             raise HTTPException(404, MISSING) from None
         # An entry can be cleared, replaced or expire while the answer is decoded.
         current = await require(request)
-        if current["owner"] != owner or current["identity"] != user["identity"]:
+        if any(current[key] != user[key] for key in ("owner", "identity", "member")):
             raise HTTPException(404, MISSING)
         async with store_operation():
-            if await store.peek(bucket, trace) != found:
+            if await store.peek(bucket, trace, member=current["member"]) != found:
                 raise HTTPException(404, MISSING)
         return result

@@ -15,6 +15,7 @@ function file(name, url) {
 }
 
 async function run({
+  organization,
   origin,
   workspace,
   cookies,
@@ -27,7 +28,8 @@ async function run({
   animatedWebp,
   result,
 }) {
-  const site = origin + "/w/" + workspace;
+  const orgPath = "/o/" + organization;
+  const site = origin + orgPath + "/w/" + workspace;
   const browser = await chromium.launch({ headless: true, channel: "chrome" });
   const context = await browser.newContext({
     viewport: { width: 1366, height: 900 },

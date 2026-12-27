@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 from browser_support import run_browser
 from config.settings import Provider
+from conftest import personal_workspace
 from costs.budgets import interval
 from costs.models import CostCall
 from storage import database as db
@@ -28,7 +29,12 @@ def workspaces(origin, idp):
             ["node", "tests/account-browser.cjs"],
             cwd=Path(__file__).resolve().parents[2] / "frontend",
             input=json.dumps(
-                {"origin": origin, "first": first, "cookies": dict(c.cookies)}
+                {
+                    "origin": origin,
+                    "first": first,
+                    "organization": c.get("/api/account").json()["account"]["id"],
+                    "cookies": dict(c.cookies),
+                }
             ),
             text=True,
             timeout=150,
@@ -86,7 +92,7 @@ async def test_account_browser(storage, monkeypatch):
     now = time.time()
     async with db.AsyncSession(storage) as session, session.begin():
         who = db.identity(ISSUER, "workspace-owner")
-        owner = await db.workspace_for_login(session, who, register=True)
+        owner = await personal_workspace(session, who)
         owner.registered_at = int(now) - 21 * 86400
         owner.config = {
             **owner.config,

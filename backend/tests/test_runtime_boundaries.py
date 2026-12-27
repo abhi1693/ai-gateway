@@ -12,7 +12,7 @@ import metadata_worker
 import pytest
 from concurrency import async_work
 from cryptography.hazmat.primitives.asymmetric import rsa
-from identity import auth
+from identity import auth, oidc
 from media import openai_video, openrouter_video
 from media.video_delivery import VideoError
 from providers import endpoints
@@ -36,15 +36,15 @@ def test_oidc_requires_unique_matching_key_and_valid_signature():
     }
     token = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "one"})
     keys = {"keys": [public]}
-    assert auth.user_claims(token, keys, config, "nonce") == claims
+    assert oidc.user_claims(token, keys, config, "nonce") == claims
     with pytest.raises(ValueError):
-        auth.user_claims(token, {"keys": [public, public]}, config, "nonce")
+        oidc.user_claims(token, {"keys": [public, public]}, config, "nonce")
     with pytest.raises(ValueError):
-        auth.user_claims(token, keys, config, "different")
+        oidc.user_claims(token, keys, config, "different")
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     wrong = jwt.encode(claims, other, algorithm="RS256", headers={"kid": "one"})
     with pytest.raises(jwt.InvalidSignatureError):
-        auth.user_claims(wrong, keys, config, "nonce")
+        oidc.user_claims(wrong, keys, config, "nonce")
 
 
 @pytest.mark.parametrize(

@@ -18,12 +18,11 @@ function respond(route, app) {
   const { pathname, origin: host } = new URL(request.url());
   if (host !== origin) return route.abort();
   const { data, identity } = app;
-  const prefix = "/w/" + data.owner;
+  const prefix = app.root + "/w/" + data.owner;
   if (pathname.startsWith("/api/workspace")) {
     expect(request.headers()["x-workspace-id"]).toBe(data.owner);
   }
-  if (pathname === "/api/account" || pathname === "/auth/accounts")
-    return route.fulfill({ json: identity });
+  if (pathname === "/api/account") return route.fulfill({ json: identity });
   if (pathname === "/api/account/catalog")
     return route.fulfill({ json: registry });
   if (pathname === "/api/workspace") return route.fulfill({ json: data });
@@ -50,10 +49,28 @@ const test = base.extend({
     const app = {
       data,
       identity: account(),
+      setRole(role) {
+        this.data.role = role;
+        this.identity.account = {
+          ...this.identity.account,
+          id: "a".repeat(32),
+          role,
+          own: false,
+          name: "Studio team",
+        };
+        this.identity.accounts = [this.identity.account];
+      },
       unexpected,
       snapshot: async () => coverage?.snapshot(),
-      open: (path) => page.goto(origin + "/w/" + data.owner + path),
-      account: (path) => page.goto(origin + "/account/" + path),
+      get root() {
+        return "/o/" + this.identity.account.id;
+      },
+      get workspaceRoot() {
+        return this.root + "/w/" + data.owner;
+      },
+      open: (path) => page.goto(origin + app.workspaceRoot + path),
+      account: (path, id = app.identity.account.id) =>
+        page.goto(origin + "/o/" + id + "/" + path),
       button: (name) => page.getByRole("button", { name, exact: true }),
       error: (message) =>
         page

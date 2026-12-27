@@ -343,7 +343,7 @@ test("account call details expose a scoped log but never workspace correction co
   await expect(log).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "Request total" }),
-  ).toHaveAttribute("href", /account\/activity.+trace_id=/);
+  ).toHaveAttribute("href", /o\/[a-f0-9]{32}\/activity.+trace_id=/);
   await app.button(stream.model).click();
   await expect(app.button("Close details")).toHaveCount(0);
 });
@@ -522,4 +522,57 @@ test("token spending attributes reservations, local usage and the matching month
     group: "model",
     view: "costs",
   });
+});
+
+test("deleted workspaces keep their breakdown without offering a raw call export", async ({
+  app,
+  page,
+}) => {
+  const id = "ef".repeat(16);
+  const name = "Old studio (deleted)";
+  const data = costReport();
+  data.incomplete = false;
+  data.retained_workspaces = { [id]: name };
+  await page.route("**/api/account/costs?*", (route) => {
+    const q = new URL(route.request().url()).searchParams;
+    const selected = q.get("workspace_id") === id;
+    return route.fulfill({
+      json: {
+        ...data,
+        groups: [
+          {
+            ...data.groups[0],
+            id: selected ? "openai" : id,
+            name: selected ? "OpenAI" : name,
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/account/costs/calls?*", (route) =>
+    route.fulfill({ json: charges([], false, true) }),
+  );
+  await app.account("activity?view=costs");
+  await expect(app.button(name)).toBeVisible();
+  await expect(
+    page.getByText(/Exports include calls from active workspaces only/),
+  ).toBeVisible();
+  await expect(app.button("Export calls")).toBeEnabled();
+  await app.button(name).click();
+  await expect(app.button("OpenAI")).toBeVisible();
+  await expect(
+    page.getByRole("combobox", { name: "Workspace", exact: true }),
+  ).toHaveValue(name);
+  await expect(app.button("Export calls")).toBeDisabled();
+  const url = new URL(page.url());
+  expect(url.searchParams.get("workspace_id")).toBe(id);
+  expect(url.searchParams.get("group")).toBe("provider");
+  await app.button("Provider calls").click();
+  await expect(
+    page.getByText(/Deleting a workspace removes its individual calls/),
+  ).toBeVisible();
+  await choose(page.getByRole("combobox", { name: "Workspace", exact: true }), {
+    label: "All workspaces",
+  });
+  await expect(app.button("Export calls")).toBeEnabled();
 });

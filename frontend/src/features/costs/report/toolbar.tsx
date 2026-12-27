@@ -10,6 +10,7 @@ import {
   getExportAccountCostsUrl,
   getExportWorkspaceCostsUrl,
   GetAccountCostsPeriod,
+  type CostReportRetainedWorkspaces,
 } from "@/lib/api/generated";
 import {
   calendar,
@@ -24,12 +25,19 @@ export function Toolbar({
   ctx,
   f,
   update,
+  retained = {},
 }: Readonly<{
+  retained?: CostReportRetainedWorkspaces;
   ctx: Scope;
   f: Filters;
   update: Update;
 }>) {
   const scoped = "owner" in ctx.data;
+  const archived = Object.entries(retained).map(([id, name]) => ({ id, name }));
+  const deleted =
+    !scoped &&
+    !!f.workspace_id &&
+    !ctx.account.workspaces.some((w) => w.id === f.workspace_id);
   const [exporting, setExporting] = useState(false);
   const [failure, setFailure] = useState<unknown>();
   async function download() {
@@ -57,7 +65,7 @@ export function Toolbar({
       <div className="cost-toolbar">
         {!scoped && (
           <WorkspaceFilter
-            workspaces={ctx.account.workspaces}
+            workspaces={[...ctx.account.workspaces, ...archived]}
             value={f.workspace_id}
             onChange={(workspace_id) => update({ workspace_id })}
           />
@@ -117,11 +125,17 @@ export function Toolbar({
           <option value="live">Live only</option>
           <option value="evaluation">Evaluations only</option>
         </Select>
-        <Button onClick={download} disabled={exporting}>
+        <Button onClick={download} disabled={exporting || deleted}>
           <Icon icon={Download} />
           {exporting ? "Exporting…" : "Export calls"}
         </Button>
       </div>
+      {archived.length > 0 && (
+        <p className="cost-note">
+          Deleted workspaces keep their totals. Exports include calls from
+          active workspaces only.
+        </p>
+      )}
       <Warning error={failure} />
     </>
   );

@@ -8,7 +8,7 @@ import { workspaceHref } from "@/lib/navigation";
 import { Badge, Icon, Link } from "@/ui/atoms";
 import { IconButton } from "@/ui/molecules";
 import { Table } from "@/ui/organisms/table";
-import type { AccountContext } from "@/features/workspace/context";
+import { canManage, type AccountContext } from "@/features/workspace/context";
 import { useCosts, useControls } from "@/features/costs/shared";
 import type { Editor, DirectoryRow } from "./editor";
 import { WorkspaceCost } from "./workspace-cost";
@@ -18,8 +18,10 @@ export function WorkspaceDirectory({
   edit,
 }: Readonly<{
   ctx: AccountContext;
-  edit: (value: Editor | null) => void;
+  edit: (value: Editor) => void;
 }>) {
+  const { role } = ctx.data.account;
+  const billing = role === "billing";
   const choose = useSetDefaultWorkspace({ request: ctx.options });
   const limits = useControls(false);
   const activity = useCosts(false, { group: "workspace", period: "month" });
@@ -66,7 +68,11 @@ export function WorkspaceDirectory({
           render: (w) => (
             <div className="workspace-name">
               <Icon icon={PanelsTopLeft} />
-              <Link href={workspaceHref(w.id)}>{w.name}</Link>
+              {billing ? (
+                <span>{w.name}</span>
+              ) : (
+                <Link href={workspaceHref(w.id)}>{w.name}</Link>
+              )}
               {w.is_default && <Badge>Default</Badge>}
             </div>
           ),
@@ -86,66 +92,73 @@ export function WorkspaceDirectory({
           render: (w) => {
             if (activity.isPending) return "…";
             if (activity.error) return "Unavailable";
-            return <WorkspaceCost row={w} />;
+            return <WorkspaceCost row={w} linked={!billing} />;
           },
         },
         {
           label: "API tokens",
           value: (w) => w.token_count,
-          render: (w) => (
-            <Link
-              href={workspaceHref(w.id, "/tokens")}
-              className="workspace-count"
-              aria-label={w.name + " API tokens, " + w.token_count}
-            >
-              <Icon icon={KeyRound} />
-              {w.token_count}
-            </Link>
-          ),
+          render: (w) =>
+            billing ? (
+              w.token_count
+            ) : (
+              <Link
+                href={workspaceHref(w.id, "/tokens")}
+                className="workspace-count"
+                aria-label={w.name + " API tokens, " + w.token_count}
+              >
+                <Icon icon={KeyRound} />
+                {w.token_count}
+              </Link>
+            ),
         },
-        {
-          label: "Actions",
-          rowAction: true,
-          render: (w) => (
-            <div className="actions">
-              {!w.is_default && (
-                <IconButton
-                  icon={Star}
-                  label={"Make " + w.name + " default"}
-                  disabled={ctx.busy}
-                  onClick={() =>
-                    void ctx.run(
-                      () =>
-                        choose.mutateAsync({
-                          workspaceId: w.id,
-                          data: { version: w.version },
-                        }),
-                      "Default workspace updated.",
-                    )
-                  }
-                />
-              )}
-              <IconButton
-                icon={Pencil}
-                label={"Edit " + w.name}
-                disabled={ctx.busy}
-                onClick={() => edit({ action: "edit", item: w })}
-              />
-              <IconButton
-                icon={Trash2}
-                variant="danger"
-                label={"Delete " + w.name}
-                title={
-                  w.is_default
-                    ? "Choose another default workspace before deleting this one."
-                    : "Delete " + w.name
-                }
-                disabled={ctx.busy || w.is_default}
-                onClick={() => edit({ action: "delete", item: w })}
-              />
-            </div>
-          ),
-        },
+        ...(!canManage(role)
+          ? []
+          : [
+              {
+                label: "Actions",
+                rowAction: true,
+                render: (w: DirectoryRow) => (
+                  <div className="actions">
+                    {!w.is_default && (
+                      <IconButton
+                        icon={Star}
+                        label={"Make " + w.name + " default"}
+                        disabled={ctx.busy}
+                        onClick={() =>
+                          void ctx.run(
+                            () =>
+                              choose.mutateAsync({
+                                workspaceId: w.id,
+                                data: { version: w.version },
+                              }),
+                            "Default workspace updated.",
+                          )
+                        }
+                      />
+                    )}
+                    <IconButton
+                      icon={Pencil}
+                      label={"Edit " + w.name}
+                      disabled={ctx.busy}
+                      onClick={() => edit({ action: "edit", item: w })}
+                    />
+                    <IconButton
+                      icon={Trash2}
+                      variant="danger"
+                      label={"Delete " + w.name}
+                      title={
+                        w.is_default
+                          ? "Choose another default workspace before deleting this one."
+                          : "Delete " + w.name
+                      }
+                      disabled={ctx.busy || w.is_default}
+                      onClick={() => edit({ action: "delete", item: w })}
+                    />
+                  </div>
+                ),
+              },
+            ]),
       ]}
     />
   );

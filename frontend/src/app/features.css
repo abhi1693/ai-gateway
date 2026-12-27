@@ -205,7 +205,7 @@ dialog h2,
   border-bottom: 1px solid var(--line);
   gap: var(--space-1);
   position: sticky;
-  top: 0;
+  top: var(--bar-height);
   z-index: 2;
   background: var(--paper);
 }

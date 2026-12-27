@@ -683,12 +683,20 @@ body:has(.log-drawer[open]) {
 }
 
 /* Account identity is separate from the workspace selector. */
-.rail footer > .account-trigger {
-  padding: 8px 6px;
-  width: 100%;
+.account-control {
+  position: relative;
+  flex: none;
+  margin-inline-start: auto;
+}
+.account-control .user-trigger {
+  width: 44px;
+  height: 44px;
+  padding: 3px;
+  border-radius: 50%;
 }
 .account-avatar {
-  flex: 0 0 32px;
+  object-fit: cover;
+  width: 32px;
   height: 32px;
   border-radius: 50%;
   color: var(--ink);
@@ -698,117 +706,42 @@ body:has(.log-drawer[open]) {
   font-weight: 650;
   font-size: 0.89rem;
 }
+.account-control .scope-menu {
+  left: auto;
+  right: 0;
+  width: min(268px, calc(100vw - 16px));
+}
 .account-id {
   display: grid;
-  min-width: 0;
-  flex: 1;
-  text-align: left;
-  line-height: 1.4;
-  gap: 2px;
-}
-.account-id strong {
+  gap: 3px;
+  padding: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
   font-size: var(--support);
-  font-weight: 600;
 }
 .account-id small {
-  font-size: 0.765rem;
-  font-weight: 450;
-}
-.account-trigger .account-id > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.account-dialog {
-  width: min(94vw, 480px);
-  padding: var(--space-4);
-}
-.account-dialog p {
-  margin: var(--space-2) 0;
-  color: var(--muted);
-  font-size: var(--support);
-}
-.account-dialog ul {
-  list-style: none;
-  padding: 0;
-  margin: var(--space-4) 0;
-  border-bottom: 1px solid var(--line);
-}
-.account-dialog li {
-  padding-block: 6px;
-  border-top: 1px solid var(--line);
-}
-.account-choice,
-.account-entry,
-.account-actions,
-.account-selected {
-  display: flex;
-  align-items: center;
-}
-.account-entry {
-  gap: 2px;
-}
-.account-choice {
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-  padding: 8px;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-.shell .account-entry .ui-button.account-choice {
-  padding-block: 8px;
-}
-.account-entry .account-choice[aria-current] {
-  border: 1px solid transparent;
-}
-.account-id > * {
-  white-space: normal;
-}
-.account-selected {
   font-size: 0.8rem;
-  gap: 3px;
-  font-weight: 560;
-  color: var(--action);
-}
-.account-selected svg {
-  width: 16px;
-}
-.account-entry > .square {
   color: var(--muted);
-  flex: none;
 }
-.account-actions {
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.account-registration {
-  display: grid;
-  gap: var(--space-2);
-  background: var(--paper);
-  padding: var(--space-3);
-  border-radius: var(--radius);
-}
-.account-label-form {
-  grid-template-columns: minmax(0, 1fr);
-  margin-top: var(--space-3);
-}
-.account-label-identity {
+.account-control .scope-menu :is(a, button) {
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  overflow-wrap: anywhere;
-  padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--line);
-}
-.account-label-form .actions .ui-button {
-  min-height: 44px;
-}
-.account-dialog input {
   width: 100%;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  font-size: var(--support);
+  font-weight: 500;
+  color: var(--ink);
+}
+@media (max-width: 520px) {
+  .account-control .scope-menu {
+    right: 8px;
+  }
 }
 .monitor-updated {
+  margin-left: auto;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   font-size: 0.78rem;
@@ -816,27 +749,372 @@ body:has(.log-drawer[open]) {
 .usage-heading > .monitor-updated {
   margin-inline-start: auto;
 }
-@media (max-width: 500px) {
-  .account-id strong {
-    font-size: 0.83rem;
+
+/* First steps in a new workspace. */
+
+.setup-flow {
+  min-height: 100dvh;
+  padding: 16px clamp(16px, 2vw, 32px);
+}
+.setup-bar {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.setup-flow .brand {
+  color: var(--ink);
+  font-size: clamp(1rem, 2vw, 1.35rem);
+}
+.setup-bar a {
+  color: var(--action);
+  font-weight: 600;
+  padding-block: 10px;
+}
+.setup-flow main {
+  max-width: 680px;
+  margin: 16px auto 32px;
+}
+.setup-flow main:has(.setup-connect) {
+  max-width: 540px;
+}
+.setup-provider-title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  margin-bottom: 24px;
+}
+.setup-provider-title h1 {
+  font-size: clamp(1.7rem, 3vw, 2.2rem);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.setup-provider-title .provider-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.setup-provider-title :is(a, button) {
+  color: var(--action);
+  font-size: var(--support);
+  font-weight: 600;
+}
+.setup-connect .methods {
+  gap: 12px;
+  margin: 0;
+}
+.setup-connect .methods button {
+  width: 100%;
+  min-height: 80px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 16px;
+  gap: 14px;
+}
+.setup-connect .methods button:hover {
+  background: var(--hover);
+  border-color: var(--action);
+}
+.setup-connect .methods button > svg:first-child {
+  width: 38px;
+  height: 38px;
+  padding: 9px;
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--action);
+}
+.setup-connect .methods .provider-label {
+  display: grid;
+  gap: 4px;
+}
+.setup-connect .methods small {
+  font-weight: 400;
+  color: var(--muted);
+}
+.setup-connect .provider-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.setup-connect .provider-editor > .actions {
+  display: grid;
+  margin: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.setup-connect .provider-editor > .actions > :is(.button, .ui-button) {
+  width: 100%;
+  min-height: 46px;
+}
+.setup-connect .connection-check {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.setup-connect .auth-info,
+.setup-connect .auth-help {
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+}
+.setup-connect .auth-info {
+  font-size: 1rem;
+}
+.setup-connect .device {
+  background: var(--surface);
+  text-align: center;
+}
+.setup-connect .device .actions {
+  justify-content: center;
+}
+
+.setup > ol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow-wrap: anywhere;
+  padding: 0;
+  max-width: 380px;
+  margin: 0 auto 24px;
+}
+.setup > ol > li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--support);
+}
+.setup > ol > li[aria-current] {
+  color: var(--action);
+}
+.setup > ol > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(50% + 22px);
+  width: calc(100% - 44px);
+  top: 16px;
+  border-top: 1px solid var(--border);
+}
+.setup > ol > li.done::after {
+  border-color: var(--action);
+}
+.setup-short {
+  text-align: center;
+}
+.setup-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.setup-member,
+.setup-checklist {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 20px;
+}
+.setup-checklist {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.setup-checklist ol {
+  flex: 1 1 380px;
+  margin: 0 auto;
+}
+.setup-checklist h2 {
+  margin: 0;
+}
+.setup .setup-providers a {
+  background: var(--surface);
+}
+.setup-mark {
+  display: grid;
+  place-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: var(--support);
+  font-weight: 600;
+}
+.setup [aria-current="step"] {
+  font-weight: 650;
+  color: var(--ink);
+}
+.setup [aria-current="step"] .setup-mark {
+  background: var(--action);
+  border-color: var(--action);
+  color: white;
+}
+.setup .done .setup-mark {
+  background: var(--selected);
+  border-color: transparent;
+  color: var(--action);
+}
+
+.setup .setup-mark svg {
+  width: 17px;
+}
+.setup-task {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: stretch;
+  overflow-wrap: anywhere;
+}
+.setup-task > h1,
+.onboarding-panel h1 {
+  font-size: clamp(1.7rem, 3vw, 2.2rem);
+  text-align: center;
+  margin: 0;
+}
+.setup-task > p {
+  text-align: center;
+  max-width: 54ch;
+  margin: 0 auto 10px;
+  color: var(--muted);
+}
+.setup-task .lookup {
+  flex: none;
+  width: 100%;
+  max-width: none;
+}
+.setup-task .lookup input {
+  min-height: 44px;
+}
+.setup-task output {
+  padding-block: var(--space-4);
+}
+.setup-providers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  width: 100%;
+}
+.setup-providers a {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3);
+  min-height: 78px;
+  text-decoration: none;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.setup-providers a:hover {
+  border-color: var(--action);
+  background: var(--hover);
+}
+.setup-providers .provider-icon {
+  width: 40px;
+  height: 40px;
+}
+.setup-providers small {
+  display: block;
+  font-weight: 400;
+}
+.setup-providers a > svg {
+  width: 16px;
+  margin-left: auto;
+  color: var(--muted);
+  flex: none;
+}
+.setup .setup-browse {
+  align-self: center;
+  color: var(--action);
+  border-color: transparent;
+}
+.setup .setup-browse svg {
+  width: 17px;
+}
+@media (max-width: 600px) {
+  .setup > ol > li {
+    font-size: 0.75rem;
   }
-  .account-entry .account-choice {
-    flex-wrap: wrap;
-    gap: 6px;
+  .setup-flow .brand img {
+    width: 30px;
+    height: 30px;
   }
-  .account-entry .account-id {
-    min-width: min(75px, 100%);
+  .setup-checklist ol {
+    order: 1;
+    flex-basis: 100%;
   }
-  .account-entry .account-avatar {
-    display: none;
+  .setup-bar a {
+    font-size: var(--support);
   }
-  .account-selected {
-    font-size: 0;
+  .setup-task > p {
+    font-size: var(--support);
   }
-  .account-actions button {
-    width: 100%;
+  .setup-providers {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
   }
-  .account-label-form .actions .ui-button {
-    flex: 1 1 auto;
+  .setup-providers a {
+    min-height: 60px;
+    padding: var(--space-2);
   }
+  .setup-task p {
+    margin-bottom: var(--space-4);
+  }
+}
+/* Account members and invitations. */
+.members {
+  display: grid;
+  gap: var(--space-6);
+}
+.members p {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.members > section > h2 {
+  margin: 0 0 var(--space-2);
+}
+.member-name {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.read-only {
+  color: var(--muted);
+}
+
+.organization-settings {
+  max-width: 40rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: clamp(1rem, 3vw, 1.5rem);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.organization-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+.organization-settings h2 {
+  margin: 0 0 var(--space-1);
+  font-size: 0.875rem;
 }

@@ -14,8 +14,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
 
 USER = {
+    "account": "a" * 32,
     "owner": "local",
     "identity": "owner",
+    "member": "owner",
     "csrf": "browser",
     "origin": "https://router.test",
 }
@@ -50,6 +52,9 @@ async def workspace(storage):
     async with AsyncSession(storage) as session, session.begin():
         row = await db.require_workspace(session, "local")
         row.identity = USER["identity"]
+        org = await session.get(db.Organization, row.identity)
+        assert org
+        org.public_id = USER["account"]
         row.registered_at = 1
     return storage
 
@@ -65,6 +70,24 @@ def test_disabled_providers_never_start_external_authorization(storage):
             ("/api/workspace/openrouter/work/login", None),
         ):
             assert client.post(path, json=body).status_code == 403
+
+
+async def test_demoted_admin_cannot_finish_a_pending_authorization(workspace):
+    attempts = oauth.AuthorizationAttempts(workspace)
+    state = await attempts.begin(USER, "work", "gemini", "verifier", 60)
+
+    async def change(role):
+        async with AsyncSession(workspace) as session, session.begin():
+            link = await session.get(db.Membership, ("owner", "owner"))
+            link.role = role
+
+    for role in ("member", "billing"):
+        await change(role)
+        with pytest.raises(HTTPException) as denied:
+            await attempts.callback_user(USER, "gemini", state)
+        assert denied.value.status_code == 404
+    await change("admin")
+    assert await attempts.callback_user(USER, "gemini", state) == USER
 
 
 async def test_pending_attempt_checks_scope_conflicts_and_preferences(workspace):
@@ -85,7 +108,7 @@ async def test_pending_attempt_checks_scope_conflicts_and_preferences(workspace)
             )
         assert rejected.value.status_code == status
     state = await attempts.begin(USER, "work", "gemini", "verifier", 60)
-    other = {**USER, "identity": "another"}
+    other = {**USER, "member": "another"}
     with pytest.raises(HTTPException) as unauthorized:
         await attempts.callback_user(other, "gemini", state)
     assert unauthorized.value.status_code == 404
@@ -94,7 +117,7 @@ async def test_pending_attempt_checks_scope_conflicts_and_preferences(workspace)
     with pytest.raises(ValueError):
         await oauth.save(
             workspace,
-            other,
+            {**USER, "identity": "another"},
             flow,
             "gemini",
             {"access_token": "access", "refresh_token": "rotate", "expires_in": 3600},
@@ -164,6 +187,7 @@ def test_google_failure_redirects_to_initiating_workspace_without_provider_detai
         failure = client.get(oauth.CALLBACK, params=params)
         assert failure.status_code == 303
         assert (
-            failure.headers["location"] == "/w/local/providers/connections?oauth=failed"
+            failure.headers["location"]
+            == "/o/" + "a" * 32 + "/w/local/providers/connections?oauth=failed"
         )
         assert client.get(oauth.CALLBACK, params=params).status_code == 404

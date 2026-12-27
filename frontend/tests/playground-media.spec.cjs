@@ -87,7 +87,7 @@ test("a truncated saved job image explains the failure and links back to the job
   await expect(page.getByText(/Couldn’t open .*\.png/)).toBeVisible();
   await expect(page.getByRole("link", { name: "Back to job" })).toHaveAttribute(
     "href",
-    "/w/" + app.data.owner + "/jobs/" + jobId,
+    app.workspaceRoot + "/jobs/" + jobId,
   );
 });
 

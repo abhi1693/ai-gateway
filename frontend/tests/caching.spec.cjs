@@ -18,7 +18,7 @@ const { error } = require("./app-data.ts");
 const root = "**/api/workspace/caching";
 const results = root + "/connections/local/entries";
 const answer = results + "/*";
-const defaults = "/caching/defaults";
+const defaults = "/caching/defaults/edit";
 const local = "/caching/local";
 const dialog = (page) => page.getByRole("dialog");
 const combo = (page, name) => page.getByRole("combobox", { name, exact: true });
@@ -126,7 +126,7 @@ test("unavailable storage prevents inspection and keeps the settings link availa
   await expect(app.button("View answer")).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "Workspace defaults" }),
-  ).toHaveAttribute("href", /caching\/defaults$/);
+  ).toHaveAttribute("href", app.workspaceRoot + defaults);
 });
 
 test("cache settings and entry listing recover independently after transient errors", async ({
@@ -455,7 +455,7 @@ test("a deleted cache link returns to the same workspace's list", async ({
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Back to list" }),
-  ).toHaveAttribute("href", "/w/" + app.data.owner + "/caching");
+  ).toHaveAttribute("href", app.workspaceRoot + "/caching");
 });
 
 test("changing the default preserves workspace restrictions and refreshes eligible actions", async ({
@@ -533,4 +533,17 @@ test("shrinking the default warns about eviction and retains the primary connect
       },
     ],
   ]);
+});
+
+test("form buttons and links have matching sizes", async ({ app, page }) => {
+  await setup(page);
+  await app.open(defaults);
+  const cancel = page.getByRole("link", { name: "Cancel", exact: true });
+  const save = app.button("Save defaults");
+  await expect(cancel).toBeVisible();
+  await expect(save).toBeVisible();
+  const cancelBox = await cancel.boundingBox();
+  const saveBox = await save.boundingBox();
+  expect(saveBox.height).toEqual(cancelBox.height);
+  expect(saveBox.y).toEqual(cancelBox.y);
 });

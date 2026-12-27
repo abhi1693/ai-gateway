@@ -19,7 +19,7 @@ const link = (page, name) => page.getByRole("link", { name, exact: true });
 const combo = (page, name) =>
   page.getByRole("combobox", { name, exact: typeof name === "string" });
 const text = (page, value) => page.getByText(value, { exact: true });
-const prefix = (app) => "/w/" + app.data.owner;
+const prefix = (app) => app.workspaceRoot;
 
 async function open({ app, page }, data) {
   await page.route(record, (route) => route.fulfill({ json: data }));

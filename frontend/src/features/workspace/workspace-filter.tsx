@@ -6,7 +6,7 @@ export function WorkspaceFilter({
   value,
   onChange,
 }: Readonly<{
-  workspaces: AccountInfo["workspaces"];
+  workspaces: Pick<AccountInfo["workspaces"][number], "id" | "name">[];
   value?: string | null;
   onChange: (id?: string) => void;
 }>) {

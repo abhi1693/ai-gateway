@@ -686,7 +686,13 @@ class Exchange:
             turn=self.scope.get("playground_number"),
         )
         return await compute(
-            delivery.pack, answer, self.key, generation, run.meter.digest, origin
+            delivery.pack,
+            answer,
+            self.key,
+            generation,
+            run.meter.digest,
+            origin,
+            run.meter.playground_author,
         )
 
     async def store_record(

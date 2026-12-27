@@ -50,6 +50,9 @@ def check_lighthouse(origin, idp):
             env={
                 **os.environ,
                 "LIGHTHOUSE_ORIGIN": origin,
+                "LIGHTHOUSE_ORGANIZATION": client.get("/api/account").json()["account"][
+                    "id"
+                ],
                 "LIGHTHOUSE_WORKSPACE": workspace,
                 "LIGHTHOUSE_COOKIE_NAME": cookie(origin, COOKIE),
                 "LIGHTHOUSE_COOKIE": client.cookies[cookie(origin, COOKIE)],

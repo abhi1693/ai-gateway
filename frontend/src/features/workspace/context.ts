@@ -1,45 +1,82 @@
 import type { ReactNode } from "react";
 import {
   Activity,
+  History,
+  Settings,
   Box,
   CircleUserRound,
   Database,
   KeyRound,
   LayoutDashboard,
   ListChecks,
-  ListFilter,
+  ScrollText,
   MessagesSquare,
   Plug,
   Server,
   Route,
   PanelsTopLeft,
+  Users,
   Wallet,
 } from "lucide-react";
 import type { AccountInfo, WorkspaceInfo } from "@/lib/api/generated";
 
 export const sections = [
-  ["Workspaces", "/account/workspaces", PanelsTopLeft],
-  ["Profile", "/account/profile", CircleUserRound],
-  ["Activity", "/account/activity", Activity],
-  ["Logs", "/account/logs", ListFilter],
-  ["Budgets", "/account/budgets", Wallet],
-  ["Caching", "/account/caching", Database],
-  ["Providers", "/account/providers", Server],
-  ["Models", "/account/models", Box],
+  ["Workspaces", "/workspaces", PanelsTopLeft, "Organization"],
+  ["Members", "/members", Users, "Organization"],
+  ["Settings", "/settings", Settings, "Organization"],
+  ["Audit history", "/audit", History, "Organization"],
+  ["Activity", "/activity", Activity, "Monitoring"],
+  ["Logs", "/logs", ScrollText, "Monitoring"],
+  ["Budgets", "/budgets", Wallet, "Monitoring"],
+  ["Providers", "/providers", Server, "Gateway"],
+  ["Models", "/models", Box, "Gateway"],
+  ["Caching", "/caching", Database, "Gateway"],
+  ["Profile", "/profile", CircleUserRound, "Personal"],
 ] as const;
 
 export const links = [
-  ["Overview", "/overview", LayoutDashboard],
-  ["Playground", "/playground", MessagesSquare],
-  ["Logs", "/logs", ListFilter],
-  ["Jobs", "/jobs", ListChecks],
-  ["Aliases", "/aliases", Route],
-  ["Caching", "/caching", Database],
-  ["Models", "/models", Box],
-  ["Provider accounts", "/providers/connections", Plug],
-  ["API tokens", "/tokens", KeyRound],
-  ["Budgets", "/budgets", Wallet],
+  ["Overview", "/overview", LayoutDashboard, "Workspace"],
+  ["Playground", "/playground", MessagesSquare, "Workspace"],
+  ["Logs", "/logs", ScrollText, "Workspace"],
+  ["Jobs", "/jobs", ListChecks, "Workspace"],
+  ["Provider accounts", "/providers/connections", Plug, "Gateway"],
+  ["Models", "/models", Box, "Gateway"],
+  ["Aliases", "/aliases", Route, "Gateway"],
+  ["Caching", "/caching", Database, "Gateway"],
+  ["API tokens", "/tokens", KeyRound, "Access & spend"],
+  ["Budgets", "/budgets", Wallet, "Access & spend"],
 ] as const;
+
+type Role = WorkspaceInfo["role"];
+
+export const canManage = (role: Role) => role === "owner" || role === "admin";
+
+// The profile belongs to the person, so the user menu links to it.
+const shared = sections.filter(([title]) => title !== "Profile");
+
+// Billing sees costs and budgets. Hide pages the server would refuse.
+const billing = new Set(["/workspaces", "/members", "/activity", "/budgets"]);
+
+export function accountSections(role: Role) {
+  return role === "billing"
+    ? sections.filter(([, href]) => billing.has(href))
+    : shared.filter(
+        ([title]) =>
+          (title !== "Audit history" && title !== "Settings") ||
+          canManage(role),
+      );
+}
+
+const configuration = new Set([
+  "Aliases",
+  "Provider accounts",
+  "API tokens",
+  "Budgets",
+  "Caching",
+]);
+
+export const readOnly = (role: Role, title: string) =>
+  role === "member" && configuration.has(title);
 
 type Session = {
   account: AccountInfo;
@@ -48,6 +85,7 @@ type Session = {
   run: (
     task: () => Promise<unknown>,
     notice: string,
+    destination?: string,
   ) => Promise<string | undefined>;
 };
 
@@ -55,12 +93,16 @@ export type Context = Session & { data: WorkspaceInfo };
 
 export type AccountContext = Session & { data: AccountInfo };
 
-type Common = { description?: string; customHeader?: boolean };
+type Common = {
+  standalone?: boolean;
+  description?: string;
+  customHeader?: boolean;
+};
 
 export type AccountProps = Common & {
   title: (typeof sections)[number][0];
   page?: string;
-  action?: ReactNode;
+  action?: ReactNode | ((data: AccountInfo) => ReactNode);
   children: (ctx: AccountContext) => ReactNode;
 };
 

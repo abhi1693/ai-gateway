@@ -13,7 +13,7 @@ import { DetailList } from "@/ui/organisms/detail";
 import { Missing } from "@/features/resources/missing";
 import { Table } from "@/ui/organisms/table";
 import { recordId, type View } from "@/features/resources/records";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import { aliasStatus, targetLabel } from "./graph";
 import { AliasLinks } from "./alias-links";
 import { TargetList } from "./target-list";
@@ -28,10 +28,18 @@ export function AliasContent({
 }: Readonly<{ ctx: Context; view: View }>) {
   const { data, options, run, busy } = ctx;
   const del = useDeleteAlias({ request: options });
+  const editable = canManage(data.role);
   const aliases = data.aliases ?? {};
   const name = recordId();
   const row = Object.hasOwn(aliases, name) ? aliases[name] : undefined;
   function actions(id: string, compact = false) {
+    if (!editable)
+      return (
+        !compact &&
+        aliasStatus(aliases[id]) === "Published" && (
+          <OpenPlayground target={id} />
+        )
+      );
     return (
       <div className="actions">
         {!compact && aliasStatus(aliases[id]) === "Published" && (
@@ -64,7 +72,7 @@ export function AliasContent({
       <Table
         label="aliases"
         rows={Object.entries(aliases)}
-        add="Add alias"
+        add={editable ? "Add alias" : undefined}
         href="/aliases"
         empty="No aliases yet. Give a model or a group of targets a single name."
         columns={[
@@ -104,14 +112,20 @@ export function AliasContent({
               </Badge>
             ),
           },
-          {
-            label: "Actions",
-            rowAction: true,
-            render: ([id]) => actions(id, true),
-          },
+          ...(editable
+            ? [
+                {
+                  label: "Actions",
+                  rowAction: true,
+                  render: ([id]: [string, unknown]) => actions(id, true),
+                },
+              ]
+            : []),
         ]}
       />
     );
+  if (!editable && (view === "add" || view === "edit"))
+    return <Link href="/aliases">View aliases</Link>;
   if (view !== "add" && !row) return <Missing href="/aliases" />;
   if (view !== "detail" || !row)
     return <AliasEditor ctx={ctx} name={name} current={row} />;

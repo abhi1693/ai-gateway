@@ -4,8 +4,9 @@ const { chromium, expect } = require("@playwright/test");
 const { choose } = require("./combobox.cjs");
 const checkPageSpacing = require("./page-spacing.cjs");
 
-async function run({ origin, workspace, cookies, token }) {
-  const base = origin + "/w/" + workspace;
+async function run({ origin, organization, workspace, cookies, token }) {
+  const orgPath = "/o/" + organization;
+  const base = origin + orgPath + "/w/" + workspace;
   const home = base + "/caching";
   const browser = await chromium.launch({ headless: true, channel: "chrome" });
   const context = await browser.newContext({
@@ -364,7 +365,7 @@ async function run({ origin, workspace, cookies, token }) {
     assert.equal(viewed.length, 4);
     await page.goto(home);
     await link("Account defaults").click();
-    await page.waitForURL(origin + "/account/caching");
+    await page.waitForURL(origin + orgPath + "/caching");
     await set("Provider prompt caching", "Off");
     await snap("account");
     await snap("account-mobile", 320);

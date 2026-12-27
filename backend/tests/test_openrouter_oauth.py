@@ -89,12 +89,18 @@ def test_redirect_binds_original_workspace_even_when_other_tab_changes_default(s
         ).is_success
         assert (
             c.get(CALLBACK, params={"error": "denied"}).headers["location"]
-            == "/account/workspaces?oauth=openrouter_failed"
+            == "/o/"
+            + c.get("/api/account").json()["account"]["id"]
+            + "/workspaces?oauth=openrouter_failed"
         )
         callback = {"state": state, "code": "grant"}
         assert (
             c.get(CALLBACK, params=callback).headers["location"]
-            == "/w/" + first + "/providers/connections/provider-studio?oauth=connected"
+            == "/o/"
+            + c.get("/api/account").json()["account"]["id"]
+            + "/w/"
+            + first
+            + "/providers/connections/provider-studio?oauth=connected"
         )
         assert c.get(CALLBACK, params=callback).status_code == 404
         assert c.get("/api/workspace").json()["providers"] == {}
@@ -209,7 +215,9 @@ def test_openrouter_aborts_before_issuing_a_key_for_changed_workspace(storage, o
             result = c.get(CALLBACK, params=params)
             assert (
                 result.headers["location"]
-                == "/w/"
+                == "/o/"
+                + c.get("/api/account").json()["account"]["id"]
+                + "/w/"
                 + c.headers["X-Workspace-ID"]
                 + "/providers/connections?oauth=openrouter_failed"
             )

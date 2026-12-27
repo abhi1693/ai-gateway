@@ -4,10 +4,11 @@ import time
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Annotated, Any
 
-from api.errors import error_response
+from api.errors import OrganizationRequired, error_response
 from config.settings import DEFAULT_CATALOG_MINUTES, CatalogMinutes, Strict
+from costs.retention import retain
 from fastapi import FastAPI, HTTPException, Path, Response, params
-from identity.browser_sessions import BrowserAccounts, SignIns
+from identity.access import Role
 from identity.token_policy import Policy, TokenState, snapshot
 from pydantic import Field, ValidationInfo, field_validator
 from sqlalchemy import func
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel.sql.expression import Select
+from storage import audit
 from storage import database as db
 
 if TYPE_CHECKING:
@@ -26,6 +28,12 @@ W = db.Workspace
 T = db.ApiToken
 ROOT = "/api/account/workspaces"
 WorkspaceID = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
+
+
+def printable_text(value: str) -> str:
+    if not value.isprintable():
+        raise ValueError("Invalid text")
+    return value
 
 
 class WorkspaceInput(Strict):
@@ -73,11 +81,47 @@ class WorkspaceSummary(WorkspaceVersion):
     token_count: int
 
 
-class AccountInfo(BrowserAccounts):
+class AccountRef(Strict):
+    id: str
+    name: str
+    # Whether this is the signed-in person's own account.
+    own: bool
+    role: Role
+    created: int
+
+
+def account_ref(org: db.Organization, role: str, who: str) -> AccountRef:
+    return AccountRef.model_validate(
+        {
+            "id": org.public_id,
+            "name": org.name,
+            "own": org.id == who,
+            "role": role,
+            "created": org.created,
+        }
+    )
+
+
+async def joined_accounts(s: AsyncSession, who: str) -> list[AccountRef]:
+    org, member = db.Organization, db.Membership
+    rows = await s.exec(
+        select(org, member.role)
+        .join(member, col(member.organization) == col(org.id))
+        .where(member.identity == who)
+        .order_by((col(org.id) == who).desc(), func.lower(col(org.name)), col(org.id))
+    )
+    return [account_ref(row, role, who) for row, role in rows]
+
+
+class AccountInfo(Strict):
+    avatar_url: str | None = None
     name: str | None
     email: str | None
-    active_account: str
+    csrf_token: str
     workspaces: list[WorkspaceSummary]
+    # The account this response describes, then every one the person can open.
+    account: AccountRef
+    accounts: list[AccountRef]
 
 
 class AccountToken(Strict):
@@ -203,25 +247,46 @@ def install(
 ) -> None:
     missing_workspace = error_response("Workspace not found.")
 
-    @api.get("/api/account", operation_id="getAccount")
+    @api.get(
+        "/api/account",
+        operation_id="getAccount",
+        responses={
+            403: {
+                **error_response("Account access denied."),
+                "headers": {
+                    OrganizationRequired.header: {
+                        "description": "Present when the person has no organization.",
+                        "schema": {"type": "string", "enum": ["true"]},
+                    }
+                },
+            },
+            404: error_response("The selected account or workspace is unavailable."),
+        },
+    )
     async def account(
         response: Response, user: Annotated[dict[str, Any], session]
     ) -> AccountInfo:
         response.headers["Cache-Control"] = "no-store"
         async with AsyncSession(engine) as s:
-            sign_ins: SignIns = user["browser"]
-            browser = await sign_ins.choices(s)
             rows = (
                 (await SQLAlchemySession.execute(s, summaries(user["identity"])))
                 .mappings()
                 .all()
             )
+            accounts = await joined_accounts(s, user["member"])
+        # Access may have ended after the request dependency ran.
+        active = next((a for a in accounts if a.id == user["account"]), None)
+        if active is None:
+            raise HTTPException(404, "Account not found")
         return AccountInfo.model_validate(
             {
+                "avatar_url": user.get("avatar_url"),
                 "name": user.get("name"),
                 "email": user.get("email"),
-                **browser.model_dump(),
+                "csrf_token": user["csrf"],
                 "workspaces": [dict(row) for row in rows],
+                "account": active,
+                "accounts": accounts,
             }
         )
 
@@ -283,6 +348,10 @@ def install(
             )
             row.config["model_catalog_minutes"] = body.model_catalog_minutes
             s.add(row)
+            actor = await audit.writer(s, who, user["member"])
+            audit.record(
+                s, actor, "workspace_created", row.id, row.name, workspace_id=row.id
+            )
             return await summary(s, row, user["identity"])
 
     @api.put(
@@ -303,6 +372,17 @@ def install(
         async with AsyncSession(engine) as s, s.begin():
             row = await existing(s, user["identity"], workspace_id, body.version)
             await check_name(s, user["identity"], body.name, row.id)
+            actor = await audit.writer(s, user["identity"], user["member"])
+            audit.record(
+                s,
+                actor,
+                "workspace_updated",
+                row.id,
+                body.name,
+                workspace_id=row.id,
+                before=row.name,
+                after=body.name,
+            )
             row.name, row.description = body.name, body.description
             if (
                 "model_catalog_minutes" in body.model_fields_set
@@ -344,6 +424,17 @@ def install(
                     raise HTTPException(
                         409, "Default workspace changed. Refresh and try again."
                     )
+                actor = await audit.writer(s, user["identity"], user["member"])
+                audit.record(
+                    s,
+                    actor,
+                    "workspace_default",
+                    row.id,
+                    row.name,
+                    workspace_id=row.id,
+                    before=previous.name,
+                    after=row.name,
+                )
                 previous.is_default = False
                 previous.version += 1
                 await s.flush()
@@ -372,5 +463,10 @@ def install(
         async with guard, AsyncSession(engine) as s, s.begin():
             row = await existing(s, user["identity"], workspace_id, body.version)
             await check_deletion(s, row, body.name, subscriptions)
+            actor = await audit.writer(s, user["identity"], user["member"])
+            audit.record(
+                s, actor, "workspace_deleted", row.id, row.name, workspace_id=row.id
+            )
+            await retain(s, row)
             await s.delete(row)
         await cache.purge(workspace_id)

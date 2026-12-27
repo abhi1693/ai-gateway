@@ -2,6 +2,7 @@
 
 from typing import Annotated, Any
 
+from api.errors import error_response
 from fastapi import Depends, FastAPI, Query, Response, params
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -36,9 +37,9 @@ def _routes(
 
     access = Depends(context)
     _reports(api, base, resource, access)
-    _budgets(api, base, resource, access)
+    _budgets(api, base, resource, access, session)
     if scope == "workspace":
-        _reconciliation(api, base, access)
+        _reconciliation(api, base, access, session)
 
 
 def _reports(api: FastAPI, base: str, resource: str, access: params.Depends) -> None:
@@ -72,7 +73,13 @@ def _reports(api: FastAPI, base: str, resource: str, access: params.Depends) -> 
         return await calls.list_calls(*context, filters, download=True)
 
 
-def _budgets(api: FastAPI, base: str, resource: str, access: params.Depends) -> None:
+def _budgets(
+    api: FastAPI,
+    base: str,
+    resource: str,
+    access: params.Depends,
+    session: params.Depends,
+) -> None:
     @api.get(
         base + "/budgets",
         operation_id=f"get{resource}Budgets",
@@ -82,45 +89,64 @@ def _budgets(api: FastAPI, base: str, resource: str, access: params.Depends) -> 
     ) -> controls.CostControls:
         return await controls.get(*context, include_models=include_models)
 
+    conflict: dict[int | str, dict[str, Any]] = {
+        409: error_response("Budget already exists or has changed.")
+    }
+
     @api.post(
         base + "/budgets",
+        responses=conflict,
         operation_id=f"create{resource}Budget",
         status_code=201,
     )
     async def create(
-        body: controls.BudgetPolicy, context: Annotated[Context, access]
+        body: controls.BudgetPolicy,
+        context: Annotated[Context, access],
+        user: Annotated[dict[str, Any], session],
     ) -> controls.BudgetStatus:
-        return await controls.save(*context, body)
+        return await controls.save(*context, body, actor=user["member"])
 
     @api.put(
         base + "/budgets/{key}",
         operation_id=f"update{resource}Budget",
+        responses=conflict,
     )
     async def update(
-        key: totals.Id, body: controls.BudgetEdit, context: Annotated[Context, access]
+        key: totals.Id,
+        body: controls.BudgetEdit,
+        context: Annotated[Context, access],
+        user: Annotated[dict[str, Any], session],
     ) -> controls.BudgetStatus:
-        return await controls.save(*context, body, key)
+        return await controls.save(*context, body, key, actor=user["member"])
 
     @api.delete(
         base + "/budgets/{key}",
         operation_id=f"delete{resource}Budget",
+        responses=conflict,
         status_code=204,
     )
     async def remove(
-        key: totals.Id, revision: int, context: Annotated[Context, access]
+        key: totals.Id,
+        revision: int,
+        context: Annotated[Context, access],
+        user: Annotated[dict[str, Any], session],
     ) -> None:
-        await controls.save(*context, key=key, revision=revision)
+        await controls.save(*context, key=key, revision=revision, actor=user["member"])
 
 
-def _reconciliation(api: FastAPI, root: str, access: params.Depends) -> None:
+def _reconciliation(
+    api: FastAPI, root: str, access: params.Depends, session: params.Depends
+) -> None:
     @api.post(
         root + "/corrections",
         operation_id="correctCharges",
     )
     async def correct(
-        body: reconcile.Correction, context: Annotated[WorkspaceContext, access]
+        body: reconcile.Correction,
+        context: Annotated[WorkspaceContext, access],
+        user: Annotated[dict[str, Any], session],
     ) -> reconcile.Proposal:
-        return await reconcile.correct(*context, body)
+        return await reconcile.correct(*context, body, actor=user["member"])
 
     @api.get(
         root + "/calls/{key}/adjustments",
@@ -146,14 +172,18 @@ def _reconciliation(api: FastAPI, root: str, access: params.Depends) -> None:
         status_code=201,
     )
     async def add_statement(
-        body: reconcile.Statement, context: Annotated[WorkspaceContext, access]
+        body: reconcile.Statement,
+        context: Annotated[WorkspaceContext, access],
+        user: Annotated[dict[str, Any], session],
     ) -> reconcile.Comparison:
-        return await reconcile.statements(*context, body)
+        return await reconcile.statements(*context, body, actor=user["member"])
 
     @api.delete(
         root + "/statements/{key}", operation_id="deleteCostStatement", status_code=204
     )
     async def delete_statement(
-        key: totals.Id, context: Annotated[WorkspaceContext, access]
+        key: totals.Id,
+        context: Annotated[WorkspaceContext, access],
+        user: Annotated[dict[str, Any], session],
     ) -> None:
-        await reconcile.statements(*context, key=key)
+        await reconcile.statements(*context, key=key, actor=user["member"])

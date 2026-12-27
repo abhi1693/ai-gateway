@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import patch
 
+from conftest import own
 from costs import budgets, journal, ledger, totals
 from costs.models import CostBudget, CostCall, CostPeriod
 from costs.totals import CostFilters, report
@@ -479,6 +480,16 @@ def test_workspace_receipts_corrections_controls(storage):
         assert D(compare.json()["difference"]) == D("4.5")
         assert c.get(root + "/statements", headers=second).json() == []
         assert c.delete(root + "/statements/" + compare.json()["id"]).status_code == 204
+        org_id = c.get("/api/account").json()["account"]["id"]
+        events = c.get(f"/api/accounts/{org_id}/audit").json()["items"]
+        assert [item["action"] for item in events[:5]] == [
+            "statement_deleted",
+            "statement_added",
+            "budget_deleted",
+            "budget_updated",
+            "charges_corrected",
+        ]
+        assert events[4]["workspace_id"] == scope
 
 
 def test_strict_playground_no_dispatch(storage):
@@ -1241,7 +1252,7 @@ async def test_provider_model_limits_use_actual_provider_and_can_change_period(s
     now = int(time.time())
     async with db.AsyncSession(storage) as s, s.begin():
         workspace = await s.get(db.Workspace, "local")
-        workspace.identity = who
+        await own(s, workspace, who)
         # Both accounts published the same private ID through different providers.
         workspace.config = {
             **workspace.config,

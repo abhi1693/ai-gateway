@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict, Unpack, overload
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack, overload
 
 from alembic import command
 from alembic.config import Config
@@ -46,7 +46,7 @@ from sqlalchemy import (
     text,
     update,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.exc import InvalidatePoolError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
@@ -56,11 +56,13 @@ from sqlalchemy.pool import ConnectionPoolEntry, PoolProxiedConnection
 from sqlmodel import Field, SQLModel, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel.sql.expression import SelectOfScalar
+from storage import audit
 
 if TYPE_CHECKING:
     from api.workspace import FeatureChange, TokenEdit
 
 WORKSPACE_FK = "workspace.id"
+ORGANIZATION_FK = "organization.id"
 
 
 def attribute[T](field: T) -> InstrumentedAttribute[T]:
@@ -70,13 +72,73 @@ def attribute[T](field: T) -> InstrumentedAttribute[T]:
     return field
 
 
+UNNAMED = "Personal"
+
+
+class RegisteredIdentity(SQLModel, table=True):
+    """An explicit OIDC registration survives leaving the last organization."""
+
+    identity: str = Field(primary_key=True)
+
+
+class Organization(SQLModel, table=True):
+    """An account: its workspaces, budgets, cache settings and members.
+
+    The API and interface call this an account.
+    """
+
+    # Personal accounts reuse the sign-in key. Teams have an independent key.
+    id: str = Field(primary_key=True)
+    public_id: str = Field(default_factory=lambda: secrets.token_hex(16))
+    name: str
+    personal: bool
+    created: int = Field(default_factory=lambda: int(time.time()))
+
+
+class Membership(SQLModel, table=True):
+    organization: str = Field(
+        foreign_key=ORGANIZATION_FK, ondelete="CASCADE", primary_key=True
+    )
+    identity: str = Field(primary_key=True)
+    public_id: str = Field(default_factory=lambda: secrets.token_hex(16))
+    role: str
+    # Copied from the verified sign-in so other members can recognize them.
+    name: str | None = None
+    email: str | None = None
+    created: int = Field(default_factory=lambda: int(time.time()))
+
+
+class Invitation(SQLModel, table=True):
+    id: str = Field(default_factory=lambda: secrets.token_hex(16), primary_key=True)
+    digest: str
+    organization: str = Field(foreign_key=ORGANIZATION_FK, ondelete="CASCADE")
+    inviter: str
+    role: str
+    email: str | None = None
+    created: int
+    expires: int
+
+
+class RetainedCost(SQLModel, table=True):
+    """Hourly and daily totals that outlive a deleted workspace."""
+
+    workspace_id: str = Field(primary_key=True)
+    span: int = Field(primary_key=True)
+    bucket: int = Field(primary_key=True)
+    organization: str = Field(foreign_key=ORGANIZATION_FK)
+    workspace_name: str
+    deleted: int
+    data: list[dict[str, Any]] = Field(sa_column=Column(JSONB, nullable=False))
+
+
 class Workspace(SQLModel, table=True):
     cache_revision: int = 1
     cache_config: dict[str, Any] = Field(
         default_factory=dict, sa_column=Column(JSONB, nullable=False)
     )
     id: str = Field(primary_key=True)
-    identity: str | None = None
+    # The owning organization. Membership decides which people may use it.
+    identity: str | None = Field(default=None, foreign_key=ORGANIZATION_FK)
     name: str = "Default workspace"
     description: str = ""
     is_default: bool = True
@@ -235,8 +297,6 @@ class AccountProfile(SQLModel, table=True):
         default_factory=dict, sa_column=Column(JSONB, nullable=False)
     )
     identity: str = Field(primary_key=True)
-    # An explicit reset overrides any old label still in a browser session.
-    label: str | None = Field(max_length=50)
 
 
 class Browser(SQLModel, table=True):
@@ -450,6 +510,63 @@ def new_workspace(who: str, **metadata: Unpack[WorkspaceMetadata]) -> Workspace:
     )
 
 
+async def add_member(
+    s: AsyncSession,
+    organization: str,
+    who: str,
+    role: str,
+    profile: Mapping[str, Any] | None = None,
+) -> Membership | None:
+    """Return the new membership, or None if already joined."""
+    profile = profile or {}
+    added = await s.exec(
+        insert(Membership)
+        .values(
+            organization=organization,
+            identity=who,
+            public_id=secrets.token_hex(16),
+            role=role,
+            name=profile.get("name"),
+            email=profile.get("email"),
+            created=int(time.time()),
+        )
+        .on_conflict_do_nothing(index_elements=["organization", "identity"])
+        .returning(Membership)
+    )
+    return added.scalar_one_or_none()
+
+
+async def create_account(
+    s: AsyncSession,
+    who: str,
+    *,
+    name: str = UNNAMED,
+    personal: bool = True,
+    profile: Mapping[str, Any] | None = None,
+) -> tuple[Organization, Membership]:
+    """Only personal organizations share their key with the founding member."""
+    org = Organization(
+        id=who if personal else secrets.token_hex(32), name=name, personal=personal
+    )
+    s.add(org)
+    await s.flush()
+    actor = await add_member(s, org.id, who, "owner", profile)
+    if actor is None:
+        raise RuntimeError("Could not assign the founding owner.")
+    return org, actor
+
+
+async def remember_member(
+    s: AsyncSession, who: str, profile: Mapping[str, Any]
+) -> None:
+    """Show other members the name and email from the latest sign-in."""
+    await s.exec(
+        update(Membership)
+        .where(col(Membership.identity) == who)
+        .values(name=profile.get("name"), email=profile.get("email"))
+    )
+
+
 def owned_workspaces(who: str) -> SelectOfScalar[str]:
     return select(Workspace.id).where(
         Workspace.identity == who, col(Workspace.registered_at).is_not(None)
@@ -469,24 +586,46 @@ async def require_workspace(
     return row
 
 
-async def workspace_for_login(
-    s: AsyncSession, who: str, *, register: bool
-) -> Workspace | None:
-    await lock_account(s, who)
-    row = (
-        await s.exec(
-            select(Workspace).where(Workspace.identity == who, Workspace.is_default)
+async def has_organization(s: AsyncSession, who: str) -> bool:
+    return (
+        await s.scalar(
+            select(Membership.organization).where(Membership.identity == who).limit(1)
         )
-    ).one_or_none()
-    if not register:
-        return row if row and row.registered_at is not None else None
-    if not row:
-        row = new_workspace(who)
-        s.add(row)
-    elif row.registered_at is None:
-        row.registered_at = int(time.time())
-    await s.flush()
-    return row
+        is not None
+    )
+
+
+type LoginState = Literal["unknown", "onboarding", "active"]
+
+
+async def login_state(s: AsyncSession, who: str, *, register: bool) -> LoginState:
+    """Distinguish an unfinished registration from an unknown OIDC identity."""
+    await lock_account(s, who)
+    if register:
+        await s.exec(
+            insert(RegisteredIdentity).values(identity=who).on_conflict_do_nothing()
+        )
+        # An operator may have provisioned a workspace before registration.
+        await s.exec(
+            update(Workspace)
+            .where(
+                col(Workspace.identity) == who,
+                col(Workspace.is_default),
+                col(Workspace.registered_at).is_(None),
+            )
+            .values(registered_at=int(time.time()))
+        )
+    accessible = await s.scalar(
+        select(Membership.organization)
+        .join(Workspace, col(Workspace.identity) == col(Membership.organization))
+        .where(Membership.identity == who, col(Workspace.registered_at).is_not(None))
+        .limit(1)
+    )
+    if accessible:
+        return "active"
+    if register or await s.get(RegisteredIdentity, who) is not None:
+        return "onboarding"
+    return "unknown"
 
 
 def cipher() -> Fernet:
@@ -638,6 +777,7 @@ async def issue(
             digest=digest(value),
         )
         s.add(token)
+        await audit.workspace(s, user, "token_created", token.id, token.label)
         return {"token": value, "id": token.id}
 
 
@@ -1031,11 +1171,39 @@ async def _change_provider(
         _set_provider_projects(raw, name, projects)
 
 
+_AUDIT_ACTIONS: dict[str, audit.Action] = {
+    "rename": "token_updated",
+    "revoke": "token_revoked",
+    "create_alias": "alias_saved",
+    "update_alias": "alias_saved",
+    "delete_alias": "alias_deleted",
+    "add": "provider_saved",
+    "update": "provider_saved",
+    "remove": "provider_removed",
+}
+
+
+async def _audit_change(
+    s: AsyncSession,
+    row: Workspace,
+    user: Mapping[str, Any],
+    action: str,
+    name: str,
+    token_label: str | None,
+) -> None:
+    if row.identity != user["identity"] or row.id != user["owner"]:
+        raise WorkspaceMissing("Workspace not found")
+    event = _AUDIT_ACTIONS.get(action, "permissions_updated")
+    label = token_label if action in ("rename", "revoke") else name
+    await audit.workspace(s, user, event, name, label)
+
+
 async def mutate(
     db: AsyncEngine,
     owner: str,
     action: str,
     *,
+    user: Mapping[str, Any] | None = None,
     include_profiles: bool = False,
     name: str = "",
     **changes: Unpack[WorkspaceChanges],
@@ -1050,6 +1218,8 @@ async def mutate(
 
                 data["provider_profiles"] = await provider_profiles(s)
             return data
+        if user is not None:
+            await _audit_change(s, row, user, action, name, changes.get("label"))
         if action in ("rename", "revoke"):
             return await _mutate_token(s, owner, action, name, changes.get("label", ""))
         raw = json.loads(json.dumps(row.config))
@@ -1204,6 +1374,7 @@ async def update_connection(
         row.config = raw
         configuration(row)
         row.revision += 1
+        await audit.workspace(session, user, "provider_saved", name, replacement)
         return row.revision
 
 
@@ -1273,15 +1444,24 @@ async def manage_token(
         if not token:
             raise ValueError
         if paused is not None:
+            await audit.workspace(
+                s,
+                user,
+                "token_paused" if paused else "token_resumed",
+                identifier,
+                token.label,
+            )
             token.policy = {**token.policy, "paused": paused}
             return {"id": identifier}
         if not body:
             secret = "air_" + secrets.token_urlsafe(36)
+            await audit.workspace(s, user, "token_rotated", identifier, token.label)
             token.digest = digest(secret)
             return {"token": secret, "id": identifier}
         if not body.name.strip() or body.project not in configuration(row).projects:
             raise ValueError
         body.policy.validate_access(configuration(row), body.project)
+        await audit.workspace(s, user, "token_updated", identifier, body.name.strip())
         token.label = body.name.strip()
         token.project = body.project
         token.policy = {
@@ -1368,6 +1548,8 @@ class RequestLog(SQLModel, table=True):
 class PlaygroundChat(SQLModel, table=True):
     id: str = Field(primary_key=True)
     owner: str = Field(foreign_key=WORKSPACE_FK, ondelete="CASCADE")
+    # Members of a shared workspace only see their own conversations.
+    author: str | None = None
     title: bytes
     updated: float
     head: str
@@ -1425,6 +1607,7 @@ class InferenceJob(SQLModel, table=True):
     # Immutable provenance and part of the encrypted payload binding. Revoking
     # the credential cancels pending work and leaves workspace history intact.
     token_id: str
+    playground_author: str | None = None
     target: str | None = None
     batch: bool = False
     group_id: str | None = None

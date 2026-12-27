@@ -1,8 +1,9 @@
 "use client";
 
+import { organizationHref } from "@/lib/navigation";
 import { confirmed } from "@/ui/feedback";
 
-import { useState } from "react";
+import { useDialogPath } from "@/lib/dialog-path";
 import { useMutation } from "@tanstack/react-query";
 import { Pencil, Plus } from "lucide-react";
 import {
@@ -37,6 +38,14 @@ import { BudgetMeter, UsageMeter } from "./budget-meter";
 import { BudgetEditor } from "./budget-editor";
 
 type Row = BudgetStatus | WindowBudget;
+function budgetKey(b: Row) {
+  return "subscription" in b
+    ? "quota:" + b.subscription.name + ":" + b.minutes
+    : b.id;
+}
+function editPath(row: Row) {
+  return "/budgets/" + encodeURIComponent(budgetKey(row)) + "/edit";
+}
 function cadence(b: Row) {
   if ("subscription" in b) return duration(+b.minutes);
   const n = b.period_count ?? 1;
@@ -44,7 +53,8 @@ function cadence(b: Row) {
 }
 
 export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
-  const [editing, setEditing] = useState<Row | "new" | null>(null);
+  const editable = ctx.account.account.role !== "member";
+  const { path, open, close } = useDialogPath("/budgets");
   const { rows } = useSubscriptions(ctx);
   const refresh = useRefreshCosts();
   const scoped = "owner" in ctx.data;
@@ -57,14 +67,17 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
         ctx.options,
       ),
   });
-  const close = () => setEditing(null);
+  const editing =
+    path === "/budgets/add"
+      ? "new"
+      : data && [...data.budgets, ...rows].find((b) => editPath(b) === path);
   const actions = (b: Row, name: string) => (
     <div className="actions">
       <IconButton
         label={"Edit budget for " + name + " · " + cadence(b)}
         icon={Pencil}
         variant="quiet"
-        onClick={() => setEditing(b)}
+        onClick={() => open(editPath(b))}
       />
       <Confirm
         compact
@@ -101,7 +114,7 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
     <Button
       variant="primary"
       disabled={!data}
-      onClick={() => setEditing("new")}
+      onClick={() => open("/budgets/add")}
     >
       <Icon icon={Plus} />
       New budget
@@ -109,13 +122,14 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
   );
   return (
     <>
-      <PageHeader title="Budgets" action={add} />
+      <PageHeader title="Budgets" action={editable && add} />
       <p>
         {scoped ? (
           <>
             All metered requests share the workspace limits, including API
             requests, Playground and jobs.{" "}
-            <Link href="/account/budgets">Account budgets</Link> also apply.
+            <Link href={organizationHref("/budgets")}>Account budgets</Link>{" "}
+            also apply.
           </>
         ) : (
           "Set spending limits across your account or choose a workspace, provider or model."
@@ -126,11 +140,7 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
       {data && (
         <Table<Row>
           rows={[...data.budgets, ...rows]}
-          rowId={(b) =>
-            "subscription" in b
-              ? "quota:" + b.subscription.name + ":" + b.minutes
-              : b.id
-          }
+          rowId={budgetKey}
           compact={rows.length > 0}
           label="budgets"
           columns={[
@@ -243,20 +253,26 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
               value: (b) => b.reset ?? 0,
               render: (b) => (b.reset ? resetDate(b.reset) : "—"),
             },
-            {
-              label: "Actions",
-              rowAction: true,
-              render: (b) =>
-                actions(
-                  b,
-                  "subscription" in b ? b.subscription.title : label(data, b),
-                ),
-            },
+            ...(editable
+              ? [
+                  {
+                    label: "Actions",
+                    rowAction: true,
+                    render: (b: Row) =>
+                      actions(
+                        b,
+                        "subscription" in b
+                          ? b.subscription.title
+                          : label(data, b),
+                      ),
+                  },
+                ]
+              : []),
           ]}
           empty="No budgets set."
         />
       )}
-      {data && editing && (
+      {editable && data && editing && (
         <BudgetEditor
           ctx={ctx}
           existing={

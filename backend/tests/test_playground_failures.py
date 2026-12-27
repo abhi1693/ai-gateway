@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from storage import database as db
 from storage import playground_store as store
 from test_account import SCOPE
-from test_playground import CHATS, SEND, signed_in, submission
+from test_playground import ALICE, CHATS, SEND, signed_in, submission
 
 NATIVE = {"model": "first/m", "input": [{"role": "user", "content": "hello"}]}
 
@@ -85,7 +85,7 @@ async def test_temporary_background_failure_preserves_running_turn(
         body = store.SendChat.model_validate(
             submission(token, request={**NATIVE, "background": True})
         )
-        chat, _ = await store.start(storage, owner, body, "first")
+        chat, _ = await store.start(storage, owner, body, "first", author=ALICE)
         await store.finish(
             storage,
             owner,

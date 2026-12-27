@@ -361,8 +361,10 @@ class GatewayResponse(Response):
         credential: "ResolvedToken",
         body: store.SendChat,
         wire: bytes,
+        author: str | None = None,
     ) -> None:
         super().__init__()
+        self.author = author
         self.engine, self.router, self.credential = engine, router, credential
         self.body_model, self.wire = body, wire
 
@@ -460,9 +462,14 @@ class GatewayResponse(Response):
             return False
 
         request_id = scope["timeline"].id
-        chat, number = await store.start(self.engine, owner, body, request_id)
+        chat, number = await store.start(
+            self.engine, owner, body, request_id, author=self.author
+        )
         child.update(
-            playground_chat=chat, playground_turn=body.turn_id, playground_number=number
+            playground_chat=chat,
+            playground_turn=body.turn_id,
+            playground_number=number,
+            playground_author=self.author,
         )
         recorder = ResponseEvents() if "input" in body.request else Completion()
         delivery = DeliveryState(chat, body.turn_id, recorder)
@@ -503,6 +510,7 @@ class _Conversation:
                 self.user["owner"],
                 chat_id,
                 number,
+                author=self.user["member"],
                 refresh=lambda turn, response: self.background(
                     turn, response, cancel_turn
                 ),
@@ -568,7 +576,9 @@ def _install_history(
     ) -> store.ChatHistory:
         response.headers.update(PRIVATE)
         try:
-            return await store.history(engine, user["owner"], offset, limit)
+            return await store.history(
+                engine, user["owner"], offset, limit, author=user["member"]
+            )
         except InvalidToken:
             raise HTTPException(
                 503, "Chat history is unavailable.", headers=PRIVATE
@@ -611,7 +621,7 @@ def _install_history(
         # Check the current browser binding and concurrent deletion after decryption.
         current = await require(request)
         async with AsyncSession(engine) as s:
-            await store.get_chat(s, current["owner"], chat_id)
+            await store.get_chat(s, current["owner"], chat_id, author=current["member"])
         return Response(data, media_type="application/json", headers=PRIVATE)
 
     @api.patch(
@@ -625,7 +635,9 @@ def _install_history(
         body: store.RenameChat,
         user: Annotated[dict[str, Any], session],
     ) -> None:
-        await store.rename(engine, user["owner"], chat_id, body.title)
+        await store.rename(
+            engine, user["owner"], chat_id, body.title, author=user["member"]
+        )
 
     @api.delete(
         ROOT + "/chats/{chat_id}", operation_id="deletePlaygroundChat", status_code=204
@@ -633,7 +645,7 @@ def _install_history(
     async def erase(
         chat_id: store.Identifier, user: Annotated[dict[str, Any], session]
     ) -> None:
-        await store.remove(engine, user["owner"], chat_id)
+        await store.remove(engine, user["owner"], chat_id, author=user["member"])
         if router:
             await router.cache.purge(user["owner"], "chat", chat_id)
 
@@ -834,6 +846,8 @@ def install(
             return chat_protocol.failure(exc.status_code, exc.detail)
         except (TypeError, ValueError, RecursionError, AttributeError, KeyError):
             return chat_protocol.failure(400, "invalid_request")
-        return GatewayResponse(engine, router, credential, body, wire)
+        return GatewayResponse(
+            engine, router, credential, body, wire, author=user["member"]
+        )
 
     _install_history(api, session, engine, router, require)

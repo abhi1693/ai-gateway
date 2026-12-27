@@ -31,10 +31,11 @@ def check_aliases(origin, idp):
             .json()["token"]
         )
         workspace = client.headers["X-Workspace-ID"]
+        root = "/o/" + client.get("/api/account").json()["account"]["id"]
         for removed in ("pools", "routes"):
             assert (
                 client.get(
-                    f"/w/{workspace}/{removed}",
+                    f"{root}/w/{workspace}/{removed}",
                     headers={"Authorization": "Bearer " + token},
                 ).status_code
                 == 404
@@ -46,6 +47,7 @@ def check_aliases(origin, idp):
                 {
                     "origin": origin,
                     "workspace": workspace,
+                    "organization": client.get("/api/account").json()["account"]["id"],
                     "cookies": dict(client.cookies),
                 }
             ),

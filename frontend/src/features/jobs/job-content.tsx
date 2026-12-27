@@ -12,7 +12,7 @@ import {
 import { ApiError } from "@/lib/api/request";
 import { Button, Icon, Link } from "@/ui/atoms";
 import { CopyField } from "@/ui/molecules/fields";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import { DetailList } from "@/ui/organisms/detail";
 import { Missing } from "@/features/resources/missing";
 import { traceLink } from "@/features/monitoring/links";
@@ -107,6 +107,7 @@ export function JobContent({
       )}
     </>
   );
+  const editable = canManage(ctx.data.role);
   const trace = job.trace_id;
   return (
     <div className="job-details">
@@ -115,15 +116,19 @@ export function JobContent({
           <h2>{job.target ?? "Unknown target"}</h2>
           <div className="job-actions">
             <ExecutionCost trace={trace} job={job.id} title="Job cost" />
-            <RestartJob job={job} ctx={ctx} />
-            <JobAction
-              job={job}
-              ctx={ctx}
-              onChange={(updated) => {
-                void client.cancelQueries({ queryKey: query.queryKey });
-                client.setQueryData(query.queryKey, updated);
-              }}
-            />
+            {editable && (
+              <>
+                <RestartJob job={job} ctx={ctx} />
+                <JobAction
+                  job={job}
+                  ctx={ctx}
+                  onChange={(updated) => {
+                    void client.cancelQueries({ queryKey: query.queryKey });
+                    client.setQueryData(query.queryKey, updated);
+                  }}
+                />
+              </>
+            )}
           </div>
         </div>
         <DetailList
@@ -158,7 +163,9 @@ export function JobContent({
             <output className="job-note status-block">{note}</output>
           ))}
       </section>
-      {job.status === "succeeded" && <JobResult job={job} ctx={ctx} />}
+      {editable && job.status === "succeeded" && (
+        <JobResult job={job} ctx={ctx} />
+      )}
       <section className="panel">
         <DetailList
           className="facts"

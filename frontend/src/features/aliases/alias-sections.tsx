@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@/ui/atoms";
 import { Panel } from "@/features/workspace/panel";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import { AliasEvaluation } from "./alias-evaluation";
 import { ReportView } from "./report-view";
 
@@ -19,7 +19,10 @@ export function AliasSections({
   children: ReactNode;
 }>) {
   const alias = ctx.data.aliases[name];
-  const canEvaluate = alias.published !== false && alias.enabled !== false;
+  const canEvaluate =
+    canManage(ctx.data.role) &&
+    alias.published !== false &&
+    alias.enabled !== false;
   const [selected, setSelected] = useState<(typeof tabs)[number]>("Overview");
   const page = selected === "Evaluate" && !canEvaluate ? "Overview" : selected;
   const renderSection = () => {

@@ -3,7 +3,7 @@ import "@/ui/notifications.css";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { Box, Database, Plus, Plug, Layers, KeyRound } from "lucide-react";
-import { Brand } from "@/ui/molecules/brand";
+import { BrandMark } from "@/ui/molecules/brand";
 import { Badge, Button, Icon, Input, Label, Progress } from "@/ui/atoms";
 import { Combobox, Select } from "@/ui/molecules";
 import { Checkbox, CopyField, Field } from "@/ui/molecules/fields";
@@ -18,11 +18,11 @@ import "@/app/features.css";
 import "@/ui/workspace.css";
 import "@/ui/table.css";
 const links = [
-  ["Controls", "#controls", Database],
-  ["Provider accounts", "#connections", Plug],
-  ["Limits", "#limits", Layers],
-  ["Fields", "#fields", Box],
-  ["Copy", "#copy", KeyRound],
+  ["Controls", "#controls", Database, "Components"],
+  ["Provider accounts", "#connections", Plug, "Components"],
+  ["Limits", "#limits", Layers, "Components"],
+  ["Fields", "#fields", Box, "Components"],
+  ["Copy", "#copy", KeyRound, "Components"],
 ] as const;
 const rows = ["personal", "research", "local-inference-engineering-laboratory"];
 function Gallery() {
@@ -30,7 +30,29 @@ function Gallery() {
   const [notice, setNotice] = useState("");
   const [fail, setFail] = useState(true);
   return (
-    <WorkspaceLayout brand={<Brand />} links={links} current="Controls">
+    <WorkspaceLayout
+      links={links}
+      current="Controls"
+      scope={{
+        mark: <BrandMark />,
+        account: "Acme",
+        accounts: [
+          { id: "a", label: "Acme", href: "#a", current: true, own: true },
+          { id: "b", label: "Client", href: "#b", current: false, own: false },
+        ],
+        workspace: "Studio",
+        choices: [
+          {
+            id: "s",
+            label: "Studio",
+            href: "#s",
+            current: true,
+            isDefault: true,
+          },
+        ],
+        canCreate: true,
+      }}
+    >
       <div id="controls">
         <PageHeader title="Shared controls" />
         <p>Local preview with sample data. Changes last until you reload.</p>

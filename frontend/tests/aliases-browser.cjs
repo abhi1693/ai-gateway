@@ -4,8 +4,9 @@ const { chromium } = require("playwright");
 const { choose } = require("./combobox.cjs");
 const checkPageSpacing = require("./page-spacing.cjs");
 
-async function run({ origin, workspace, cookies }) {
-  const base = origin + "/w/" + workspace;
+async function run({ origin, organization, workspace, cookies }) {
+  const orgPath = "/o/" + organization;
+  const base = origin + orgPath + "/w/" + workspace;
   const browser = await chromium.launch({ headless: true, channel: "chrome" });
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },

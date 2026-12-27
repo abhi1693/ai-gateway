@@ -272,9 +272,11 @@ class Meter:
         revision: int,
         *,
         claim: "Claim | None" = None,
+        playground_author: str | None = None,
     ) -> None:
         self.cost_denial: Blocked | None = None
         self.claim = claim
+        self.playground_author = playground_author
         self.owner = token.owner
         self.identity = token.issued_to
         self.revision = revision

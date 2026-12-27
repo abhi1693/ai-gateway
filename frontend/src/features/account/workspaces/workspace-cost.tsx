@@ -5,9 +5,13 @@ import { Link } from "@/ui/atoms";
 import { hasSpend, usd, costLink } from "@/features/costs/shared";
 import type { DirectoryRow } from "./editor";
 
-export function WorkspaceCost({ row }: Readonly<{ row: DirectoryRow }>) {
+export function WorkspaceCost({
+  row,
+  linked,
+}: Readonly<{ row: DirectoryRow; linked: boolean }>) {
   const usage = row.usage;
   const renderSpend = () => {
+    if (usage && hasSpend(usage) && !linked) return usd(usage.known);
     if (usage && hasSpend(usage))
       return (
         <Link

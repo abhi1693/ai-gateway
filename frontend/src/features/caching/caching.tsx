@@ -5,7 +5,7 @@ import { Database, Plus } from "lucide-react";
 import { Missing } from "@/features/resources/missing";
 import { recordId, type View } from "@/features/resources/records";
 import { Workspace } from "@/features/workspace/workspace";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import { useGetWorkspaceCaching } from "@/lib/api/generated";
 import { poll } from "@/lib/api/polling";
 import { Link } from "@/ui/atoms";
@@ -36,6 +36,8 @@ function Content({ ctx, view }: Readonly<{ ctx: Context; view: Page }>) {
   const query = useGetWorkspaceCaching({
     query: live ? poll(15000) : { refetchOnReconnect: false },
   });
+  const editable = canManage(ctx.data.role);
+  if (!editable && !live) return <Link href="/caching">View caching</Link>;
   const config = query.data;
   if (!config) return <LoadState query={query} />;
   const row = config.connections.find((c) => c.id === recordId());
@@ -49,10 +51,12 @@ function Content({ ctx, view }: Readonly<{ ctx: Context; view: Page }>) {
           <PageHeader
             title="Caching"
             action={
-              <Link href="/caching/add" variant="primary">
-                <Plus />
-                Add cache
-              </Link>
+              editable && (
+                <Link href="/caching/add" variant="primary">
+                  <Plus />
+                  Add cache
+                </Link>
+              )
             }
           />
           <Overview ctx={ctx} config={config} />

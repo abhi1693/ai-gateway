@@ -10,6 +10,7 @@ import pytest
 from catalog_sync import insights
 from catalog_sync.model_facts import SyncSettings, identity
 from config.settings import OPENAI_BASE, Provider, Settings
+from conftest import own
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from identity.token_policy import Policy
@@ -291,7 +292,7 @@ def test_authenticated_catalog_is_workspace_independent(storage):
     with app(storage, idp) as client:
         assert client.get("/api/account/catalog").status_code == 401
         assert client.get("/api/workspace/catalog").status_code == 401
-        assert client.get("/account/providers/openai").status_code == 303
+        assert client.get("/o/" + "b" * 32 + "/providers/openai").status_code == 303
         assert idp.login(client, "catalog-viewer", register=True).status_code == 303
         owner = client.headers.pop(SCOPE)
         response = client.get("/api/account/catalog")
@@ -333,9 +334,10 @@ def test_authenticated_catalog_is_workspace_independent(storage):
                 "local_models": [],
             }
             assert view.headers["cache-control"] == "no-store"
+            assert client.get("/api/account/catalog").content == response.content
         client.headers[SCOPE] = "a" * 32
-        assert client.get("/api/workspace/catalog").status_code == 404
-        assert client.get("/api/account/catalog").content == response.content
+        for path in ("/api/workspace/catalog", "/api/account/catalog"):
+            assert client.get(path).status_code == 404
 
 
 async def test_local_catalog_follows_owned_workspaces_and_current_rules(storage):
@@ -468,7 +470,8 @@ async def test_rename_is_stable_and_recreation_is_new(storage):
 
 async def test_workspace_inventory_never_promotes_private_or_spoofed_ids(storage):
     async with AsyncSession(storage) as s, s.begin():
-        row = db.new_workspace(db.identity(ISSUER, "first"))
+        who = db.identity(ISSUER, "first")
+        row = await own(s, db.new_workspace(who), who)
         row.config = Settings(
             accounts={"plus": {}},
             providers={
@@ -480,7 +483,8 @@ async def test_workspace_inventory_never_promotes_private_or_spoofed_ids(storage
         row.rules = {"official": {MODEL: False}}
         first = row.id
         s.add(row)
-        other = db.new_workspace(db.identity(ISSUER, "second"))
+        who = db.identity(ISSUER, "second")
+        other = await own(s, db.new_workspace(who), who)
         second = other.id
         s.add(other)
         await s.flush()
@@ -654,7 +658,8 @@ async def test_workspace_counts_are_scoped_and_aggregates_reconcile(storage):
     now = int(time.time())
     bucket = now // 3600 * 3600 - 3600
     async with AsyncSession(storage) as s, s.begin():
-        other = db.new_workspace(db.identity(ISSUER, "other"))
+        who = db.identity(ISSUER, "other")
+        other = await own(s, db.new_workspace(who), who)
         s.add(other)
         await s.flush()
         for owner, elapsed in (("local", 120), (other.id, 1100)):

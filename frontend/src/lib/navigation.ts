@@ -1,32 +1,45 @@
 // Static Next exports load a fresh document (and query cache) on each navigation.
 // Scope belongs to this tab's address. Never read a shared last-used workspace.
-const prefix = /^\/w\/([a-f0-9]{32})(?=\/|$)/;
-const internal =
-  /^\/(?:providers|models|aliases|tokens|jobs|playground|overview|logs|budgets|caching)(?:[/?#]|$)/;
+const scope =
+  /^\/o\/([a-f0-9]{32})(?:\/w\/([a-f0-9]{32})|(?!\/w(?:\/|$)))(?=\/|$)/;
+const workspacePages =
+  /^\/(?:setup|providers|models|aliases|tokens|jobs|playground|overview|logs|budgets|caching)(?:[/?#]|$)/;
+const organizationPages =
+  /^\/(?:workspaces|members|settings|edit|audit|profile|activity|logs|budgets|caching|providers|models)(?:[/?#]|$)/;
+
+function currentScope() {
+  if (typeof window !== "undefined") return scope.exec(location.pathname);
+}
+
+export function accountId() {
+  return currentScope()?.[1];
+}
 
 export function workspaceId() {
-  if (typeof window !== "undefined") return prefix.exec(location.pathname)?.[1];
+  return currentScope()?.[2];
 }
 
 export function localPage() {
-  return location.pathname.replace(prefix, "");
+  return location.pathname.replace(scope, "");
 }
 
-export function workspaceHref(id: string, page = "/overview") {
-  return "/w/" + id + page;
+export function organizationHref(page: string, id = accountId()) {
+  return id ? "/o/" + id + page : page;
+}
+
+export function workspaceHref(
+  id: string,
+  page = "/overview",
+  org = accountId(),
+) {
+  return organizationHref("/w/" + id + page, org);
 }
 
 export function scopedHref(href: string) {
-  const id = workspaceId();
-  if (
-    !id &&
-    typeof window !== "undefined" &&
-    location.pathname.startsWith("/account/") &&
-    /^\/(?:activity|logs|budgets|caching)(?:[/?#]|$)/.test(href)
-  ) {
-    return "/account" + href;
-  }
-  return id && internal.test(href) ? workspaceHref(id, href) : href;
+  const current = currentScope();
+  if (!current) return href;
+  const pages = current[2] ? workspacePages : organizationPages;
+  return pages.test(href) ? current[0] + href : href;
 }
 
 let target: string | undefined;

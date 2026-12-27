@@ -81,7 +81,9 @@ test("workspace keyboard navigation wraps and returns to its trigger", async ({
   const last = page.getByRole("link", { name: "New workspace" });
   await expect(last).toBeFocused();
   await last.press("ArrowDown");
-  const first = page.getByRole("link", { name: /Research/ });
+  const first = page
+    .locator(".scope-menu")
+    .getByRole("link", { name: /Research/ });
   await expect(first).toBeFocused();
   await expect(first).toHaveAttribute("aria-current", "true");
   await first.press("ArrowDown");

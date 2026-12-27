@@ -185,7 +185,7 @@ test("an evaluation preserves scoped links, failures and delivery details when a
     payload,
     "?mode=evaluation&view=calls&token_label=untrusted",
   );
-  const prefix = "/w/" + app.data.owner;
+  const prefix = app.workspaceRoot;
   await expect(link(page, "route")).toHaveAttribute(
     "href",
     prefix + "/aliases/route",
@@ -292,19 +292,19 @@ test("account traces use the owning workspace and retain only allowed filters", 
   expect(requests).toEqual([[undefined, { workspace_id: owner }]]);
   await expect(link(page, "Studio")).toHaveAttribute(
     "href",
-    "/w/" + owner + path,
+    app.root + "/w/" + owner + path,
   );
   await expect(link(page, "Analyst token")).toHaveAttribute(
     "href",
-    "/w/" + owner + "/tokens/notebook",
+    app.root + "/w/" + owner + "/tokens/notebook",
   );
   await expect(link(page, "Model specifications")).toHaveAttribute(
     "href",
-    "/account/models/astra-chat",
+    app.root + "/models/astra-chat",
   );
   await expect(link(page, "Provider")).toHaveAttribute(
     "href",
-    "/account/providers/openai",
+    app.root + "/providers/openai",
   );
   await expect(link(page, "personal")).toHaveCount(0);
   for (const value of ["Streaming", "Sent", "2 images generated"])
@@ -320,7 +320,7 @@ test("account traces use the owning workspace and retain only allowed filters", 
       await link(page, name).getAttribute("href"),
       page.url(),
     );
-    expect(url.pathname).toBe("/account/logs");
+    expect(url.pathname).toBe(app.root + "/logs");
     expect(Object.fromEntries(url.searchParams)).toEqual(expected);
   }
 });
@@ -389,7 +389,7 @@ test("invalid trace bookmarks stay local and never trigger a request", async ({
   ).toBeVisible();
   await expect(link(page, "Back to logs")).toHaveAttribute(
     "href",
-    "/w/" + app.data.owner + "/logs?period=24h&mode=live",
+    app.workspaceRoot + "/logs?period=24h&mode=live",
   );
 });
 
@@ -413,7 +413,7 @@ test("a temporary refresh error leaves trace details visible and backs off befor
   await app.open(path);
   await expect(link(page, "personal/astra")).toHaveAttribute(
     "href",
-    "/w/" + app.data.owner + "/providers/connections/codex-personal",
+    app.workspaceRoot + "/providers/connections/codex-personal",
   );
   await expect(text(page, "Pending")).toBeVisible();
   await page.clock.fastForward(5100);
@@ -499,7 +499,7 @@ test("request history separates cache hits from shared generations and keeps mod
   await alias.click();
   await expect(
     modal.getByRole("link", { name: "route", exact: true }),
-  ).toHaveAttribute("href", "/w/" + app.data.owner + "/aliases/route");
+  ).toHaveAttribute("href", app.workspaceRoot + "/aliases/route");
   await app.button("Next request").click();
   await expect(
     modal.getByRole("heading", { name: "personal/astra" }),

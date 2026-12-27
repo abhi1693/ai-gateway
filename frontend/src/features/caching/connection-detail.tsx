@@ -1,5 +1,5 @@
 import { MemoryStick, Pencil, Route } from "lucide-react";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import {
   type ConnectionInfo,
   type WorkspaceCaching,
@@ -24,6 +24,7 @@ export function ConnectionDetail({
   config: WorkspaceCaching;
   row: ConnectionInfo;
 }>) {
+  const editable = canManage(ctx.data.role);
   const local = row.id === "local",
     primary = row.id === config.connection_id;
   const used = Object.entries(ctx.data.aliases)
@@ -36,7 +37,10 @@ export function ConnectionDetail({
     return names.length ? (
       <span className="cache-links">
         {names.map((name) => (
-          <Link key={name} href={aliasHref(name)}>
+          <Link
+            key={name}
+            href={editable ? aliasHref(name) : "/aliases/" + name}
+          >
             {name}
           </Link>
         ))}
@@ -65,17 +69,19 @@ export function ConnectionDetail({
           </Badge>
         }
         actions={
-          <>
-            {!local && (
-              <Link href={cacheHref(row.id) + "/edit"} variant="secondary">
-                <Pencil />
-                Edit cache
-              </Link>
-            )}
-            <MakeDefault ctx={ctx} config={config} row={row} />
-            <ClearCache ctx={ctx} row={row} revision={config.revision} />
-            <DeleteCache ctx={ctx} config={config} row={row} detail />
-          </>
+          editable && (
+            <>
+              {!local && (
+                <Link href={cacheHref(row.id) + "/edit"} variant="secondary">
+                  <Pencil />
+                  Edit cache
+                </Link>
+              )}
+              <MakeDefault ctx={ctx} config={config} row={row} />
+              <ClearCache ctx={ctx} row={row} revision={config.revision} />
+              <DeleteCache ctx={ctx} config={config} row={row} detail />
+            </>
+          )
         }
       >
         <span>
@@ -95,12 +101,14 @@ export function ConnectionDetail({
                 ["After restart", "Entries cleared"],
               ]}
             />
-            <TestCache
-              key={JSON.stringify(draft)}
-              draft={draft}
-              options={ctx.options}
-              disabled={ctx.busy || !row.available}
-            />
+            {editable && (
+              <TestCache
+                key={JSON.stringify(draft)}
+                draft={draft}
+                options={ctx.options}
+                disabled={ctx.busy || !row.available}
+              />
+            )}
           </DetailSection>
           <DetailSection title="Alias usage" icon={Route}>
             <DetailList
@@ -109,13 +117,17 @@ export function ConnectionDetail({
                 ["Explicit references", references(row.aliases)],
               ]}
             />
-            <p className="detail-note">{deletionReason()}</p>
-            <div className="detail-foot">
-              <Link href="/caching/defaults">Workspace defaults</Link>
-            </div>
+            {editable && (
+              <>
+                <p className="detail-note">{deletionReason()}</p>
+                <div className="detail-foot">
+                  <Link href="/caching/defaults/edit">Workspace defaults</Link>
+                </div>
+              </>
+            )}
           </DetailSection>
         </div>
-        <CacheEntries key={row.id} row={row} />
+        {editable && <CacheEntries key={row.id} row={row} />}
         <Activity connections={[row]} />
       </div>
     </>

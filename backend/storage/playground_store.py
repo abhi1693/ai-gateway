@@ -168,14 +168,24 @@ def summary(cipher: Fernet, row: Chat) -> ChatSummary:
     )
 
 
-def owned(owner: str, identifier: str) -> SelectOfScalar[Chat]:
-    return select(Chat).where(col(Chat.id) == identifier, col(Chat.owner) == owner)
+def owned(owner: str, identifier: str, author: str | None) -> SelectOfScalar[Chat]:
+    # An omitted author matches only chats that have none, never everyone's.
+    return select(Chat).where(
+        col(Chat.id) == identifier,
+        col(Chat.owner) == owner,
+        col(Chat.author).is_not_distinct_from(author),
+    )
 
 
 async def get_chat(
-    s: AsyncSession, owner: str, identifier: str, *, lock: bool = False
+    s: AsyncSession,
+    owner: str,
+    identifier: str,
+    *,
+    author: str | None = None,
+    lock: bool = False,
 ) -> Chat:
-    query = owned(owner, identifier)
+    query = owned(owner, identifier, author)
     if lock:
         query = query.with_for_update()
     chat = (await s.exec(query)).first()
@@ -185,7 +195,12 @@ async def get_chat(
 
 
 async def start(
-    engine: AsyncEngine, owner: str, body: SendChat, request_id: str
+    engine: AsyncEngine,
+    owner: str,
+    body: SendChat,
+    request_id: str,
+    *,
+    author: str | None = None,
 ) -> tuple[str, int]:
     # The browser can recover a first turn even if it disconnects before
     # receiving response headers. IDs never confer access to a conversation.
@@ -195,7 +210,7 @@ async def start(
     try:
         async with AsyncSession(engine) as s, s.begin():
             if body.chat_id:
-                chat = await get_chat(s, owner, chat_id, lock=True)
+                chat = await get_chat(s, owner, chat_id, author=author, lock=True)
                 if chat.head != body.head:
                     raise HTTPException(
                         409,
@@ -221,6 +236,7 @@ async def start(
                 chat = Chat(
                     id=chat_id,
                     owner=owner,
+                    author=author,
                     head=body.turn_id,
                     title=title,
                     turns=1,
@@ -303,13 +319,21 @@ async def finish(
 
 
 async def history(
-    engine: AsyncEngine, owner: str, offset: int, limit: int
+    engine: AsyncEngine,
+    owner: str,
+    offset: int,
+    limit: int,
+    *,
+    author: str | None = None,
 ) -> ChatHistory:
     async with AsyncSession(engine) as s:
         rows = (
             await s.exec(
                 select(Chat)
-                .where(col(Chat.owner) == owner)
+                .where(
+                    col(Chat.owner) == owner,
+                    col(Chat.author).is_not_distinct_from(author),
+                )
                 .order_by(col(Chat.updated).desc(), col(Chat.id).desc())
                 .offset(offset)
                 .limit(limit + 1)
@@ -348,10 +372,11 @@ async def detail(
     identifier: str,
     number: int | None = None,
     *,
+    author: str | None = None,
     refresh: Callable[[Turn, Payload], Awaitable[Payload]] | None = None,
 ) -> bytes:
     async with AsyncSession(engine) as s:
-        chat = await get_chat(s, owner, identifier)
+        chat = await get_chat(s, owner, identifier, author=author)
         # Return only the cache decision for this turn. Old turns and chats
         # whose traces have expired remain readable without a journal entry.
         log = db.RequestLog
@@ -431,22 +456,35 @@ async def detail(
     return await compute(read)
 
 
-async def rename(engine: AsyncEngine, owner: str, identifier: str, title: str) -> None:
+async def rename(
+    engine: AsyncEngine,
+    owner: str,
+    identifier: str,
+    title: str,
+    *,
+    author: str | None = None,
+) -> None:
     if not title.strip():
         raise HTTPException(422, "Enter a conversation title.")
     encrypted = await compute(
         lambda: seal(db.cipher(), owner, identifier, "title", "", title.strip())
     )
     async with AsyncSession(engine) as s, s.begin():
-        chat = await get_chat(s, owner, identifier, lock=True)
+        chat = await get_chat(s, owner, identifier, author=author, lock=True)
         chat.title = encrypted
 
 
-async def remove(engine: AsyncEngine, owner: str, identifier: str) -> None:
+async def remove(
+    engine: AsyncEngine, owner: str, identifier: str, *, author: str | None = None
+) -> None:
     async with AsyncSession(engine) as s, s.begin():
         item = await s.exec(
             delete(Chat)
-            .where(col(Chat.owner) == owner, col(Chat.id) == identifier)
+            .where(
+                col(Chat.owner) == owner,
+                col(Chat.id) == identifier,
+                col(Chat.author).is_not_distinct_from(author),
+            )
             .returning(col(Chat.id))
         )
         if item.first() is None:

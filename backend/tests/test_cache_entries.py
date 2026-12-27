@@ -17,6 +17,40 @@ def answer_url(reply):
     return ENTRIES + "/" + reply.headers["x-ai-trace-id"]
 
 
+@pytest.mark.parametrize("direct", [False, True], ids=["listing", "answer"])
+def test_cached_playground_answers_are_private_between_managers(storage, direct):
+    from identity.browser_sessions import COOKIE
+    from test_account_members import join, shared, workspaces
+    from test_playground import configure_playground
+
+    with signed_in(storage) as (owner, _), signed_in(storage, "bob") as (admin, _):
+        org = shared(owner)
+        join(owner, admin, org, "admin")
+        owner.headers[SCOPE] = workspaces(owner, org)[0]["id"]
+        token = configure_playground(owner)
+        enable_workspace(owner)
+        # Use the same router and its in-memory cache with two genuine sessions.
+        other = {
+            "Cookie": f"{COOKIE}={admin.cookies[COOKIE]}",
+            "X-CSRF-Token": admin.headers["X-CSRF-Token"],
+        }
+        mine = owner.post(SEND, json=submission(token, "First chat"))
+        theirs = owner.post(SEND, json=submission(token, "Second chat"), headers=other)
+        assert mine.headers[STATUS] == theirs.headers[STATUS] == "MISS"
+        if direct:
+            assert owner.get(answer_url(mine)).status_code == 200
+            assert owner.get(answer_url(theirs), headers=other).status_code == 200
+            assert owner.get(answer_url(theirs)).status_code == 404
+            assert owner.get(answer_url(mine), headers=other).status_code == 404
+        else:
+            page = owner.get(ENTRIES + "?limit=1").json()
+            assert page["total"] == 1
+            assert page["items"][0]["chat_id"] == mine.headers["x-playground-chat"]
+            assert owner.get(ENTRIES + "?offset=1").json()["items"] == []
+            search = {"search": mine.headers["x-ai-trace-id"]}
+            assert owner.get(ENTRIES, params=search, headers=other).json()["total"] == 0
+
+
 @pytest.mark.parametrize("stream", [True, False])
 async def test_cache_entries_inspect_playground(storage, stream):
     calls = []

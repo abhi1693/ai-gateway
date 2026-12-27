@@ -6,7 +6,7 @@ import { RotateCcw } from "lucide-react";
 import { Link } from "@/ui/atoms";
 import { useUpdateAlias, type Report } from "@/lib/api/generated";
 import { Confirm } from "@/ui/organisms/confirm";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import { time } from "./format";
 
 export function History({
@@ -49,7 +49,7 @@ export function History({
               >
                 Export policy
               </Link>
-              {i > 0 && (
+              {canManage(ctx.data.role) && i > 0 && (
                 <Confirm
                   danger={false}
                   icon={<RotateCcw />}

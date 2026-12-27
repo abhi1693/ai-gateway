@@ -78,7 +78,8 @@ def check_cache(origin, idp):
                 json={"alias": alias, "revision": client.get(path).json()["revision"]},
             ).raise_for_status()
         workspace = client.headers["X-Workspace-ID"]
-        for page in ("/account/caching", f"/w/{workspace}/caching"):
+        root = "/o/" + client.get("/api/account").json()["account"]["id"]
+        for page in (root + "/caching", f"{root}/w/{workspace}/caching"):
             assert client.get(page).status_code == 200
         subprocess.run(
             ["node", "tests/caching-browser.cjs"],
@@ -87,6 +88,7 @@ def check_cache(origin, idp):
                 {
                     "origin": origin,
                     "workspace": workspace,
+                    "organization": client.get("/api/account").json()["account"]["id"],
                     "cookies": dict(client.cookies),
                     "token": token,
                 }

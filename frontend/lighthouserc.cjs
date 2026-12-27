@@ -1,6 +1,7 @@
 const { existsSync } = require("node:fs");
 
 const origin = process.env.LIGHTHOUSE_ORIGIN;
+const organization = process.env.LIGHTHOUSE_ORGANIZATION;
 const workspace = process.env.LIGHTHOUSE_WORKSPACE;
 const device = process.env.LIGHTHOUSE_DEVICE;
 const categories = JSON.parse(process.env.LIGHTHOUSE_CATEGORIES || "[]");
@@ -24,7 +25,7 @@ const requiredCategories = [
 const urls = process.env.LIGHTHOUSE_URLS
   ? JSON.parse(process.env.LIGHTHOUSE_URLS)
   : ["overview", "playground"].map(
-      (page) => `${origin}/w/${workspace}/${page}`,
+      (page) => `${origin}/o/${organization}/w/${workspace}/${page}`,
     );
 if (
   !Array.isArray(urls) ||
@@ -33,9 +34,14 @@ if (
 ) {
   throw new Error("Pass one or more HTTP(S) URLs to Lighthouse");
 }
-if (authenticated && (!origin || !/^[a-f0-9]{32}$/.test(workspace || ""))) {
+if (
+  authenticated &&
+  (!origin ||
+    !/^[a-f0-9]{32}$/.test(organization || "") ||
+    !/^[a-f0-9]{32}$/.test(workspace || ""))
+) {
   throw new Error(
-    "Authenticated audits require a local origin and workspace ID",
+    "Authenticated audits require a local origin, organization ID and workspace ID",
   );
 }
 

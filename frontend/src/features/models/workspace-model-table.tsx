@@ -4,7 +4,7 @@ import { display, price } from "./specifications";
 import { href, type Model } from "@/features/models/workspace-models";
 import { RefreshCw } from "lucide-react";
 import { Table } from "@/ui/organisms/table";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import { contextColumn, accessColumn } from "./model-columns";
 
 export function WorkspaceModelTable({
@@ -34,7 +34,7 @@ export function WorkspaceModelTable({
       rowId={href}
       rows={entries.filter((m) => !filter || m.provider === filter)}
       href="/models"
-      add="Add rule"
+      add={canManage(data.role) ? "Add rule" : undefined}
       empty={loading ? "Loading models…" : "No models available."}
       tools={
         <>
@@ -94,11 +94,15 @@ export function WorkspaceModelTable({
           label: "Rule",
           value: (m) => (m.explicit ? "Workspace" : "Automatic"),
         },
-        {
-          label: "Actions",
-          rowAction: true,
-          render: (m) => actions(m, true),
-        },
+        ...(canManage(data.role)
+          ? [
+              {
+                label: "Actions",
+                rowAction: true,
+                render: (m: Model) => actions(m, true),
+              },
+            ]
+          : []),
       ]}
     />
   );

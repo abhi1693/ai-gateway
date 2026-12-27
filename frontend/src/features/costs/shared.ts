@@ -43,9 +43,7 @@ export function costLink(
   section: Section = "summary",
   workspace = !!workspaceId(),
 ) {
-  return (
-    (workspace ? "/overview" : "/account/activity") + params(filters, section)
-  );
+  return (workspace ? "/overview" : "/activity") + params(filters, section);
 }
 
 export function useCosts(workspace: boolean, filters: Filters, enabled = true) {

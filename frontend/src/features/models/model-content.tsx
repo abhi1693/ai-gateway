@@ -1,4 +1,5 @@
 "use client";
+import { Link } from "@/ui/atoms";
 import { ErrorToast } from "@/ui/organisms/notifications";
 
 import { ModelDetail } from "./model-detail";
@@ -16,7 +17,7 @@ import { Confirm } from "@/ui/organisms/confirm";
 import { Edit } from "@/features/resources/edit";
 import { Missing } from "@/features/resources/missing";
 import { recordId, type View } from "@/features/resources/records";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import { useListModels, useDeleteModelRule } from "@/lib/api/generated";
 
 export function ModelContent({
@@ -50,7 +51,11 @@ export function ModelContent({
   const errors = catalog.filter(
     (c) => c.error && (!current || current === c.source.split("/")[1]),
   );
+  const editable = canManage(data.role);
+  if (!editable && (view === "add" || view === "edit"))
+    return <Link href="/models?view=workspace">View models</Link>;
   function actions(m: Model, compact = false) {
+    if (!editable) return null;
     return (
       <div className="actions">
         <Edit href={href(m)} name={m.name} compact={compact} />

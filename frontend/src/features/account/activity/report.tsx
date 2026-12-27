@@ -76,9 +76,13 @@ export function Report({
     return Object.hasOwn(measures, measure) ? measure : "tokens";
   });
   const scoped = isWorkspace(ctx);
-  const views = scoped ? workspaceViews : accountViews;
+  // Billing contacts can read costs, not request activity.
+  const costsOnly = ctx.account.account.role === "billing";
+  const allViews = scoped ? workspaceViews : accountViews;
+  const views = costsOnly ? { costs: allViews.costs } : allViews;
   const [view, setView] = useState(() => {
     const key = new URLSearchParams(location.search).get("view");
+    if (costsOnly) return "costs";
     return !profile && key && Object.hasOwn(views, key) ? key : "summary";
   });
   const query = useActivity(
@@ -149,13 +153,6 @@ export function Report({
       return (
         <section className="chart-empty">
           <h2>No activity in this period</h2>
-          {scoped &&
-            !Object.keys(ctx.data.providers).length &&
-            !ctx.data.subscriptions.length && (
-              <Link href="/providers/connections">
-                Connect your first provider
-              </Link>
-            )}
           <small>
             Finished requests will appear here. Try a longer period to see
             earlier activity.
@@ -249,7 +246,7 @@ export function Report({
           {selector}
           {measuresControl}
           <Link
-            href={summaryUrl("/account/activity", {
+            href={summaryUrl("/activity", {
               ...filters,
               measure: metric,
             })}

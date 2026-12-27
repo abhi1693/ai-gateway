@@ -59,9 +59,8 @@ export function CallDetail({
                 ·{" "}
                 <Link
                   href={
-                    ("owner" in ctx.data
-                      ? "/models/catalog/"
-                      : "/account/models/") + c.model_id
+                    ("owner" in ctx.data ? "/models/catalog/" : "/models/") +
+                    c.model_id
                   }
                 >
                   Model specifications
@@ -71,16 +70,7 @@ export function CallDetail({
             {c.provider_id && (
               <>
                 {" "}
-                ·{" "}
-                <Link
-                  href={
-                    ("owner" in ctx.data
-                      ? "/providers/"
-                      : "/account/providers/") + c.provider_id
-                  }
-                >
-                  Provider
-                </Link>
+                · <Link href={"/providers/" + c.provider_id}>Provider</Link>
               </>
             )}
           </small>

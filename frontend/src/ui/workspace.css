@@ -1,6 +1,11 @@
+/* Keep focused and linked content clear of the sticky header. */
+html:has(.scope-bar) {
+  scroll-padding-top: calc(var(--bar-height) + var(--space-2));
+}
 .shell {
   display: grid;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  grid-template-rows: var(--bar-height) 1fr;
   min-height: 100dvh;
   font-size: var(--body);
   overflow-wrap: anywhere;
@@ -27,8 +32,7 @@
   gap: var(--space-2);
 }
 .page-header,
-.rail-heading,
-.mobile-bar {
+.rail-heading {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -44,77 +48,73 @@
 .page-header + p {
   margin: 0 0 var(--space-4);
 }
-.page-header .primary {
-  min-height: var(--control);
-  padding-inline: var(--space-4);
-  font-size: var(--body);
-}
 .shell aside {
   position: sticky;
-  top: 0;
-  height: 100dvh;
+  top: var(--bar-height);
+  height: calc(100dvh - var(--bar-height));
   overflow: auto;
-  background: var(--rail);
+  background: var(--surface);
   border-right: 1px solid var(--line);
 }
 .rail {
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  padding: var(--gutter) var(--space-2) var(--space-4);
+  padding: var(--space-6) var(--space-3);
 }
 .rail-heading {
   margin: 0 0 var(--space-4) var(--space-2);
   justify-content: space-between;
 }
 .rail a,
-.mobile-bar a {
+.scope-bar a {
   color: inherit;
   text-decoration: none;
 }
-.shell .brand {
-  color: var(--ink);
-}
 .rail nav {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-6);
 }
-.rail nav a,
-.rail footer > .ui-button {
+.rail nav [role="group"] {
+  display: grid;
+  gap: 2px;
+}
+.rail-label {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1.5;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  margin: 0 var(--space-3) var(--space-1);
+}
+.rail nav a {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  background: transparent;
-  border: 0;
+  gap: var(--space-3);
+  padding-inline: var(--space-3);
+  min-height: max(38px, var(--control));
   border-radius: var(--radius);
-  color: var(--ink);
-  padding: 0 var(--space-3);
-  min-height: max(37px, var(--control));
-  font-weight: 450;
   font-size: 0.91rem;
-  gap: 10px;
-  cursor: pointer;
+  font-weight: 500;
+  transition: background-color var(--speed);
 }
-.rail nav a:hover,
-.rail footer > .ui-button:hover {
-  background: var(--hover);
-}
-.rail nav [aria-current] {
-  background: var(--selected);
-  font-weight: 650;
-}
-.rail nav svg,
-.rail footer svg {
+.rail nav svg {
+  flex: none;
   width: 18px;
   height: 18px;
+  color: var(--muted);
 }
-.rail footer {
-  margin-top: auto;
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-2);
+.rail nav a:hover {
+  background: var(--paper);
 }
-.rail footer > .ui-button {
-  width: 100%;
+.rail nav [aria-current] {
+  background: var(--hover);
+  color: var(--action);
+  font-weight: 650;
+}
+.rail nav :is(a:hover, [aria-current]) svg {
+  color: var(--action);
 }
 .facts .secret {
   padding: 0;
@@ -122,7 +122,7 @@
   background: none;
   gap: var(--space-2);
 }
-.mobile-bar,
+.scope-toggle,
 .drawer {
   display: none;
 }
@@ -142,9 +142,6 @@
 .shell .square {
   width: var(--control);
   padding: 0;
-}
-.shell .primary {
-  min-height: 44px;
 }
 .shell .quiet,
 .grid-frame .square {
@@ -200,7 +197,7 @@
   }
   .drawer[open] {
     display: block;
-    background: var(--rail);
+    background: var(--surface);
     padding: 0;
     margin: 0;
     border-radius: 0;
@@ -215,29 +212,18 @@
     padding-top: var(--space-3);
   }
   .rail-heading {
-    margin-bottom: var(--space-4);
+    margin-bottom: var(--space-3);
   }
-  .mobile-bar {
-    display: flex;
-    background: var(--rail);
-    padding: 8px 16px;
-    font-weight: 650;
+  .rail nav {
+    gap: var(--space-4);
   }
-  .mobile-bar a {
-    margin-left: auto;
-  }
-  .mobile-bar .brand {
-    font-size: 0;
-    gap: 0;
+  .scope-toggle {
+    display: block;
   }
 }
 @media (max-width: 700px) {
   .page-header {
     gap: var(--space-2);
-  }
-  .page-header .primary {
-    padding-inline: 12px;
-    font-size: var(--support);
   }
 }
 
@@ -249,78 +235,100 @@
   gap: var(--space-4);
 }
 
-.workspace-picker {
-  position: relative;
-  margin-bottom: var(--space-3);
+/* The header path: account, then the workspace open inside it. */
+.scope-bar {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: var(--floating);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--bar-height);
+  padding-inline: var(--space-4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
-.workspace-picker > .ui-button {
-  text-align: left;
-  width: 100%;
-  padding: 8px 7px;
-  gap: 5px;
-}
-.workspace-picker > .ui-button svg {
+.scope-mark {
   flex: none;
-  width: 16px;
-  height: 16px;
+  display: grid;
 }
-.workspace-picker > .ui-button span,
-.workspace-popover a span,
-.mobile-context {
+.scope-mark img {
+  width: 32px;
+  height: 32px;
+}
+.scope-bar > nav {
+  display: flex;
+  align-items: center;
   min-width: 0;
-  flex: 1;
 }
-.workspace-picker strong,
-.workspace-picker small,
-.mobile-context small {
+.scope-divider {
+  color: var(--border);
+  font-size: 1.25rem;
+  margin-inline: var(--space-1);
+}
+.scope-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.scope-bar .scope-name {
   display: block;
-  text-overflow: ellipsis;
+  max-width: 260px;
+  padding: 6px var(--space-2);
+  border-radius: var(--radius);
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 0.95rem;
 }
-.workspace-picker strong {
-  font-weight: 600;
-  font-size: 0.85rem;
+.scope-name:hover {
+  background: var(--hover);
 }
-.workspace-picker small,
-.switch-label,
-.mobile-context small {
+.scope-picker > .ui-button {
+  flex: none;
   color: var(--muted);
-  font-weight: 500;
-  font-size: 0.755rem;
 }
-.workspace-popover {
+.shell .scope-picker > .square {
+  width: max(28px, var(--control) - 8px);
+}
+.scope-menu {
   position: absolute;
   top: calc(100% + 5px);
-  z-index: var(--floating);
-  width: 100%;
+  left: 0;
+  width: 260px;
+  max-height: calc(100dvh - var(--bar-height) - 16px);
+  overflow: auto;
+  padding: 5px;
   background: var(--surface);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow);
-  padding: 5px;
   border-radius: var(--radius);
-  max-height: calc(100dvh - 150px);
-  overflow: auto;
+  box-shadow: var(--shadow);
 }
 .workspace-options {
   max-height: min(40vh, 320px);
   overflow: auto;
+}
+.workspace-options:not(:last-child) {
   border-bottom: 1px solid var(--line);
   padding-bottom: 4px;
   margin-bottom: 4px;
 }
-.workspace-popover .lookup {
+.workspace-options small {
+  display: block;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.755rem;
+}
+.workspace-options > small {
+  padding: 5px 8px;
+}
+.scope-menu .lookup {
   margin: 6px 0;
   padding-inline: 6px;
 }
-.switch-label,
-.workspace-options > small {
-  display: block;
-  padding: 5px 8px;
-}
-.rail .workspace-popover a,
-.rail-back,
-.account-profile {
+.scope-menu a {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -330,25 +338,35 @@
   font-size: 0.83rem;
   font-weight: 500;
 }
-.rail .rail-back,
-.rail .account-profile {
-  padding-inline: var(--space-3);
-  color: var(--muted);
+.scope-menu a > span {
+  flex: 1;
+  min-width: 0;
 }
-.rail .rail-back {
-  margin-block: -4px 6px;
-}
-.workspace-popover a:is(:hover, [aria-current]),
-.rail-back:hover,
-.account-profile:hover {
+.scope-menu a:is(:hover, [aria-current]) {
   background: var(--hover);
 }
-.workspace-popover svg.lucide {
+.scope-menu svg.lucide {
   width: 16px;
   height: 16px;
 }
-.rail nav a[href$="/providers/connections"] {
-  margin-top: 14px;
+@media (max-width: 520px) {
+  .scope-bar {
+    gap: 0;
+    padding-inline: var(--space-1) var(--space-2);
+  }
+  .scope-mark {
+    display: none;
+  }
+  .scope-divider {
+    margin-inline: 0;
+  }
+  .scope-menu {
+    position: fixed;
+    top: calc(var(--bar-height) + 4px);
+    left: var(--space-2);
+    right: var(--space-2);
+    width: auto;
+  }
 }
 .shell[data-scope="account"] .page-header + p {
   font-size: 0.92rem;
@@ -399,7 +417,4 @@
 }
 .workspace-form .actions {
   margin-top: 4px;
-}
-.workspace-form .actions .primary {
-  min-height: var(--control);
 }

@@ -1,117 +1,201 @@
 "use client";
-import { notifyError } from "@/ui/feedback";
-import { Link, Button } from "@/ui/atoms";
-import { useEffect, useState } from "react";
-import { ArrowRight } from "lucide-react";
-import { useGetBrowserAccounts, useRegisterAccount } from "@/lib/api/generated";
-import { ApiError } from "@/lib/api/request";
-import { ChooseAccount } from "./sign-ins/choose-account";
-import { useSessionChanges } from "./sign-ins/browser-session";
-import { Brand } from "@/ui/molecules/brand";
 
-export function Access() {
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+import dynamic from "next/dynamic";
+import { useEffect, useState, type MouseEvent } from "react";
+import { ArrowRight } from "lucide-react";
+import {
+  type AuthRequestIntent,
+  useStartAuthentication,
+} from "@/lib/api/generated";
+import { invitationId } from "@/lib/account-scope";
+import { Button, Form, Link } from "@/ui/atoms";
+import { notifyError } from "@/ui/feedback";
+import { Brand } from "@/ui/molecules/brand";
+import routing from "./routing.svg";
+import { useSessionChanges } from "./session";
+
+const ClerkAccess = dynamic(() => import("./clerk-access"), {
+  ssr: false,
+});
+
+function FieldSkeleton() {
+  return (
+    <div className="skeleton-field">
+      <span />
+      <span />
+    </div>
+  );
+}
+
+function AuthSkeleton({ register }: Readonly<{ register: boolean }>) {
+  return (
+    <div
+      className="auth-skeleton"
+      role="status"
+      aria-label={register ? "Loading registration" : "Loading sign-in"}
+    >
+      <span className="skeleton-title" />
+      <span />
+      <span className="skeleton-divider" />
+      <FieldSkeleton />
+      <FieldSkeleton />
+      <span />
+      {!register && <span />}
+      <span className="skeleton-link" />
+    </div>
+  );
+}
+
+function handoffMessage(register: boolean) {
+  const params = new URLSearchParams(location.search);
+  const action = register ? "Registration" : "Sign-in";
+  switch (params.get("auth")) {
+    case "cancelled":
+      return action + " was cancelled. You can try again.";
+    case "failed":
+      return action + " could not finish. Please try again.";
+    case "expired":
+      return "Your sign-in expired. Please try again.";
+  }
+  return !register && params.get("registration") === "required"
+    ? "No account found. Choose Create account to get started."
+    : "";
+}
+
+export function Access({ register = false }: Readonly<{ register?: boolean }>) {
+  const [entry, setEntry] = useState<{
+    message: string;
+    clerkKey?: string;
+    invitation?: string;
+  }>();
+  const [opening, setOpening] = useState<AuthRequestIntent>();
   useSessionChanges();
-  const account = useGetBrowserAccounts();
-  const register = useRegisterAccount();
+  const start = useStartAuthentication();
+  const disabled = !entry || !!opening;
+  const invitation = entry?.invitation;
+  const query = invitation ? "?invitation=" + invitation : "";
+  const intent = register ? "register" : "login";
+
   useEffect(() => {
-    if (new URLSearchParams(location.search).get("registration") === "required")
-      setMessage("No account found. Choose Create account to get started.");
-    if (account.data?.active_account) location.replace("/account/workspaces");
-    const e = account.error;
-    if (e && !(e instanceof ApiError && e.status === 401))
-      notifyError("Sign-in is temporarily unavailable.");
-  }, [account.data, account.error]);
-  async function begin() {
-    setBusy(true);
+    // The page server already routes authenticated visitors. Read the public
+    // invitation before enabling either action in this static export.
+    setEntry({
+      message: handoffMessage(register),
+      invitation: invitationId(),
+      clerkKey: document.querySelector<HTMLMetaElement>(
+        'meta[name="clerk-publishable-key"]',
+      )?.content,
+    });
+  }, [register]);
+
+  async function begin(action: AuthRequestIntent) {
+    if (disabled) return;
+    setOpening(action);
     try {
-      const { redirect } = await register.mutateAsync();
-      location.assign(redirect);
+      const { redirect } = await start.mutateAsync({
+        data: { intent: action, invitation },
+      });
+      const url = new URL(redirect);
+      if (url.protocol !== "https:" || url.username || url.password)
+        throw new Error("Invalid sign-in destination");
+      location.assign(url.href);
     } catch {
-      setBusy(false);
-      notifyError("Registration could not start. Please try again.");
+      setOpening(undefined);
+      notifyError(
+        action === "login"
+          ? "Sign-in could not start. Please try again."
+          : "Registration could not start. Please try again.",
+      );
     }
   }
+
+  function createAccount(event: MouseEvent<HTMLAnchorElement>) {
+    // A normal click opens the provider directly. Opening the link in a
+    // separate tab leads to an explicit submit, never a sign-up on GET.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return;
+    event.preventDefault();
+    void begin("register");
+  }
+
+  const createLabel =
+    opening === "register" ? "Opening registration…" : "Create account";
+  const signInLabel = opening === "login" ? "Opening sign-in…" : "Sign in";
   return (
     <main className="access">
-      <section className="poster">
-        <Brand />
-        <div className="art" aria-hidden>
-          <svg viewBox="0 0 480 260" fill="none">
-            <defs>
-              <pattern
-                id="dots"
-                width="15"
-                height="15"
-                patternUnits="userSpaceOnUse"
-              >
-                <circle cx="1" cy="1" r="1" fill="#546577" />
-              </pattern>
-            </defs>
-            <rect width="480" height="260" fill="url(#dots)" />
-            {[45, 130, 215].map((y) => (
-              <g key={y}>
-                <path
-                  d={`M45 ${y} C160 ${y} 130 130 240 130 S320 ${y} 435 ${y}`}
-                  stroke="var(--sky)"
-                  strokeWidth="2"
-                />
-                <circle
-                  cx="45"
-                  cy={y}
-                  r="9"
-                  fill="var(--ink)"
-                  stroke="var(--sky)"
-                  strokeWidth="3"
-                />
-                <circle cx="435" cy={y} r="9" fill="var(--sky)" />
-              </g>
-            ))}
-            <rect
-              x="205"
-              y="95"
-              width="70"
-              height="70"
-              rx="19"
-              fill="var(--sky)"
-              transform="rotate(45 240 130)"
+      <Poster />
+      {(!entry || entry.clerkKey) && (
+        <section className="auth clerk-auth">
+          <AuthSkeleton register={register} />
+          {entry?.clerkKey && (
+            <ClerkAccess
+              publishableKey={entry.clerkKey}
+              register={register}
+              invitation={invitation}
             />
-            <path
-              d="M220 130h40m-14-14 14 14-14 14"
-              stroke="var(--ink)"
-              strokeWidth="5"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </div>
-        <div>
-          <h2>One gateway for your AI providers.</h2>
-          <p>
-            Connect endpoints, choose the models your apps can use and issue a
-            token for each app.
-          </p>
-        </div>
-      </section>
-      <section className="auth">
-        <div>
-          {account.data && !account.data.active_account ? (
-            <ChooseAccount session={account.data} />
-          ) : (
-            <>
-              <h1>Welcome to AI Gateway</h1>
-              <p>Sign in to your account or create one.</p>
-              <p role="alert">{message}</p>
-              <Link variant="primary" href="/auth/login">
-                Sign in <ArrowRight />
-              </Link>
-              <Button type="button" disabled={busy} onClick={begin}>
-                {busy ? "Opening registration…" : "Create account"}
-              </Button>
-            </>
           )}
-        </div>
-      </section>
+        </section>
+      )}
+      {!entry?.clerkKey && (
+        <section className="auth">
+          <Form
+            aria-labelledby="access-title"
+            onSubmit={() => void begin(intent)}
+          >
+            <h1 id="access-title">
+              {register ? "Create your account" : "Sign in to AI Gateway"}
+            </h1>
+            {invitation && (
+              <p>
+                Continue with the invited email address to review your
+                invitation.
+              </p>
+            )}
+            <p role="alert">{entry?.message}</p>
+            <Button type="submit" variant="primary" disabled={disabled}>
+              {register ? createLabel : signInLabel} <ArrowRight aria-hidden />
+            </Button>
+            <p className="auth-switch">
+              {register ? (
+                <>
+                  Already have an account?{" "}
+                  <Link href={"/" + query}>Sign in</Link>
+                </>
+              ) : (
+                <>
+                  New here?{" "}
+                  <Link
+                    href={"/register" + query}
+                    aria-disabled={disabled}
+                    onClick={createAccount}
+                  >
+                    {createLabel}
+                  </Link>
+                </>
+              )}
+            </p>
+          </Form>
+        </section>
+      )}
     </main>
+  );
+}
+
+function Poster() {
+  return (
+    <section className="poster">
+      <link
+        rel="preload"
+        as="image"
+        href={routing.src}
+        media="(width > 900px) and (height > 520px)"
+        fetchPriority="high"
+      />
+      <Brand />
+      <h2>
+        Switch models without <span>changing your app.</span>
+      </h2>
+      <div className="art" aria-hidden />
+    </section>
   );
 }

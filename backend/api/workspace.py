@@ -6,7 +6,14 @@ from itertools import batched
 from typing import TYPE_CHECKING, Annotated, Any, TypedDict, Unpack
 
 import httpx
-from api import accounts, playground, workspace_jobs
+from api import (
+    account_invitations,
+    account_members,
+    accounts,
+    onboarding,
+    playground,
+    workspace_jobs,
+)
 from api.errors import BrowserRoute, error_response
 from api.subscriptions import Subscriptions, routes
 from api.web import mount_pages
@@ -34,10 +41,12 @@ from config.settings import (
     Strict,
 )
 from costs import api as costs_api
+from costs import totals
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, params
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from identity import provider_oauth
+from identity.access import Role
 from identity.auth import Login, auth_routes
 from identity.token_policy import Policy, TokenState
 from inference import evaluation, searxng
@@ -139,6 +148,9 @@ class WorkspaceInfo(Strict):
     managed_accounts: list[str]
     codex: bool
     csrf_token: str
+    role: Role
+    # Whether any request here has ever succeeded. Setup is over once it has.
+    answered: bool
     provider_catalog: list[ProviderChoice]
 
 
@@ -271,7 +283,7 @@ class WorkspaceMutations:
         headers = {"Cache-Control": "no-store"}
         try:
             result = await db.mutate(
-                self.engine, user["owner"], action, name=name, **changes
+                self.engine, user["owner"], action, name=name, user=user, **changes
             )
         except db.WorkspaceMissing:
             raise
@@ -343,7 +355,7 @@ def _install_errors(api: FastAPI) -> None:
 
 
 def workspace_response(
-    data: dict[str, Any], csrf: str, choices: list[ProviderChoice]
+    data: dict[str, Any], user: dict[str, Any], choices: list[ProviderChoice]
 ) -> JSONResponse:
     by_id = {
         item.id: Profile.model_validate(item.profile)
@@ -361,7 +373,8 @@ def workspace_response(
         **data,
         feature_defaults=FEATURE_DEFAULTS,
         searxng_configured=bool(searxng.endpoint()),
-        csrf_token=csrf,
+        csrf_token=user["csrf"],
+        role=user["role"],
         provider_catalog=[
             choice.model_copy(update={"profile": by_id.get(choice.id)})
             for choice in choices
@@ -492,7 +505,8 @@ def _catalog_routes(
     )
     async def config(user: Annotated[dict[str, Any], session]) -> JSONResponse:
         data = await db.mutate(engine, user["owner"], "show", include_profiles=True)
-        return await compute(workspace_response, data, user["csrf"], choices)
+        data["answered"] = await totals.answered(engine, user["owner"])
+        return await compute(workspace_response, data, user, choices)
 
 
 def _alias_routes(
@@ -878,15 +892,18 @@ def workspace_app(
     clients = provider_oauth.Clients()
     entries, choices = catalog(google=clients.google_enabled)
     connections = WorkspaceConnections(engine, entries, choices, pools)
-    account, require = auth_routes(api, engine, login, transport)
+    account, require, person = auth_routes(api, engine, login, transport)
     account_session = Depends(account)
     session = Depends(require)
 
     _install_errors(api)
     accounts.install(api, account_session, engine, subscriptions, cache)
+    onboarding.install(api, Depends(person), engine)
+    account_members.install(api, Depends(person), engine)
+    account_invitations.install(api, Depends(person), engine)
     cache_api.install(api, session, account_session, engine, cache, require)
     registry_api.install(api, engine, account_session, session, choices)
-    mount_pages(api, account, require)
+    mount_pages(api, account, require, login)
     monitoring.install(api, session, account_session, engine, pools)
     costs_api.install(api, session, account_session, engine)
     workspace_jobs.install(api, session, engine, router, require)

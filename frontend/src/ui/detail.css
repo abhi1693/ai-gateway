@@ -367,10 +367,6 @@
 .provider-fields .provider-limit input {
   text-align: right;
 }
-.provider-editor .actions .button,
-.provider-editor .actions button {
-  min-height: 40px;
-}
 
 .provider-editor .field input,
 .provider-permissions .combo-input {

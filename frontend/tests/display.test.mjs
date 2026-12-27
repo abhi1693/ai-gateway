@@ -156,8 +156,8 @@ test("connection labels and kinds agree for each credential type", () => {
 });
 
 test("model catalog paths distinguish account and workspace scopes", () => {
-  assert.equal(page({}, "models"), "/account/models");
-  assert.equal(page({}, "models", "id"), "/account/models/id");
+  assert.equal(page({}, "models"), "/models");
+  assert.equal(page({}, "models", "id"), "/models/id");
   assert.equal(page({ workspace: {} }, "models", "id"), "/models/catalog/id");
   assert.equal(page({ workspace: {} }, "providers", "id"), "/providers/id");
 });

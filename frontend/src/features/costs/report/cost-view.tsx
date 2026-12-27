@@ -59,7 +59,14 @@ export function CostView({
           selected={section}
           onChange={(key) => update({}, key)}
         />
-        {reporting && <Toolbar ctx={ctx} f={f} update={update} />}
+        {reporting && (
+          <Toolbar
+            ctx={ctx}
+            f={f}
+            update={update}
+            retained={data?.retained_workspaces}
+          />
+        )}
       </div>
       {reporting && (
         <>
