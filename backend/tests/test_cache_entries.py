@@ -8,6 +8,7 @@ from test_account import SCOPE, account, create
 from test_cache_admin import CONNECTIONS, DRAFT
 from test_playground import CHATS, SEND, respond, signed_in, submission
 from test_response_cache import STATUS, enable_workspace
+from test_workspace import IdP
 
 LOCAL = CONNECTIONS + "/local"
 ENTRIES = LOCAL + "/entries"
@@ -23,7 +24,11 @@ def test_cached_playground_answers_are_private_between_managers(storage, direct)
     from test_account_members import join, shared, workspaces
     from test_playground import configure_playground
 
-    with signed_in(storage) as (owner, _), signed_in(storage, "bob") as (admin, _):
+    idp = IdP()
+    with (
+        signed_in(storage, idp=idp) as (owner, _),
+        signed_in(storage, "bob", idp=idp) as (admin, _),
+    ):
         org = shared(owner)
         join(owner, admin, org, "admin")
         owner.headers[SCOPE] = workspaces(owner, org)[0]["id"]
@@ -196,15 +201,9 @@ async def test_cache_entries_response_replacement_and_clear_during_view(
         assert client.get(ENTRIES).json()["total"] == 0
 
 
-async def test_cache_entries_owner_session_required_even_with_token(
-    storage, monkeypatch
-):
-    import test_playground
-    from test_workspace import IdP
-
+async def test_cache_entries_owner_session_required_even_with_token(storage):
     idp = IdP()
-    monkeypatch.setattr(test_playground, "IdP", lambda: idp)
-    with signed_in(storage) as (client, _):
+    with signed_in(storage, idp=idp) as (client, _):
         token = client.post(
             "/api/workspace/tokens",
             json={"name": "Viewer", "policy": {"models": ["m"]}},

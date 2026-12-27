@@ -77,8 +77,9 @@ ALICE = db.identity(ISSUER, "alice")
 
 
 @contextmanager
-def signed_in(storage, user="alice", handler=respond):
-    idp = IdP()
+def signed_in(storage, user="alice", handler=respond, *, idp=None):
+    if idp is None:
+        idp = IdP()
     cfg = Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
     router = Router(storage, transport=httpx.MockTransport(handler))
     api = workspace_app(storage, cfg, httpx.MockTransport(idp), router=router)
