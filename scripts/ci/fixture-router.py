@@ -69,7 +69,7 @@ async def seed():
             s.add(
                 database.ApiToken(
                     owner=row.id,
-                    issued_to=who,
+                    issued_to=organization.id,
                     label="fixture",
                     project=project,
                     digest=database.digest(token),

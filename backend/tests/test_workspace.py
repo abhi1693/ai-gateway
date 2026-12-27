@@ -819,10 +819,10 @@ def test_http_without_server_certificate(storage):
 async def test_matching_unregistered_identity_still_requires_registration(storage):
     from starlette.websockets import WebSocketDisconnect
 
-    identity = db.identity(ISSUER, "unregistered")
     async with AsyncSession(storage) as session, session.begin():
         row = await session.get(db.Workspace, "local")
-        await own(session, row, identity)
+        await own(session, row, db.identity(ISSUER, "unregistered"))
+        identity = row.identity
         session.add(
             db.ApiToken(
                 owner=row.id,

@@ -110,7 +110,7 @@ async def test_account_browser(storage, monkeypatch):
                     id=f"{i + 1:032x}",
                     digest=db.digest(name),
                     label=name,
-                    issued_to=who,
+                    issued_to=owner.identity,
                     project="_personal",
                     created=int(now) - 3000,
                     policy={"paused": i == 1},
