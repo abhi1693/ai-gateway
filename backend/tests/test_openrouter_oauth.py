@@ -11,7 +11,7 @@ import pytest
 from api.workspace import workspace_app
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from identity.provider_oauth import AuthorizationAttempts
+from identity.provider_oauth import AuthorizationAttempts, openrouter_denial_path
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
 from test_workspace import ISSUER, ORIGIN, IdP, Login
@@ -295,8 +295,13 @@ def test_openrouter_invalid_issued_key_does_not_replace_credentials(storage):
 
 @pytest.mark.parametrize("organization", ["../other", "//example.org", "a" * 33])
 def test_denial_rejects_invalid_organization_destinations(organization):
-    from identity.provider_oauth import openrouter_denial_path
-
     with pytest.raises(HTTPException) as error:
         openrouter_denial_path(organization)
     assert error.value.status_code == 400
+
+
+def test_denial_preserves_leading_zeros_in_public_id():
+    organization = "0" * 31 + "a"
+    assert openrouter_denial_path(organization) == (
+        f"/o/{organization}/workspaces?oauth=openrouter_failed"
+    )

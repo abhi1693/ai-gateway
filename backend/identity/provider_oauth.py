@@ -735,7 +735,9 @@ def openrouter_denial_path(organization: str) -> str:
     """Only a public organization ID can form the denial return path."""
     if not re.fullmatch(r"[a-f0-9]{32}", organization):
         raise HTTPException(400, "Invalid organization ID")
-    return f"/o/{organization}/workspaces?oauth=openrouter_failed"
+    # Serialize the 128-bit value at its original width, including leading zeros.
+    public_id = int(organization, 16)
+    return f"/o/{public_id:032x}/workspaces?oauth=openrouter_failed"
 
 
 def _openrouter_routes(
