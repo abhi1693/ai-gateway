@@ -6,8 +6,9 @@ const checkPageSpacing = require("./page-spacing.cjs");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 
-async function run({ origin, workspace, cookies, job }) {
-  const base = origin + "/w/" + workspace;
+async function run({ origin, organization, workspace, cookies, job }) {
+  const orgPath = "/o/" + organization;
+  const base = origin + orgPath + "/w/" + workspace;
   const browser = await chromium.launch({
     headless: true,
     channel: "chrome",

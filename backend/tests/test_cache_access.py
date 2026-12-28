@@ -172,7 +172,7 @@ def test_inspection_rejects_answer_from_another_trace():
         inspection.answer_text("index", saved, "signer", "other")
 
 
-@pytest.mark.parametrize("change", ["before", "during"])
+@pytest.mark.parametrize("change", ["before", "during", "member"])
 async def test_inspection_rechecks_identity_after_decoding(storage, change):
     with signed_in(storage) as (client, token):
         enable_workspace(client)
@@ -184,10 +184,12 @@ async def test_inspection_rechecks_identity_after_decoding(storage, change):
                 select(db.ApiToken.issued_to).where(db.ApiToken.id == token["token_id"])
             )
         owner = client.headers[SCOPE]
-        sessions = iter(["other"] if change == "before" else [identity, "other"])
+        original = {"identity": identity, "member": identity, "owner": owner}
+        changed = {**original, "member" if change == "member" else "identity": "other"}
+        sessions = iter([changed] if change == "before" else [original, changed])
 
         async def require(request: Request):
-            return {"identity": next(sessions), "owner": owner}
+            return next(sessions)
 
         api = FastAPI()
         inspection.install(

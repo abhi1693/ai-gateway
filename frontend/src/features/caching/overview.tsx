@@ -1,3 +1,4 @@
+import { organizationHref } from "@/lib/navigation";
 import {
   ChevronRight,
   Database,
@@ -7,7 +8,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import type { WorkspaceCaching } from "@/lib/api/generated";
 import { Badge, Link } from "@/ui/atoms";
 import { DetailSection } from "@/ui/organisms/detail";
@@ -35,6 +36,7 @@ export function Overview({
   ctx: Context;
   config: WorkspaceCaching;
 }>) {
+  const editable = canManage(ctx.data.role);
   const current = workspace(config);
   const exact = current.mode === "exact";
   const size = config.connections.reduce((n, c) => n + (c.usage.size ?? 0), 0);
@@ -44,10 +46,12 @@ export function Overview({
         title="Workspace defaults"
         icon={SlidersHorizontal}
         action={
-          <Link variant="secondary" href="/caching/defaults">
-            <Pencil />
-            Edit defaults
-          </Link>
+          editable && (
+            <Link variant="secondary" href="/caching/defaults/edit">
+              <Pencil />
+              Edit defaults
+            </Link>
+          )
         }
       >
         <div className="cache-stats">
@@ -83,7 +87,7 @@ export function Overview({
             <ShieldCheck />
             Responses stay isolated by workspace and API token.
           </small>
-          <Link href="/account/caching">
+          <Link href={organizationHref("/caching")}>
             Account defaults <ChevronRight />
           </Link>
         </div>
@@ -116,30 +120,32 @@ export function Overview({
               <strong>{(c.usage.entries ?? 0).toLocaleString("en-US")}</strong>
               <small>Entries</small>
             </div>
-            <div className="actions">
-              <Link
-                href={cacheHref(c.id)}
-                aria-label={"Manage " + c.name}
-                variant="secondary"
-              >
-                <Settings2 />
-                Manage
-              </Link>
-              <MakeDefault ctx={ctx} row={c} config={config} />
-              <ClearCache
-                ctx={ctx}
-                row={c}
-                revision={config.revision}
-                compact
-              />
-              <DeleteCache ctx={ctx} row={c} config={config} />
-            </div>
+            {editable && (
+              <div className="actions">
+                <Link
+                  href={cacheHref(c.id)}
+                  aria-label={"Manage " + c.name}
+                  variant="secondary"
+                >
+                  <Settings2 />
+                  Manage
+                </Link>
+                <MakeDefault ctx={ctx} row={c} config={config} />
+                <ClearCache
+                  ctx={ctx}
+                  row={c}
+                  revision={config.revision}
+                  compact
+                />
+                <DeleteCache ctx={ctx} row={c} config={config} />
+              </div>
+            )}
           </div>
         ))}
         {config.connections.length > 1 && (
           <div className="detail-foot">
             <small>Restarting this router clears stored responses.</small>
-            <ClearCache ctx={ctx} revision={config.revision} />
+            {editable && <ClearCache ctx={ctx} revision={config.revision} />}
           </div>
         )}
       </DetailSection>

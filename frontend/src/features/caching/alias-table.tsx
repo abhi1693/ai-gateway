@@ -1,5 +1,5 @@
 import { Pencil, Route } from "lucide-react";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import type { WorkspaceCaching } from "@/lib/api/generated";
 import { Badge, Link } from "@/ui/atoms";
 import { DetailSection } from "@/ui/organisms/detail";
@@ -20,6 +20,7 @@ export function AliasTable({
   ctx: Context;
   config: WorkspaceCaching;
 }>) {
+  const editable = canManage(ctx.data.role);
   const aliases = ctx.data.aliases;
   const rows = Object.entries(aliases).map(([name, alias]) => ({
     name,
@@ -42,7 +43,7 @@ export function AliasTable({
               " · " + (rows.length - uniform.length) + " mixed"}
           </span>
         ) : (
-          <Link href="/aliases/add">Add alias</Link>
+          editable && <Link href="/aliases/add">Add alias</Link>
         )
       }
     >
@@ -58,7 +59,11 @@ export function AliasTable({
             value: (r) => r.name,
             render: (r) => (
               <>
-                <Link href={aliasHref(r.name)}>{r.name}</Link>
+                <Link
+                  href={editable ? aliasHref(r.name) : "/aliases/" + r.name}
+                >
+                  {r.name}
+                </Link>
                 {r.alias.enabled === false ? (
                   <small>Disabled</small>
                 ) : (
@@ -95,28 +100,32 @@ export function AliasTable({
                 </Badge>
               ),
           },
-          {
-            label: "Actions",
-            rowAction: true,
-            render: (r) => (
-              <div className="actions">
-                <Link
-                  aria-label={"Edit caching for " + r.name}
-                  href={aliasHref(r.name)}
-                  variant="quiet"
-                >
-                  <Pencil />
-                  Edit
-                </Link>
-                <ClearCache
-                  ctx={ctx}
-                  alias={r.name}
-                  revision={config.revision}
-                  compact
-                />
-              </div>
-            ),
-          },
+          ...(editable
+            ? [
+                {
+                  label: "Actions",
+                  rowAction: true,
+                  render: (r: (typeof rows)[number]) => (
+                    <div className="actions">
+                      <Link
+                        aria-label={"Edit caching for " + r.name}
+                        href={aliasHref(r.name)}
+                        variant="quiet"
+                      >
+                        <Pencil />
+                        Edit
+                      </Link>
+                      <ClearCache
+                        ctx={ctx}
+                        alias={r.name}
+                        revision={config.revision}
+                        compact
+                      />
+                    </div>
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
     </DetailSection>

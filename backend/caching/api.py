@@ -13,6 +13,7 @@ from pydantic import Field
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import audit
 from storage import database as db
 
 from . import inspection
@@ -123,9 +124,7 @@ class _CacheAdmin:
         async with AsyncSession(self.engine) as s, s.begin():
             await db.lock_account(s, who)
             await s.exec(
-                insert(db.AccountProfile)
-                .values(identity=who, label=None)
-                .on_conflict_do_nothing()
+                insert(db.AccountProfile).values(identity=who).on_conflict_do_nothing()
             )
             row = await s.get(db.AccountProfile, who, with_for_update=True)
             if row is None:
@@ -134,6 +133,8 @@ class _CacheAdmin:
             if Defaults.model_validate(row.cache_config) == body.defaults:
                 return CacheRevision(revision=row.cache_revision)
             update(row, body.defaults)
+            actor = await audit.writer(s, who, user["member"])
+            audit.record(s, actor, "cache_defaults_updated", user["account"], "Account")
             owners = (await s.exec(db.owned_workspaces(who))).all()
         for owner in owners:
             await self.cache.purge(owner)
@@ -215,6 +216,7 @@ class _CacheAdmin:
             cfg.connection_id = body.connection_id
             cfg.defaults = body.defaults
             update(row, cfg)
+            await audit.workspace(s, user, "cache_defaults_updated", row.id, row.name)
         if changed:
             await self.cache.purge(user["owner"])
         return CacheRevision(revision=body.revision + 1)
@@ -232,8 +234,9 @@ class _CacheAdmin:
         return connection
 
     async def save(
-        self, owner: str, body: SaveConnection, cid: str | None = None
+        self, user: dict[str, Any], body: SaveConnection, cid: str | None = None
     ) -> ConnectionID:
+        owner = user["owner"]
         self.validate(body)
         async with AsyncSession(self.engine) as s, s.begin():
             row = await db.require_workspace(s, owner, lock=True)
@@ -265,6 +268,7 @@ class _CacheAdmin:
                 cfg.default_epoch += 1
                 cfg.connection_id = cid
             update(row, cfg)
+            await audit.workspace(s, user, "cache_saved", cid, conn.name)
         store = self.cache.stores[conn.driver]
         if isinstance(store, MemoryStore):
             store.resize(self.cache.limits(owner, cid, conn))
@@ -280,7 +284,7 @@ class _CacheAdmin:
         async with AsyncSession(self.engine) as s, s.begin():
             row = await db.require_workspace(s, user["owner"], lock=True)
             cfg = saved(row, revision)
-            self.require_connection(cfg, cid)
+            removed = self.require_connection(cfg, cid)
             if references(row, cid):
                 raise HTTPException(
                     409,
@@ -313,6 +317,7 @@ class _CacheAdmin:
             else:
                 del cfg.connections[cid]
             update(row, cfg)
+            await audit.workspace(s, user, "cache_removed", cid, removed.name)
         await self.cache.purge(user["owner"], "connection", cid)
 
 
@@ -409,7 +414,7 @@ def install(
     async def create(
         body: SaveConnection, user: Annotated[dict[str, Any], session]
     ) -> ConnectionID:
-        return await admin.save(user["owner"], body)
+        return await admin.save(user, body)
 
     @api.put(
         CONNECTIONS + "/{cid}",
@@ -427,7 +432,7 @@ def install(
     async def edit(
         cid: CacheID, body: SaveConnection, user: Annotated[dict[str, Any], session]
     ) -> ConnectionID:
-        return await admin.save(user["owner"], body, cid)
+        return await admin.save(user, body, cid)
 
     @api.delete(
         CONNECTIONS + "/{cid}",

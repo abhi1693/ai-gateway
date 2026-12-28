@@ -1,0 +1,17 @@
+{
+  "name": "gateway-local-auth",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@better-auth/infra": "0.4.36",
+    "@better-auth/oauth-provider": "1.7.32",
+    "better-auth": "1.7.32"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

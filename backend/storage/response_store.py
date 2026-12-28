@@ -217,8 +217,6 @@ def expand_input(
     *,
     require_input: bool,
 ) -> int:
-    if isinstance(saved, dict):
-        raise HTTPException(404, "response_inputs_not_stored")
     if not isinstance(saved, (list, tuple)) or len(saved) != 2:
         raise HTTPException(503, "response_unavailable")
     previous, inputs = saved
@@ -286,11 +284,6 @@ def read_response(data: bytes, params: QueryParams | None) -> bytes:
         saved = json.loads(data)
     except (ValueError, RecursionError):
         raise HTTPException(503, "response_unavailable") from None
-    # Earlier response records contain only the provider envelope.
-    if isinstance(saved, dict):
-        if params is not None:
-            raise HTTPException(404, "response_inputs_not_stored")
-        return data
     if not isinstance(saved, list) or len(saved) != 2:
         raise HTTPException(503, "response_unavailable")
     body, items = saved

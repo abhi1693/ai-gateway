@@ -1,5 +1,6 @@
 "use client";
 
+import { inSetup, connectionDestination } from "../workspace/setup-path";
 import { fieldText } from "@/lib/field-value";
 import { withoutTrailingSlashes } from "./endpoint";
 import {
@@ -7,7 +8,7 @@ import {
   readCircuit,
 } from "@/features/providers/circuit-settings";
 import { useState, useRef } from "react";
-import { Plug } from "lucide-react";
+
 import {
   useCreateProvider,
   type ProviderChoice,
@@ -16,7 +17,7 @@ import {
 import { visit } from "@/lib/navigation";
 import { Form, Button, Input, Link } from "@/ui/atoms";
 import { Checkbox, Field } from "@/ui/molecules/fields";
-import { DetailSection } from "@/ui/organisms/detail";
+import { ConnectionFields } from "./connection-fields";
 import { readFeatures } from "@/features/features/flags";
 import type { Context } from "@/features/workspace/context";
 import { groupHref } from "./directory";
@@ -76,7 +77,9 @@ export function ProviderForm({
       base_url: provider.local ? endpoint.trim() : undefined,
       method: key || retained || !keyless ? "api_key" : "keyless",
       api_key: key || undefined,
-      concurrency: Number(fields.get("limit")),
+      concurrency: fields.has("limit")
+        ? Number(fields.get("limit"))
+        : undefined,
     };
   }
   function credentialHint() {
@@ -102,7 +105,8 @@ export function ProviderForm({
         const preferences = {
           circuit_breaker: readCircuit(fields),
           defaults: permissions ? readFeatures(fields) : undefined,
-          video_generation: video ? fields.has("video_generation") : undefined,
+          video_generation:
+            video && !inSetup() ? fields.has("video_generation") : undefined,
         };
         if (editing) {
           void update(editing, {
@@ -123,52 +127,59 @@ export function ProviderForm({
             create.reset();
           }
           form.reset();
-          visit("/providers/connections/provider-" + name);
+          visit(
+            connectionDestination("/providers/connections/provider-" + name),
+          );
         }, "Provider connected.");
       }}
     >
-      <div className={permissions ? "detail-layout" : "detail-stack"}>
-        <DetailSection title="Connection" icon={Plug}>
-          <div className="provider-fields">
-            <AccountName
-              data={data}
-              name={name}
-              editing={editing}
-              onChange={setName}
-              disabled={disabled}
-            />
-            <Field
-              className="wide"
-              label="API base URL"
-              hint={
-                provider.local
-                  ? "Use the API root, including /v1 if required. Private hosts must be approved."
-                  : "Set by the provider catalog."
-              }
-            >
-              {(props) => (
-                <Input
-                  {...props}
-                  type="url"
-                  required={!!provider.local}
-                  readOnly={!provider.local}
-                  name="base_url"
-                  value={endpoint}
-                  onChange={
-                    provider.local
-                      ? (e) => setEndpoint(e.target.value)
-                      : undefined
-                  }
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={2048}
-                  disabled={disabled}
-                  placeholder={
-                    provider.base_url || "https://inference.example.com/v1"
-                  }
-                />
-              )}
-            </Field>
+      <ConnectionFields
+        name={
+          <AccountName
+            data={data}
+            name={name}
+            editing={editing}
+            onChange={setName}
+            disabled={disabled}
+          />
+        }
+        local={provider.local}
+        endpoint={
+          <Field
+            className="wide"
+            label="API base URL"
+            hint={
+              provider.local
+                ? "Use the API root, including /v1 if required. Private hosts must be approved."
+                : "Set by the provider catalog."
+            }
+          >
+            {(props) => (
+              <Input
+                {...props}
+                type="url"
+                required={!!provider.local}
+                readOnly={!provider.local}
+                name="base_url"
+                value={endpoint}
+                onChange={
+                  provider.local
+                    ? (e) => setEndpoint(e.target.value)
+                    : undefined
+                }
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={2048}
+                disabled={disabled}
+                placeholder={
+                  provider.base_url || "https://inference.example.com/v1"
+                }
+              />
+            )}
+          </Field>
+        }
+        credentials={
+          <>
             {acceptsKey && (
               <Field
                 className="wide"
@@ -205,6 +216,10 @@ export function ProviderForm({
                 Remove saved API key
               </Checkbox>
             )}
+          </>
+        }
+        options={
+          <>
             <Field className="wide provider-limit" label="Concurrent requests">
               {(props) => (
                 <Input
@@ -226,7 +241,9 @@ export function ProviderForm({
                 disabled={disabled}
               />
             )}
-          </div>
+          </>
+        }
+        check={
           <ConnectionCheck
             state={test}
             disabled={busy}
@@ -236,23 +253,31 @@ export function ProviderForm({
                 void test.check(credentials(new FormData(form)));
             }}
           />
-        </DetailSection>
-        {permissions && (
-          <ProviderPermissions
-            data={data}
-            account={editing}
+        }
+        permissions={
+          permissions && (
+            <ProviderPermissions
+              data={data}
+              account={editing}
+              disabled={disabled}
+            />
+          )
+        }
+        circuit={
+          <CircuitSettings
+            current={
+              editing ? data.features[editing]?.circuit_breaker : undefined
+            }
             disabled={disabled}
           />
-        )}
-      </div>
-      <CircuitSettings
-        current={editing ? data.features[editing]?.circuit_breaker : undefined}
-        disabled={disabled}
+        }
       />
       <div className="actions">
-        <Link href={target} variant="secondary">
-          Cancel
-        </Link>
+        {!inSetup() && (
+          <Link href={target} variant="secondary">
+            Cancel
+          </Link>
+        )}
         <Button type="submit" variant="primary" disabled={disabled}>
           {editing ? "Save changes" : "Connect " + provider.name}
         </Button>

@@ -435,8 +435,13 @@ class Router:
             scope["job_queue"] = self.jobs
             parent = scope.get("parent_execution")
             claim = parent.meter.claim if parent else scope.get("job_claim")
+            author = scope.get("playground_author")
             scope["new_meter"] = lambda: Meter(
-                self.engine, token, row.revision, claim=claim
+                self.engine,
+                token,
+                row.revision,
+                claim=claim,
+                playground_author=author,
             )
             scope["token_meter"] = scope["new_meter"]()
             current = await self.application(token, row)

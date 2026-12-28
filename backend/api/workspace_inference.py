@@ -87,6 +87,9 @@ class WorkspaceInference:
             )
 
         async def dispatch(scope: Scope, receive: Receive, send: Send) -> None:
+            if revision is None:
+                # Polling or cancelling a private Playground response.
+                scope["playground_author"] = self.user["member"]
             if playground_search:
                 scope["playground_search"] = True
             if restart:

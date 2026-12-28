@@ -6,7 +6,7 @@ import {
   ShieldCheck,
   Zap,
 } from "lucide-react";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import {
   saveAccountCaching,
   saveWorkspaceCaching,
@@ -14,7 +14,7 @@ import {
   type Defaults,
   type WorkspaceCaching,
 } from "@/lib/api/generated";
-import { visit } from "@/lib/navigation";
+import { organizationHref, visit } from "@/lib/navigation";
 import { Button, Form, Link } from "@/ui/atoms";
 import { DetailList, DetailSection } from "@/ui/organisms/detail";
 import { ConnectionSelect } from "./connection-select";
@@ -36,11 +36,12 @@ export function DefaultsForm({
   ctx,
   config,
 }: Readonly<{
-  ctx: Pick<Context, "run" | "busy" | "options">;
+  ctx: Pick<Context, "run" | "busy" | "options" | "account">;
   config: AccountCaching | WorkspaceCaching;
 }>) {
   const [revision, setRevision] = useState(config.revision);
   const [draft, setDraft] = useState(config.defaults);
+  const editable = canManage(ctx.account.account.role);
   const workspace = "connections" in config ? config : null;
   const [id, setId] = useState(workspace?.connection_id ?? "local");
   const operator = gateway(config.gateway);
@@ -80,7 +81,7 @@ export function DefaultsForm({
       : "Only aliases explicitly switched on can participate.";
   }
   function save() {
-    if (ctx.busy || !valid) return;
+    if (!editable || ctx.busy || !valid) return;
     void ctx
       .run(
         async () => {
@@ -115,66 +116,72 @@ export function DefaultsForm({
   const choices = { inherit: "Inherit", ...policies };
   return (
     <Form className="cache-view detail-layout" onSubmit={save}>
-      <div className="detail-stack">
-        <DetailSection title="Response caching" icon={Layers}>
-          <div className="detail-stack">
+      {editable && (
+        <div className="detail-stack">
+          <DetailSection title="Response caching" icon={Layers}>
+            <div className="detail-stack">
+              <PolicyChoice
+                label="Response caching"
+                caption="Enable for"
+                choices={choices}
+                value={draft.response ?? "inherit"}
+                change={(response) => update({ response })}
+                hint={hint("response")}
+              />
+              <ReuseMode
+                value={draft.mode}
+                inherited={parent.mode}
+                change={(mode) => update({ mode })}
+              />
+              <div className="cache-pair">
+                {workspace && (
+                  <ConnectionSelect
+                    config={workspace}
+                    value={id}
+                    change={setId}
+                  />
+                )}
+                {(exact || !valid) && (
+                  <Lifetime
+                    value={draft.ttl_seconds}
+                    inherited={parent.ttl}
+                    change={(ttl_seconds) => update({ ttl_seconds })}
+                  />
+                )}
+              </div>
+            </div>
+          </DetailSection>
+          <DetailSection title="Provider prompt caching" icon={Zap}>
             <PolicyChoice
-              label="Response caching"
+              label="Provider prompt caching"
               caption="Enable for"
               choices={choices}
-              value={draft.response ?? "inherit"}
-              change={(response) => update({ response })}
-              hint={hint("response")}
+              value={draft.prompt ?? "inherit"}
+              change={(prompt) => update({ prompt })}
+              hint={hint("prompt")}
             />
-            <ReuseMode
-              value={draft.mode}
-              inherited={parent.mode}
-              change={(mode) => update({ mode })}
-            />
-            <div className="cache-pair">
-              {workspace && (
-                <ConnectionSelect
-                  config={workspace}
-                  value={id}
-                  change={setId}
-                />
-              )}
-              {(exact || !valid) && (
-                <Lifetime
-                  value={draft.ttl_seconds}
-                  inherited={parent.ttl}
-                  change={(ttl_seconds) => update({ ttl_seconds })}
-                />
-              )}
-            </div>
+            <p className="detail-note">
+              Supported providers can reuse a shared prompt prefix. Each new
+              answer still calls the provider. Paid cache writes require
+              explicit alias permission.
+            </p>
+          </DetailSection>
+          <div className="actions">
+            {workspace && (
+              <Link variant="secondary" href="/caching">
+                Cancel
+              </Link>
+            )}
+            <Button
+              type="submit"
+              disabled={!valid || ctx.busy}
+              variant="primary"
+            >
+              Save defaults
+            </Button>
           </div>
-        </DetailSection>
-        <DetailSection title="Provider prompt caching" icon={Zap}>
-          <PolicyChoice
-            label="Provider prompt caching"
-            caption="Enable for"
-            choices={choices}
-            value={draft.prompt ?? "inherit"}
-            change={(prompt) => update({ prompt })}
-            hint={hint("prompt")}
-          />
-          <p className="detail-note">
-            Supported providers can reuse a shared prompt prefix. Each new
-            answer still calls the provider. Paid cache writes require explicit
-            alias permission.
-          </p>
-        </DetailSection>
-        <div className="actions">
-          {workspace && (
-            <Link variant="secondary" href="/caching">
-              Cancel
-            </Link>
-          )}
-          <Button type="submit" disabled={!valid || ctx.busy} variant="primary">
-            Save defaults
-          </Button>
         </div>
-      </div>
+      )}
       <div className="detail-stack">
         <DetailSection
           title={
@@ -202,7 +209,7 @@ export function DefaultsForm({
           />
           <div className="detail-foot">
             {workspace ? (
-              <Link href="/account/caching">
+              <Link href={organizationHref("/caching")}>
                 Account defaults <ChevronRight />
               </Link>
             ) : (

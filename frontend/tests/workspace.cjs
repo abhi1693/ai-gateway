@@ -1,3 +1,4 @@
+const { personal } = require("./app-data.ts");
 const { aliasReport } = require("./alias-data.ts");
 const { choose: pickOption } = require("./combobox.cjs");
 // Run against the static Next export. All browser requests are answered in memory.
@@ -71,6 +72,8 @@ function connection(provider_id) {
 }
 const empty = {
   owner: "0123456789abcdef0123456789abcdef",
+  role: "owner",
+  answered: true,
   csrf_token: "synthetic",
   revision: 1,
   providers: {},
@@ -99,7 +102,7 @@ const empty = {
   disabled: {},
   tokens: [],
 };
-const prefix = "/w/" + empty.owner;
+const prefix = "/o/" + personal.id + "/w/" + empty.owner;
 function fixture() {
   return {
     ...empty,
@@ -308,15 +311,28 @@ function assertAlias(alias) {
 }
 
 function staticPath(s) {
+  s = s
+    .replace(/^\/o\/[a-f0-9]{32}\/w\/[a-f0-9]{32}\//, "/")
+    .replace(/^\/o\/[a-f0-9]{32}\//, "/account/");
+  s = s.replace(
+    /^(\/(?:account\/)?(?:workspaces|budgets))\/(?:add|[^/]+\/edit)$/,
+    "$1",
+  );
+  if (s === "/o/add" || s === "/o/join")
+    return "account/organizations" + s.slice(2) + ".html";
+  if (s === "/account/edit" || s === "/account/settings")
+    return "account/settings.html";
+  if (s === "/account/members/add") return "account/members.html";
   if (s === "/") return "index.html";
+  if (s === "/register") return "register.html";
   if (s.startsWith("/_next/")) return s.slice(1);
   if (
-    /^\/account\/(workspaces|profile|activity|budgets|caching|logs|providers|models)$/.test(
+    /^\/account\/(workspaces|members|audit|profile|activity|budgets|caching|logs|providers|models)$/.test(
       s,
     )
   )
     return s.slice(1) + ".html";
-  if (s === "/caching/defaults") return "caching/defaults.html";
+  if (s === "/caching/defaults/edit") return "caching/defaults.html";
   if (s === "/providers/connections") return "providers/connections.html";
   const profile =
     /^\/(account\/(?:providers|models)|providers|models\/catalog)\/[\w-]+$/.exec(
@@ -325,7 +341,9 @@ function staticPath(s) {
   if (profile) return profile[1] + "/record.html";
   if (
     [
+      "/onboarding",
       "/overview",
+      "/setup",
       "/logs",
       "/budgets",
       "/jobs",
@@ -467,22 +485,15 @@ async function capture(browser, width, height) {
   const observe = monitoring.fixture(now);
   p.on("pageerror", (e) => errors.push(e.message));
   function sessionResponse(r, s) {
-    if (s === "/api/account" || s === "/auth/accounts")
+    if (s === "/api/account")
       return data
         ? r.fulfill({
             json: {
               csrf_token: data.csrf_token,
-              active_account: "a".repeat(32),
-              accounts: [
-                {
-                  id: "a".repeat(32),
-                  name: "Example",
-                  email: null,
-                  expires: now + 3600,
-                },
-              ],
               name: null,
               email: null,
+              account: personal,
+              accounts: [personal],
               workspaces: [
                 {
                   id: data.owner,
@@ -803,13 +814,14 @@ async function capture(browser, width, height) {
   const link = (name) => p.getByRole("link", { name, exact: true });
   const button = (name) => p.getByRole("button", { name });
   await go("/");
-  await snap("00-access", link("Sign in"));
+  await snap("00-access", button("Sign in"));
   assert.equal(await p.title(), "AI Gateway");
-  await text("Welcome to AI Gateway").waitFor();
+  await text("Sign in to AI Gateway").waitFor();
   await text("AI Gateway").waitFor();
-  data = { ...empty };
+  data = { ...empty, answered: false };
   await go("/overview");
-  await snap("01-empty", text("Connect your first provider"));
+  await snap("01-empty", text("Set up this workspace"));
+  data = { ...empty };
   if (width <= 900) await button("Open menu").click();
   await link("Budgets").click();
   await snap("01-budgets", text("No budgets set."));
@@ -1018,7 +1030,9 @@ async function capture(browser, width, height) {
     assert(
       table.x - sidebar.width <= 24 && width - table.x - table.width <= 24,
     );
-    assert(shots.at(-1).firstRowTop <= 190);
+    // The page itself may use 190px before its first row, below the header.
+    const header = await p.locator(".scope-bar").boundingBox();
+    assert(shots.at(-1).firstRowTop - header.height <= 190);
   }
   const providerFilter = p.getByLabel("Filter by provider");
   const mobileSort = p.getByLabel("Sort results");

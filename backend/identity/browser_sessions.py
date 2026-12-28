@@ -1,15 +1,13 @@
-"""One rotating browser cookie, independent lifetimes for verified OIDC sign-ins."""
+"""One rotating browser cookie for one verified browser sign-in."""
 
 import hmac
+import json
 import secrets
 import time
-from typing import NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict
 
-from config.settings import Strict
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, Request, Response
-from pydantic import Field, field_validator
-from sqlalchemy.dialects.postgresql import insert
-from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
 
@@ -27,97 +25,12 @@ def session_key(request: Request, origin: str) -> str:
     return db.digest(request.cookies.get(cookie(origin, COOKIE), ""))
 
 
-class SignedInAccount(Strict):
-    id: str
-    label: str | None
+class Profile(TypedDict):
+    clerk_session: NotRequired[str]
+    avatar_url: NotRequired[str]
+    identity: str
     name: str | None
     email: str | None
-    expires: int
-
-
-class BrowserAccounts(Strict):
-    accounts: list[SignedInAccount]
-    active_account: str | None
-    csrf_token: str
-
-
-class AccountSelection(Strict):
-    account_id: str = Field(pattern=r"^[a-f0-9]{32}$")
-
-
-class AccountLogin(Strict):
-    create_account: bool = False
-
-
-class AccountLabel(Strict):
-    label: str = Field(max_length=50)
-
-    @field_validator("label")
-    @classmethod
-    def clean(cls, value: str) -> str:
-        if not value.isprintable():
-            raise ValueError("Enter a single-line label")
-        return value.strip()
-
-
-class Profile(TypedDict):
-    identity: str
-    expires: int
-    label: NotRequired[str | None]
-    name: NotRequired[str | None]
-    email: NotRequired[str | None]
-
-
-def available(row: db.Browser) -> dict[str, Profile]:
-    now = int(time.time())
-    return {
-        key: profile
-        for key, profile in row.data.get("accounts", {}).items()
-        if profile["expires"] > now
-    }
-
-
-class SignIns:
-    """Resolve display names only when rendering the account list."""
-
-    def __init__(self, row: db.Browser) -> None:
-        self.profiles = available(row)
-        active = row.data["active"]
-        self.active = active if active in self.profiles else None
-        self.csrf = row.data["csrf"]
-
-    async def choices(self, s: AsyncSession) -> BrowserAccounts:
-        identities = [p["identity"] for p in self.profiles.values()]
-        query = select(db.AccountProfile.identity, db.AccountProfile.label).where(
-            col(db.AccountProfile.identity).in_(identities)
-        )
-        labels = dict((await s.exec(query)).all())
-        # Only browser-local handles leave the server. Legacy labels stay local
-        # to their original sign-in until a name is explicitly saved or reset.
-        return BrowserAccounts(
-            accounts=[
-                SignedInAccount(
-                    id=key,
-                    label=labels.get(profile["identity"], profile.get("label")),
-                    name=profile.get("name"),
-                    email=profile.get("email"),
-                    expires=profile["expires"],
-                )
-                for key, profile in self.profiles.items()
-            ],
-            active_account=self.active,
-            csrf_token=self.csrf,
-        )
-
-
-async def save_label(s: AsyncSession, identity: str, label: str) -> None:
-    stmt = insert(db.AccountProfile).values(identity=identity, label=label or None)
-    await s.exec(
-        stmt.on_conflict_do_update(
-            index_elements=[db.AccountProfile.identity],
-            set_={"label": stmt.excluded.label},
-        )
-    )
 
 
 async def load(
@@ -125,7 +38,6 @@ async def load(
     request: Request,
     origin: str,
     binding: str,
-    policy: str,
     *,
     lock: bool = False,
 ) -> db.Browser:
@@ -133,10 +45,10 @@ async def load(
     if (
         not row
         or row.expires <= time.time()
-        or row.data.get("policy") not in (binding, policy)
+        or row.data.get("policy") != binding
         or row.data.get("origin") != origin
         or not row.data.get("csrf")
-        or not available(row)
+        or not row.data.get("account")
     ):
         raise HTTPException(401, "Sign in required")
     tokens = request.headers.getlist("x-csrf-token")
@@ -148,11 +60,22 @@ async def load(
             raise HTTPException(403, "CSRF check failed")
     elif tokens and not matches:
         # Polling from a previously opened tab cannot read a different
-        # account's summary after another tab switches the shared cookie.
+        # person's data after another tab signs in again.
         raise HTTPException(401, "Sign-in changed")
-    if row.data["policy"] == policy:
-        row.data = {**row.data, "policy": binding}
     return row
+
+
+def userinfo_credentials(row: db.Browser) -> tuple[str, str] | None:
+    sealed = row.data.get("userinfo")
+    if not sealed:
+        return None
+    try:
+        digest, url, token = json.loads(db.cipher().decrypt(sealed.encode()))
+    except (InvalidToken, ValueError):
+        return None
+    if digest != row.digest:
+        return None
+    return url, token
 
 
 async def replace(
@@ -161,32 +84,35 @@ async def replace(
     origin: str,
     binding: str,
     previous: db.Browser | None,
-    profiles: dict[str, Profile],
-    active: str | None,
+    profile: Profile | None,
+    expires: int = 0,
+    *,
+    provider_session: str | None = None,
+    userinfo: tuple[str, str] | None = None,
 ) -> None:
-    """Called under the old session's row lock. Never renew another sign-in."""
+    """Called under the old session's row lock."""
     if previous is not None:
         await s.delete(previous)
     secure = origin.startswith("https://")
     response.headers["Cache-Control"] = "no-store"
-    if not profiles:
+    if profile is None:
         response.delete_cookie(cookie(origin, COOKIE), secure=secure, httponly=True)
         return
-    expires = max(p["expires"] for p in profiles.values())
     sid = secrets.token_urlsafe(32)
-    s.add(
-        db.Browser(
-            digest=db.digest(sid),
-            expires=expires,
-            data={
-                "accounts": profiles,
-                "active": active,
-                "origin": origin,
-                "policy": binding,
-                "csrf": secrets.token_urlsafe(32),
-            },
+    digest = db.digest(sid)
+    data: dict[str, Any] = {
+        "account": profile,
+        "origin": origin,
+        "policy": binding,
+        "csrf": secrets.token_urlsafe(32),
+    }
+    if provider_session:
+        data["provider_session"] = provider_session
+    if userinfo:
+        data["userinfo"] = (
+            db.cipher().encrypt(json.dumps([digest, *userinfo]).encode()).decode()
         )
-    )
+    s.add(db.Browser(digest=digest, expires=expires, data=data))
     response.set_cookie(
         cookie(origin, COOKIE),
         sid,

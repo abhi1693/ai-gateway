@@ -4,8 +4,9 @@ const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 
-async function run({ origin, workspace, cookies }) {
-  const site = origin + "/w/" + workspace;
+async function run({ origin, organization, workspace, cookies }) {
+  const orgPath = "/o/" + organization;
+  const site = origin + orgPath + "/w/" + workspace;
   const browser = await chromium.launch({ headless: true, channel: "chrome" });
   try {
     const ctx = await browser.newContext({

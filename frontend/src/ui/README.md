@@ -20,7 +20,8 @@ in CI.
   controls. `workspace.css` handles the shell and responsive layouts. `table.css` defines the shared account table
   layout. `notifications.css` styles shared toasts.
 - `atoms` exposes typed controls. Supply a variant to Button or Link for primary, secondary, quiet and destructive
-  actions. `molecules` provides IconButton for commands and IconLink for navigation when only an icon is visible. Supply
+  actions. Use `--control` for dashboard action heights. Variants share the same label size and padding.
+  `molecules` provides IconButton for commands and IconLink for navigation when only an icon is visible. Supply
   an accessible label for both. Button defaults to `type="button"`. Use `type="submit"` to submit a form. Form prevents
   navigation and passes the FormData and form element to `onSubmit`. Use Fieldset to group related inputs.
 - `molecules/fields` provides Field, Checkbox, SearchField and copy controls. Use Field for labels, hints and errors.
@@ -37,11 +38,19 @@ in CI.
   cells. Mark only compact action columns with `rowAction` to keep their controls beside the title on narrow screens.
   Use `compact` to hide search and pagination for short lists. Supply a `pager` for server pagination or `pager={null}`
   for fixed-order data such as timelines. Only preformatted content such as Markdown uses TableFrame directly.
+- `/` starts with **Sign in** and a **Create account** link. Keep the headline and routing illustration separate
+  from the single-column form. Small screens show only the brand above the form. Clerk SDK mode uses Gateway controls and
+  links to `/register`. Hosted OIDC opens the provider directly on activation. Both flows
+  use the [configured identity provider](../../../docs/authentication.md) for credentials and challenges.
+- `/onboarding` is a standalone, centered form without the account or workspace shell. People without a membership
+  must name their organization or accept an invitation. The first workspace is created automatically. Keep sign-out available in the form.
 - `organisms` provides page headings, navigation, mobile workspace access and sign-out. `templates` arranges the shell.
-  Use Account or Workspace to supply the data for that page. WorkspaceSwitcher reads the current workspace from the
-  signed-in account and URL. Switching workspaces opens a separate document, drops record IDs and keeps the current
-  section where available. The workspace landing page is `/w/{id}/overview`. The account switcher in the footer changes
-  the browser session for all tabs on the same origin.
+  Use Account or Workspace to supply the data for that page. ScopeBar shows the header path: the organization, then the
+  workspace open inside it. AccountSwitcher always offers creation and joining. Owners and admins also see organization settings. Each tab
+  takes its organization from `/o/{org}` and its optional workspace from the following `/w/{workspace}`. The sidebar groups permitted pages by task within the current
+  level. Switching workspaces opens a separate document, drops record IDs and keeps the current
+  section where available. The workspace landing page is `/o/{org}/w/{workspace}/overview`. The avatar in the top-right corner
+  opens the user menu with identity details, Profile where permitted, and Sign out for all tabs.
 - Use Link, visit and replacePage with local page paths. They preserve the workspace prefix or account reporting scope.
   The generated API client derives the workspace header from this tab’s URL.
 - Playground and job results share the assistant-ui message renderer and media controls. Playground uses the generated

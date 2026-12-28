@@ -1,7 +1,7 @@
 const { test, expect } = require("./screen.cjs");
 const { error } = require("./app-data.ts");
 const retry = "Try again";
-const workspaces = "/account/workspaces";
+
 const mismatched = "Your workspace or session changed. Refresh to continue.";
 const tokens = "/tokens";
 const workspace = "**/api/workspace";
@@ -27,7 +27,7 @@ for (const mismatch of ["session", "workspace", "membership"]) {
       await expect(page.getByText(mismatched)).toBeVisible();
       await expect(
         page.getByRole("link", { name: "Workspaces" }),
-      ).toHaveAttribute("href", workspaces);
+      ).toHaveAttribute("href", app.root + "/workspaces");
       await expect(page.getByRole("navigation")).toHaveCount(0);
       await expect(page).toHaveTitle("Provider accounts · AI Gateway");
       await expect(page.getByText("personal", { exact: true })).toHaveCount(0);
@@ -123,6 +123,13 @@ test("an expired session while saving workspace edits returns to sign-in without
 }) => {
   await app.account("workspaces");
   await app.button("Edit Studio").click();
+  await expect(page).toHaveURL(
+    "https://router.invalid" +
+      app.root +
+      "/workspaces/" +
+      app.data.owner +
+      "/edit",
+  );
   await page
     .getByRole("textbox", { name: "Name", exact: true })
     .fill("Changed workspace");
@@ -141,4 +148,23 @@ test("an expired session while saving workspace edits returns to sign-in without
   ).toBeVisible();
   expect(saved).toMatchObject([{ name: "Changed workspace", version: 1 }]);
   await expect(page.getByText("Workspace updated.")).toHaveCount(0);
+});
+
+test("workspace add supports direct entry and browser history", async ({
+  app,
+  page,
+}) => {
+  await app.account("workspaces/add");
+  const dialog = page.getByRole("dialog", { name: "New workspace" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(
+    "https://router.invalid" + app.root + "/workspaces",
+  );
+  await app.button("New workspace").click();
+  await expect(dialog).toBeVisible();
+  await page.goBack();
+  await expect(dialog).toHaveCount(0);
+  await page.goForward();
+  await expect(dialog).toBeVisible();
 });

@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import audit
 from storage import database as db
 
 from . import budgets
@@ -200,17 +201,79 @@ async def _edit(s: AsyncSession, budget: CostBudget, body: BudgetPolicy) -> None
     budget.revision += 1
 
 
+def _target_label(budget: CostBudget) -> str:
+    # Workspace identity is already carried separately on the event.
+    if budget.scope in ("account", "workspace"):
+        return budget.scope.title()
+    parts = (budget.scope.title(), budget.provider, budget.subject)
+    return " · ".join(p for p in parts if p)
+
+
+def _description(budget: CostBudget) -> str:
+    amount = format(budget.limit_usd.normalize(), "f")
+    unit = budget.period + ("s" if budget.period_count != 1 else "")
+    return (
+        f"{budget.mode} ${amount} every {budget.period_count} {unit}"
+        f" · {budget.token_counting} · {budget.safety_margin_pct}% margin"
+    )
+
+
+def _record_change(
+    s: AsyncSession,
+    member: db.Membership | None,
+    budget: CostBudget,
+    action: audit.Action,
+    previous: str | None,
+) -> None:
+    if member:
+        audit.record(
+            s,
+            member,
+            action,
+            budget.id,
+            _target_label(budget),
+            workspace_id=budget.owner,
+            before=previous,
+            after=None if action == "budget_deleted" else _description(budget),
+        )
+
+
+def _counting(budget: CostBudget, body: BudgetPolicy, *, creating: bool) -> None:
+    # An edit that only changes the limit keeps the current counting policy.
+    if creating or "token_counting" in body.model_fields_set:
+        budget.token_counting = body.token_counting
+    if creating or "safety_margin_pct" in body.model_fields_set:
+        budget.safety_margin_pct = body.safety_margin_pct
+
+
 @overload
 async def save(
-    engine: AsyncEngine, who: str, owner: str | None, body: BudgetPolicy
+    engine: AsyncEngine,
+    who: str,
+    owner: str | None,
+    body: BudgetPolicy,
+    *,
+    actor: str | None = None,
 ) -> BudgetStatus: ...
 @overload
 async def save(
-    engine: AsyncEngine, who: str, owner: str | None, body: BudgetEdit, key: str
+    engine: AsyncEngine,
+    who: str,
+    owner: str | None,
+    body: BudgetEdit,
+    key: str,
+    *,
+    actor: str | None = None,
 ) -> BudgetStatus: ...
 @overload
 async def save(
-    engine: AsyncEngine, who: str, owner: str | None, *, key: str, revision: int
+    engine: AsyncEngine,
+    who: str,
+    owner: str | None,
+    *,
+    key: str,
+    revision: int,
+    actor: str | None = None,
 ) -> None: ...
 async def save(
     engine: AsyncEngine,
@@ -219,10 +282,14 @@ async def save(
     body: BudgetPolicy | None = None,
     key: str | None = None,
     revision: int | None = None,
+    *,
+    actor: str | None = None,
 ) -> BudgetStatus | None:
     try:
         async with AsyncSession(engine) as s, s.begin():
             await _lock_scope(s, who, owner)
+            member = await audit.writer(s, who, actor, budget=True) if actor else None
+            previous = None
             now = int(time.time())
             if key:
                 budget = await _existing(
@@ -232,7 +299,9 @@ async def save(
                     key,
                     body.revision if isinstance(body, BudgetEdit) else revision,
                 )
+                previous = _description(budget)
                 if body is None:
+                    _record_change(s, member, budget, "budget_deleted", previous)
                     await s.delete(budget)
                     return None
                 await _edit(s, budget, body)
@@ -256,10 +325,14 @@ async def save(
                 )
                 s.add(budget)
             budget.period_count = body.period_count
-            if not key or "token_counting" in body.model_fields_set:
-                budget.token_counting = body.token_counting
-            if not key or "safety_margin_pct" in body.model_fields_set:
-                budget.safety_margin_pct = body.safety_margin_pct
+            _counting(budget, body, creating=not key)
+            _record_change(
+                s,
+                member,
+                budget,
+                "budget_updated" if key else "budget_created",
+                previous,
+            )
             await s.flush()
             period = await budgets.balance(s, budget, now)
             return BudgetStatus(**budgets.describe(budget, period, now))

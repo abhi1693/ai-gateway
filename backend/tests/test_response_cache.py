@@ -1099,7 +1099,6 @@ async def test_response_cache_updates_during_live_request(storage, change):
                 s.add(
                     db.AccountProfile(
                         identity="owner",
-                        label=None,
                         cache_revision=2,
                         cache_config={"response": "off"},
                     )

@@ -9,7 +9,8 @@ module.exports = async function login(browser, context) {
     throw new Error("Lighthouse requires a local authenticated fixture");
   }
   if (
-    url.pathname !== `/w/${workspace}/${pageName}` ||
+    url.pathname !==
+      `/o/${process.env.LIGHTHOUSE_ORGANIZATION}/w/${workspace}/${pageName}` ||
     !["overview", "playground"].includes(pageName)
   ) {
     throw new Error("Unexpected Lighthouse target");

@@ -16,7 +16,7 @@ import { IconLink, Select } from "@/ui/molecules";
 import { TableTools } from "@/ui/molecules/table-tools";
 import { Pager } from "@/ui/organisms/pager";
 import { Table } from "@/ui/organisms/table";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import { date, label } from "@/features/monitoring/format";
 import { elapsed } from "./shared";
 import { JobAction } from "./job-action";
@@ -196,10 +196,13 @@ export function JobList({ ctx }: Readonly<{ ctx: Context }>) {
           rowAction: true,
           render: (j) => (
             <div className="actions">
-              <RestartJob compact job={j} ctx={ctx} />
-              {(j.status === "queued" || j.status === "running") && (
-                <JobAction compact job={j} ctx={ctx} onChange={refresh} />
+              {canManage(ctx.data.role) && (
+                <RestartJob compact job={j} ctx={ctx} />
               )}
+              {canManage(ctx.data.role) &&
+                (j.status === "queued" || j.status === "running") && (
+                  <JobAction compact job={j} ctx={ctx} onChange={refresh} />
+                )}
               <IconLink
                 href={"/jobs/" + j.id}
                 icon={ArrowRight}

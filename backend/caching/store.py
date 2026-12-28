@@ -49,6 +49,13 @@ class Record:
     payload: bytes
     generation: int
     origin: Origin | None = None
+    # Keep identity out of Origin, whose fields are sent to the browser.
+    playground_author: str | None = field(default=None, repr=False)
+
+    def visible_origin(self, member: str) -> Origin | None:
+        if self.origin and self.origin.chat_id and self.playground_author != member:
+            return None
+        return self.origin
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,10 +77,12 @@ class InspectableStore(Protocol):
     """Optional inspection capability. Neither read operation promotes an entry."""
 
     async def list_entries(
-        self, bucket: str, offset: int, limit: int, search: str
+        self, bucket: str, offset: int, limit: int, search: str, *, member: str
     ) -> CachePage: ...
 
-    async def peek(self, bucket: str, trace: str) -> tuple[str, Record] | None: ...
+    async def peek(
+        self, bucket: str, trace: str, *, member: str
+    ) -> tuple[str, Record] | None: ...
     async def note_hit(self, key: str, generation: int) -> None: ...
 
 
@@ -254,7 +263,7 @@ class MemoryStore(ResponseStore, InspectableStore):
 
     @override
     async def list_entries(
-        self, bucket: str, offset: int, limit: int, search: str
+        self, bucket: str, offset: int, limit: int, search: str, *, member: str
     ) -> CachePage:
         now = self.clock()
         needle = search.strip().casefold()
@@ -262,7 +271,7 @@ class MemoryStore(ResponseStore, InspectableStore):
         total = 0
         for key in reversed(self.buckets.get(bucket, {})):
             item = self.entries[key]
-            origin = item.record.origin
+            origin = item.record.visible_origin(member)
             if (
                 not origin
                 or item.expires <= now
@@ -294,16 +303,19 @@ class MemoryStore(ResponseStore, InspectableStore):
         return CachePage(items, total)
 
     @override
-    async def peek(self, bucket: str, trace: str) -> tuple[str, Record] | None:
+    async def peek(
+        self, bucket: str, trace: str, *, member: str
+    ) -> tuple[str, Record] | None:
         key = self.traces.get(trace)
         if key is None:
             return None
         entry = self.entries[key]
+        origin = entry.record.visible_origin(member)
         if (
             entry.bucket != bucket
             or entry.expires <= self.clock()
-            or not entry.record.origin
-            or entry.record.origin.trace_id != trace
+            or not origin
+            or origin.trace_id != trace
         ):
             return None
         return key, entry.record

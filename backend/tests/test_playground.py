@@ -73,9 +73,13 @@ def respond(request):
     )
 
 
+ALICE = db.identity(ISSUER, "alice")
+
+
 @contextmanager
-def signed_in(storage, user="alice", handler=respond):
-    idp = IdP()
+def signed_in(storage, user="alice", handler=respond, *, idp=None):
+    if idp is None:
+        idp = IdP()
     cfg = Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
     router = Router(storage, transport=httpx.MockTransport(handler))
     api = workspace_app(storage, cfg, httpx.MockTransport(idp), router=router)
@@ -89,16 +93,20 @@ def signed_in(storage, user="alice", handler=respond):
                 "X-CSRF-Token": c.get("/api/workspace").json()["csrf_token"],
             }
         )
-        assert c.post(
-            "/api/workspace/providers/first",
-            json={**PROVIDER, "api_key": "fixture-secret"},
-        ).is_success
-        token = c.post(
-            "/api/workspace/tokens",
-            json={"name": "demo", "project": "_personal", "policy": {"models": ["m"]}},
-        ).json()
-        revision = c.get("/api/workspace").json()["revision"]
-        yield c, {"revision": revision, "token_id": token["id"]}
+        yield c, configure_playground(c)
+
+
+def configure_playground(c):
+    assert c.post(
+        "/api/workspace/providers/first",
+        json={**PROVIDER, "api_key": "fixture-secret"},
+    ).is_success
+    token = c.post(
+        "/api/workspace/tokens",
+        json={"name": "demo", "project": "_personal", "policy": {"models": ["m"]}},
+    ).json()
+    revision = c.get("/api/workspace").json()["revision"]
+    return {"revision": revision, "token_id": token["id"]}
 
 
 def submission(scope, prompt="A private prompt", stream=False, **kw):
@@ -301,7 +309,9 @@ async def test_deleting_a_running_turn_prevents_late_writes(storage):
     with signed_in(storage) as (c, token):
         owner = c.headers[SCOPE]
         body = store.SendChat.model_validate(submission(token))
-        chat, number = await store.start(storage, owner, body, "first-delivery")
+        chat, number = await store.start(
+            storage, owner, body, "first-delivery", author=ALICE
+        )
         assert number == 1
         url = CHATS + "/" + chat
         assert c.get(url).json()["status"] == "running"
@@ -310,7 +320,7 @@ async def test_deleting_a_running_turn_prevents_late_writes(storage):
             == 409
         )
         assert c.delete(url).is_success
-        await store.start(storage, owner, body, "later-delivery")
+        await store.start(storage, owner, body, "later-delivery", author=ALICE)
         await store.finish(
             storage,
             owner,
@@ -551,3 +561,118 @@ def test_playground_without_inference_rejects_discovery_and_execution(storage):
         ):
             assert result.status_code == 503
             assert result.json()["detail"] == "Inference unavailable"
+
+
+def test_shared_playground_keeps_conversations_private_and_spend_on_the_team(storage):
+    from test_account_members import ROOT as ACCOUNTS
+    from test_account_members import join, shared, workspaces
+
+    with signed_in(storage) as (owner, _), signed_in(storage, "bob") as (member, _):
+        org = shared(owner)
+        join(owner, member, org)
+        workspace = workspaces(owner, org)[0]["id"]
+        personal = member.headers[SCOPE]
+        owner.headers[SCOPE] = member.headers[SCOPE] = workspace
+        token = configure_playground(owner)
+        costs = "/api/account/costs"
+        budget = {
+            "scope": "account",
+            "period": "day",
+            "mode": "track",
+            "limit_usd": "1",
+        }
+        assert owner.post(costs + "/budgets", json=budget).status_code == 201
+
+        sent = submission(token, "For the author only")
+        reply = member.post(SEND, json=sent)
+        assert reply.status_code == 200, reply.text
+        chat = CHATS + "/" + reply.headers["x-playground-chat"]
+        assert member.get(chat).json()["request"] == sent["request"]
+        assert owner.get(CHATS).json()["items"] == []
+        assert owner.get(chat).status_code == 404
+        assert owner.get(costs).json()["current"]["calls"] == 1
+        assert owner.get(costs + "/budgets").json()["budgets"][0]["unresolved"] == 1
+        assert "For the author only" not in owner.get(costs + "/calls").text
+        assert (
+            member.get(costs, headers={SCOPE: personal}).json()["current"]["calls"] == 0
+        )
+        assert member.get(chat, headers={SCOPE: personal}).status_code == 404
+
+        path = f"{ACCOUNTS}/{org['id']}/members"
+        me = next(m for m in member.get(path).json() if m["is_self"])
+        assert member.delete(path + "/" + me["id"]).status_code == 204
+        assert member.get(chat).status_code == 404
+        assert member.post(SEND, json=submission(token)).status_code == 404
+        assert owner.post(SEND, json=submission(token)).status_code == 200
+        assert owner.get(costs).json()["current"]["calls"] == 2
+
+
+@pytest.mark.parametrize("mode", ["foreground", "background", "jobs"])
+async def test_playground_response_copies_are_private_to_their_author(storage, mode):
+    import asyncio
+
+    from test_account_members import join, shared, workspaces
+    from test_native_api import output
+
+    def handler(request):
+        if request.method == "GET":
+            return respond(request)
+        assert request.url.path == "/v1/responses"
+        return httpx.Response(200, json=output(False))
+
+    with (
+        signed_in(storage, handler=handler) as (owner, _),
+        signed_in(storage, "bob", handler) as (member, _),
+    ):
+        org = shared(owner)
+        join(owner, member, org)
+        owner.headers[SCOPE] = member.headers[SCOPE] = workspaces(owner, org)[0]["id"]
+        configure_playground(owner)
+        credential = owner.post(
+            "/api/workspace/tokens", json={"name": "Team", "project": "_personal"}
+        ).json()
+        token = {
+            "token_id": credential["id"],
+            "revision": owner.get("/api/workspace").json()["revision"],
+        }
+        request = {
+            "model": "first/m",
+            "input": [{"role": "user", "content": "A private message"}],
+        }
+        if mode != "foreground":
+            request["background"] = True
+        reply = member.post(SEND, json=submission(token, request=request))
+        assert reply.status_code == 200, reply.text
+        key = reply.json()["id"]
+        chat = CHATS + "/" + reply.headers["x-playground-chat"]
+        for _ in range(50):
+            saved = member.get(chat).json()
+            if saved["status"] != "running":
+                break
+            await asyncio.sleep(0.1)
+        assert saved["status"] == "completed"
+        assert saved["response"]["output"][0]["content"][0]["text"] == "Hi"
+        assert owner.get(chat).status_code == 404
+        if mode == "jobs":
+            jobs = "/api/workspace/jobs"
+            key = key.removeprefix("resp_bg_")
+            assert owner.get(jobs).json() == {"items": [], "counts": {}}
+            personal_jobs = member.get(jobs).json()
+            assert [job["id"] for job in personal_jobs["items"]] == [key]
+            assert personal_jobs["counts"] == {"succeeded": 1}
+            path = jobs + "/" + key
+            assert owner.get(path).status_code == 404
+            assert owner.get(path + "/result").status_code == 404
+            assert owner.delete(path + "/result").status_code == 404
+        else:
+            # The shared token can still submit API requests. It cannot read or
+            # delete conversations created through a person's browser session.
+            auth = {"Authorization": "Bearer " + credential["token"]}
+            path = "/v1/responses/" + key
+            assert owner.get("/v1/models", headers=auth).is_success
+            assert owner.get(path, headers=auth).status_code == 404
+            assert owner.get(path + "/input_items", headers=auth).status_code == 404
+            assert owner.delete(path, headers=auth).status_code == 404
+            if mode == "background":
+                job = "/v1/jobs/" + key.removeprefix("resp_bg_")
+                assert owner.get(job + "/result", headers=auth).status_code == 404

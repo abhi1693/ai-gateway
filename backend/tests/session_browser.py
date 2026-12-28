@@ -13,8 +13,13 @@ from fastapi.responses import RedirectResponse
 def grant(app, idp):
     @app.get("/test/consent/{person}")
     async def consent(request: Request, person: str):
+        idp.claims = {
+            "name": person.title(),
+            "email": person + "@example.test",
+            "email_verified": True,
+        }
         idp.params = parse_qs(request.url.query)
-        assert idp.params["prompt"] == ["login"]
+        assert idp.params["scope"] == ["openid profile email"]
         assert idp.params["max_age"] == ["0"]
         assert idp.params["code_challenge_method"] == ["S256"]
         params = {"state": idp.params["state"][0]}

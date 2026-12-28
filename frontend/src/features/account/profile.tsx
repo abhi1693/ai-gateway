@@ -15,12 +15,7 @@ export function Profile() {
           <header className="profile-identity">
             <Icon icon={CircleUserRound} />
             <div>
-              <h2>
-                {ctx.data.accounts.find((a) => a.id === ctx.data.active_account)
-                  ?.label ||
-                  ctx.data.name ||
-                  "Personal account"}
-              </h2>
+              <h2>{ctx.data.name || "Personal account"}</h2>
               <small>
                 {ctx.data.email ||
                   ctx.data.workspaces.length +

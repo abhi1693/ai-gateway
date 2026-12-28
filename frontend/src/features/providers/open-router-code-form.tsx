@@ -1,5 +1,6 @@
 "use client";
 
+import { connectionDestination } from "../workspace/setup-path";
 import { fieldText } from "@/lib/field-value";
 import { confirmed } from "@/ui/feedback";
 import { visit } from "@/lib/navigation";
@@ -60,7 +61,11 @@ export function OpenRouterCodeForm({
         onClose();
       } else {
         await complete.mutateAsync({ data: { attempt, code } });
-        visit("/providers/connections/provider-" + encodeURIComponent(name));
+        visit(
+          connectionDestination(
+            "/providers/connections/provider-" + encodeURIComponent(name),
+          ),
+        );
         confirmed(reconnect ? "Provider reconnected." : "Provider connected.");
       }
     } catch (e) {

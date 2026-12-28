@@ -43,7 +43,7 @@ def test_browser_openapi_declares_shared_error_shapes():
             if method not in {"get", "post", "put", "patch", "delete"}:
                 continue
             responses = operation["responses"]
-            if path.startswith(("/api/", "/auth/accounts")) or path == "/auth/logout":
+            if path.startswith("/api/") or path == "/auth/logout":
                 assert (
                     responses["401"]["content"]["application/json"]["schema"] == error
                 )
@@ -63,6 +63,9 @@ def test_browser_transport_endpoints_are_in_generated_contract():
         ),
     )
     paths = app.openapi()["paths"]
+    logout = paths["/auth/logout"]["post"]["responses"]
+    assert {code for code in logout if code.startswith("2")} == {"204"}
+    assert "content" not in logout["204"]
     mutations = {
         "setVideoGeneration",
         "setSubscriptionBudget",
@@ -190,3 +193,32 @@ def test_browser_contract_runtime_success_and_errors(storage):
         )
         assert invalid.status_code == 422
         assert ErrorDetail.model_validate(invalid.json()).detail == "Invalid input"
+
+
+def test_organization_contract_includes_membership_and_permission_errors():
+    api = workspace_app(
+        create_async_engine("postgresql+psycopg://"),
+        Login(
+            issuer="https://example.invalid",
+            client_id="schema",
+            origin="http://localhost:4501",
+        ),
+    )
+    paths = api.openapi()["paths"]
+    for path, method, expected in (
+        ("/api/account", "get", (400, 401, 403, 404)),
+        ("/api/account/invitations/{invitation_id}", "get", (403, 404, 422)),
+        ("/api/account/invitations/accept", "post", (403, 404, 409, 422)),
+        ("/api/accounts", "post", (201, 401, 403, 422)),
+        ("/api/accounts/{account_id}/transfer", "post", (204, 403, 404, 409, 422)),
+        ("/api/accounts/{account_id}/audit", "get", (403, 404, 422)),
+        ("/api/workspace", "get", (400, 403, 404)),
+        ("/api/account/costs/budgets", "post", (403, 409, 422)),
+    ):
+        responses = paths[path][method]["responses"]
+        for status in expected:
+            assert str(status) in responses
+            if status >= 400:
+                assert responses[str(status)]["content"]["application/json"][
+                    "schema"
+                ] == {"$ref": "#/components/schemas/ErrorDetail"}

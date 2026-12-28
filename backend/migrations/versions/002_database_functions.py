@@ -1,12 +1,9 @@
-"""Atomic request operations and invalidation triggers.
-
-This is the current schema baseline; no historical transition steps are retained.
-"""
+"""Atomic request operations and database triggers."""
 
 from alembic import op
 
-revision = "002"
-down_revision = "001"
+revision = "runtime"
+down_revision = "schema"
 
 
 def upgrade():
@@ -498,6 +495,17 @@ CREATE TRIGGER requests_hour AFTER INSERT OR DELETE OR UPDATE OF data, delivery 
     """)
     op.execute("""
 CREATE TRIGGER workspace_connection_ids BEFORE INSERT OR UPDATE OF config ON workspace FOR EACH ROW EXECUTE FUNCTION keep_connection_ids();
+    """)
+    op.execute("""
+CREATE FUNCTION record_workspace_answer() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO workspaceanswer(owner) VALUES (NEW.owner) ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END $$
+    """)
+    op.execute("""
+CREATE TRIGGER workspace_answer AFTER INSERT OR UPDATE OF success ON costcall
+FOR EACH ROW WHEN (NEW.success IS TRUE) EXECUTE FUNCTION record_workspace_answer()
     """)
 
 

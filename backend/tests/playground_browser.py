@@ -57,7 +57,8 @@ def check_playground(origin, idp):
             .json()["token"]
         )
         workspace = client.headers["X-Workspace-ID"]
-        assert client.get(f"/w/{workspace}/jobs/add").status_code == 404
+        root = "/o/" + client.get("/api/account").json()["account"]["id"]
+        assert client.get(f"{root}/w/{workspace}/jobs/add").status_code == 404
         # No session POST route. The mounted inference API requires a bearer token.
         assert client.post(path + "/jobs", json={}).status_code == 401
         # The browser receives a job ID and a session, never the application key.
@@ -87,6 +88,7 @@ def check_playground(origin, idp):
                     "origin": origin,
                     "workspace": workspace,
                     "job": job["id"],
+                    "organization": client.get("/api/account").json()["account"]["id"],
                     "cookies": dict(client.cookies),
                 }
             ),

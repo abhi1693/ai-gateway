@@ -33,6 +33,34 @@ def pytest_collection_modifyitems(config, items):
     items[:] = [item for item in items if item.nodeid in selected]
 
 
+# Tests assign the starter workspace to these synthetic owners.
+OWNERS = (
+    "owner",
+    "different-owner",
+    "other-user",
+    "verified",
+    "abc",
+    "abc123",
+    "a" * 32,
+    "a" * 64,
+    "d" * 64,
+)
+
+
+async def own(session, workspace, who):
+    org, _ = await db.create_account(session, who, name="Test organization")
+    workspace.identity = org.id
+    return workspace
+
+
+async def member_workspace(session, who):
+    org, _ = await db.create_account(session, who, name="Test organization")
+    workspace = db.new_workspace(org.id)
+    session.add(workspace)
+    await session.flush()
+    return workspace
+
+
 @pytest.fixture
 async def empty_database(monkeypatch, request):
     monkeypatch.setenv("CREDENTIAL_ENCRYPTION_KEY", db.Fernet.generate_key().decode())
@@ -66,6 +94,10 @@ async def storage(empty_database):
     await db.bootstrap(empty_database)
     async with AsyncSession(empty_database) as session, session.begin():
         assert (await session.exec(select(db.Workspace))).all() == []
+        for who in OWNERS:
+            session.add(db.Organization(id=who, name="Test organization"))
+            await session.flush()
+            await db.add_member(session, who, who, "owner")
         session.add(
             db.Workspace(
                 id="local",

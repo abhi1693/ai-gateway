@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  inSetup,
+  setupAuthorization,
+  connectionDestination,
+} from "../workspace/setup-path";
 import { confirmed, notifyError } from "@/ui/feedback";
 import {
   CircuitSettings,
@@ -8,9 +13,9 @@ import {
 import { visit } from "@/lib/navigation";
 import { Form, Button, Icon, Link, Input, Label } from "@/ui/atoms";
 import { useEffect, useState } from "react";
-import { ExternalLink, Link2, Plug } from "lucide-react";
+import { ExternalLink, Link2 } from "lucide-react";
 import type { Context } from "@/features/workspace/context";
-import { DetailSection } from "@/ui/organisms/detail";
+import { ConnectionFields } from "./connection-fields";
 import { AccountName } from "./account-name";
 import { useAccountUpdate } from "./account-update";
 import { ProviderPermissions } from "./provider-permissions";
@@ -94,7 +99,8 @@ export function SubscriptionForm({
       revision: data.revision,
       circuit_breaker: readCircuit(fields),
       flags: readFeatures(fields),
-      video_generation: openrouter ? fields.has("video_generation") : undefined,
+      video_generation:
+        openrouter && !inSetup() ? fields.has("video_generation") : undefined,
     };
   }
 
@@ -116,7 +122,10 @@ export function SubscriptionForm({
         });
         router.reset();
         if (attempt) setApproval({ attempt, url });
-        else visit(url);
+        else {
+          setupAuthorization(true);
+          visit(url);
+        }
         return;
       }
       if (google) {
@@ -124,6 +133,7 @@ export function SubscriptionForm({
           name: label,
           data: { project, preferences },
         });
+        setupAuthorization(true);
         visit(result.url);
         return;
       }
@@ -171,7 +181,11 @@ export function SubscriptionForm({
           return;
         }
         visit(
-          "/providers/connections/" + prefix + encodeURIComponent(accountName),
+          connectionDestination(
+            "/providers/connections/" +
+              prefix +
+              encodeURIComponent(accountName),
+          ),
         );
         confirmed(reconnect ? "Provider reconnected." : "Provider connected.");
       } catch (e) {
@@ -289,17 +303,19 @@ export function SubscriptionForm({
             void begin(name, preferences);
           }}
         >
-          <div className="detail-layout">
-            <DetailSection title="Connection" icon={Plug}>
-              {!reconnect && <p className="auth-info">{authorization}</p>}
-              <div className="provider-fields">
-                <AccountName
-                  data={data}
-                  name={name}
-                  editing={reconnect}
-                  onChange={setName}
-                  disabled={busy || starting}
-                />
+          <ConnectionFields
+            name={
+              <AccountName
+                data={data}
+                name={name}
+                editing={reconnect}
+                onChange={setName}
+                disabled={busy || starting}
+              />
+            }
+            help={!reconnect && <p className="auth-info">{authorization}</p>}
+            credentials={
+              <>
                 {google && (
                   <Label className="wide">
                     Google Cloud project ID
@@ -313,7 +329,10 @@ export function SubscriptionForm({
                     />
                   </Label>
                 )}
-
+              </>
+            }
+            options={
+              <>
                 {openrouter && (
                   <VideoField
                     provider={provider}
@@ -346,40 +365,50 @@ export function SubscriptionForm({
                     <small>{reconnectHint(renaming, google)}</small>
                   </div>
                 )}
-              </div>
-              <small className="auth-help">
-                {" "}
-                {setup} Your workspace’s personal tokens can use connected
-                accounts.
-              </small>
-              {reconnect && (
-                <SavedConnectionCheck
-                  ctx={{ options, busy }}
-                  account={reconnect}
-                  disabled={starting}
-                />
-              )}
-            </DetailSection>
-            <ProviderPermissions
-              account={reconnect}
-              data={data}
-              draft={draft?.flags}
-              disabled={busy || starting}
-            />
-          </div>
-          <CircuitSettings
-            current={
-              draft?.circuit_breaker ??
-              (reconnect
-                ? data.features[reconnect]?.circuit_breaker
-                : undefined)
+              </>
             }
-            disabled={busy || starting}
+            check={
+              <>
+                <small className="auth-help">
+                  {" "}
+                  {setup} Your workspace’s personal tokens can use connected
+                  accounts.
+                </small>
+                {reconnect && (
+                  <SavedConnectionCheck
+                    ctx={{ options, busy }}
+                    account={reconnect}
+                    disabled={starting}
+                  />
+                )}
+              </>
+            }
+            permissions={
+              <ProviderPermissions
+                account={reconnect}
+                data={data}
+                draft={draft?.flags}
+                disabled={busy || starting}
+              />
+            }
+            circuit={
+              <CircuitSettings
+                current={
+                  draft?.circuit_breaker ??
+                  (reconnect
+                    ? data.features[reconnect]?.circuit_breaker
+                    : undefined)
+                }
+                disabled={busy || starting}
+              />
+            }
           />
           <div className="actions">
-            <Link href={target} variant="secondary">
-              Cancel
-            </Link>
+            {!inSetup() && (
+              <Link href={target} variant="secondary">
+                Cancel
+              </Link>
+            )}
             <Button type="submit" variant="primary" disabled={busy || starting}>
               {!reconnect && <Icon icon={Link2} />}
               {submitLabel()}

@@ -1,4 +1,5 @@
 "use client";
+import { canManage } from "@/features/workspace/context";
 import { compareIdentifiers } from "@/lib/compare";
 import { ErrorToast } from "@/ui/organisms/notifications";
 
@@ -128,7 +129,9 @@ export function ProviderModels({
           return (
             <p role="alert" key={a.name}>
               Couldn’t load models for {a.name}. {failureMessage()}{" "}
-              <Link href={accountHref(a) + "/edit"}>Test connection</Link>
+              {canManage(data.role) && (
+                <Link href={accountHref(a) + "/edit"}>Test connection</Link>
+              )}
             </p>
           );
         })}

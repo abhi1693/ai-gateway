@@ -1,0 +1,52 @@
+.onboarding-panel {
+  width: min(100%, 460px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+}
+.setup > output:not(:empty) {
+  display: block;
+  color: var(--muted);
+  text-align: center;
+}
+.onboarding-panel p,
+.onboarding-panel [role="alert"]:not(:empty) {
+  margin: 0;
+  font-size: var(--support);
+}
+.onboarding-panel strong {
+  color: var(--ink);
+}
+.onboarding-panel input,
+.onboarding-actions button {
+  min-height: 46px;
+}
+.onboarding-actions {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.onboarding-identity {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--support);
+  color: var(--muted);
+}
+.onboarding-identity button {
+  flex: none;
+  color: var(--action);
+  padding-inline: var(--space-2);
+  border-color: transparent;
+}
+@media (max-width: 520px) {
+  .onboarding-panel {
+    gap: var(--space-3);
+  }
+  .onboarding-panel h1 {
+    text-wrap: balance;
+  }
+}

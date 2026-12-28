@@ -1,5 +1,6 @@
 "use client";
 
+import { canManage } from "@/features/workspace/context";
 import { fieldText } from "@/lib/field-value";
 import { confirmed } from "@/ui/feedback";
 
@@ -29,6 +30,7 @@ export function Statements({
   ctx: Scope;
   controls: CostControls;
 }>) {
+  const editable = canManage(ctx.account.account.role);
   const refresh = useRefreshCosts();
   const query = useGetCostStatements();
   const [provider, setProvider] = useState("");
@@ -46,86 +48,96 @@ export function Statements({
   return (
     <>
       <section className="account-panel">
-        <h2>Compare a provider statement</h2>
-        <small>
-          Use full UTC days and the same provider account as the statement. A
-          difference stays unallocated and can include activity outside AI
-          Gateway.
-        </small>
-        <Form
-          className="cost-fields"
-          onSubmit={(form) => {
-            create.mutate({
-              provider: fieldText(form.get("provider")),
-              connection_id: fieldText(form.get("connection")) || null,
-              start: seconds(fieldText(form.get("start"))),
-              end: seconds(fieldText(form.get("end"))) + 86400,
-              usd: fieldText(form.get("amount")),
-            });
-          }}
-        >
-          <Field label="Provider">
-            {(props) => (
-              <Select
-                {...props}
-                name="provider"
-                required
-                value={provider}
-                onChange={(e) => setProvider(e.target.value)}
-              >
-                <option value="" disabled>
-                  Choose provider
-                </option>
-                {Object.entries(controls.subjects.provider).map(
-                  ([id, text]) => (
-                    <option key={id} value={id}>
-                      {text}
+        <h2>
+          {editable ? "Compare a provider statement" : "Provider statements"}
+        </h2>
+        {editable && (
+          <>
+            <small>
+              Use full UTC days and the same provider account as the statement.
+              A difference stays unallocated and can include activity outside AI
+              Gateway.
+            </small>
+            <Form
+              className="cost-fields"
+              onSubmit={(form) => {
+                create.mutate({
+                  provider: fieldText(form.get("provider")),
+                  connection_id: fieldText(form.get("connection")) || null,
+                  start: seconds(fieldText(form.get("start"))),
+                  end: seconds(fieldText(form.get("end"))) + 86400,
+                  usd: fieldText(form.get("amount")),
+                });
+              }}
+            >
+              <Field label="Provider">
+                {(props) => (
+                  <Select
+                    {...props}
+                    name="provider"
+                    required
+                    value={provider}
+                    onChange={(e) => setProvider(e.target.value)}
+                  >
+                    <option value="" disabled>
+                      Choose provider
                     </option>
-                  ),
+                    {Object.entries(controls.subjects.provider).map(
+                      ([id, text]) => (
+                        <option key={id} value={id}>
+                          {text}
+                        </option>
+                      ),
+                    )}
+                  </Select>
                 )}
-              </Select>
-            )}
-          </Field>
-          <Field label="Provider account">
-            {(props) => (
-              <Select
-                {...props}
-                name="connection"
-                key={provider}
-                disabled={!provider}
+              </Field>
+              <Field label="Provider account">
+                {(props) => (
+                  <Select
+                    {...props}
+                    name="connection"
+                    key={provider}
+                    disabled={!provider}
+                  >
+                    <option value="">All accounts</option>
+                    {Object.entries(controls.subjects.connection ?? {})
+                      .filter(
+                        ([id]) => controls.subjects.service?.[id] === provider,
+                      )
+                      .map(([id, text]) => (
+                        <option key={id} value={id}>
+                          {text}
+                        </option>
+                      ))}
+                  </Select>
+                )}
+              </Field>
+              {["start", "end"].map((key) => (
+                <Field key={key} label={key === "start" ? "From" : "Through"}>
+                  {(props) => (
+                    <Input
+                      {...props}
+                      name={key}
+                      type="date"
+                      required
+                      max={yesterday}
+                      defaultValue={yesterday}
+                    />
+                  )}
+                </Field>
+              ))}
+              <AmountField label="Statement total (USD)" placeholder="0.00" />
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={create.isPending}
               >
-                <option value="">All accounts</option>
-                {Object.entries(controls.subjects.connection ?? {})
-                  .filter(
-                    ([id]) => controls.subjects.service?.[id] === provider,
-                  )
-                  .map(([id, text]) => (
-                    <option key={id} value={id}>
-                      {text}
-                    </option>
-                  ))}
-              </Select>
-            )}
-          </Field>
-          {["start", "end"].map((key) => (
-            <Field key={key} label={key === "start" ? "From" : "Through"}>
-              {(props) => (
-                <Input
-                  {...props}
-                  name={key}
-                  type="date"
-                  required
-                  max={yesterday}
-                  defaultValue={yesterday}
-                />
-              )}
-            </Field>
-          ))}
-          <AmountField label="Statement total (USD)" placeholder="0.00" />
-          <Button type="submit" variant="primary" disabled={create.isPending}>
-            Compare
-          </Button>
-        </Form>
+                Compare
+              </Button>
+            </Form>
+          </>
+        )}
         <Warning error={create.error ?? query.error} />
         <Table
           label="statements"
@@ -175,41 +187,47 @@ export function Statements({
               render: (r) => usd(r.difference),
             },
             { label: "Unresolved", value: (r) => r.unresolved },
-            {
-              label: "Actions",
-              rowAction: true,
-              render: (r) => (
-                <Confirm
-                  title="Delete comparison"
-                  label="Delete"
-                  compact
-                  busy={remove.isPending}
-                  action={async () => {
-                    try {
-                      await remove.mutateAsync(r.id);
-                      confirmed("Statement deleted.");
-                      await refresh();
-                      return undefined;
-                    } catch (e) {
-                      return (e as Error).message;
-                    }
-                  }}
-                >
-                  Recorded provider calls are unaffected.
-                </Confirm>
-              ),
-            },
+            ...(editable
+              ? [
+                  {
+                    label: "Actions",
+                    rowAction: true,
+                    render: (r: NonNullable<typeof query.data>[number]) => (
+                      <Confirm
+                        title="Delete comparison"
+                        label="Delete"
+                        compact
+                        busy={remove.isPending}
+                        action={async () => {
+                          try {
+                            await remove.mutateAsync(r.id);
+                            confirmed("Statement deleted.");
+                            await refresh();
+                            return undefined;
+                          } catch (e) {
+                            return (e as Error).message;
+                          }
+                        }}
+                      >
+                        Recorded provider calls are unaffected.
+                      </Confirm>
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
       </section>
-      <section className="account-panel">
-        <h2>Reconcile individual generations</h2>
-        <small>
-          Export provider calls and match the ID and revision from AI Gateway to
-          the generation reference on your provider statement.
-        </small>
-        <Corrections ctx={ctx} />
-      </section>
+      {editable && (
+        <section className="account-panel">
+          <h2>Reconcile individual generations</h2>
+          <small>
+            Export provider calls and match the ID and revision from AI Gateway
+            to the generation reference on your provider statement.
+          </small>
+          <Corrections ctx={ctx} />
+        </section>
+      )}
     </>
   );
 }

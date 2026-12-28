@@ -99,16 +99,22 @@ class WireStore:
                 record.payload.hex(),
                 record.generation,
                 asdict(record.origin) if record.origin else None,
+                record.playground_author,
                 ttl,
                 list(tags),
                 asdict(limits),
             ]
         )
-        key, payload, generation, origin, ttl, tags, limits = json.loads(encoded)
+        key, payload, generation, origin, author, ttl, tags, limits = json.loads(
+            encoded
+        )
         return await self.server.publish(
             key,
             Record(
-                bytes.fromhex(payload), generation, Origin(**origin) if origin else None
+                bytes.fromhex(payload),
+                generation,
+                Origin(**origin) if origin else None,
+                author,
             ),
             ttl,
             frozenset(tags),
@@ -146,10 +152,13 @@ async def test_cache_store_contract(factory):
     limits = Limits("one", 1024, 512)
     args = (10, frozenset({"token", "chat"}), limits)
     assert await store.health()
-    assert await store.publish("key", Record(b"old", 1), *args)
+    origin = Origin("trace", "m", "provider", "m", False, "chat", 1)
+    assert await store.publish("key", Record(b"old", 1, origin, "alice"), *args)
     now = 3
     result = await store.read("key")
     assert result.record.payload == b"old"
+    assert result.record.visible_origin("alice") == origin
+    assert result.record.visible_origin("bob") is None
     assert result.remaining == 7
     assert await store.publish("key", Record(b"new", 3), *args)
     assert not await store.publish("key", Record(b"late", 2), *args)

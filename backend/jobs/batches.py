@@ -149,7 +149,7 @@ async def _create_file(request: Request) -> JSONResponse:
     except (ValueError, TypeError, TimeoutError, RecursionError):
         return failure(400, "invalid_batch_file")
     row = await store.save_file(request.scope["token_meter"], raw)
-    return JSONResponse(store.describe_file(row, len(raw)), headers=PRIVATE)
+    return JSONResponse(store.describe_file(row), headers=PRIVATE)
 
 
 async def _submit_batch(request: Request, submission: JobSubmission) -> JSONResponse:

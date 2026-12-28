@@ -8,10 +8,12 @@ import jwt
 import pytest
 from api.workspace import FeatureChange, workspace_app
 from config.settings import Provider, Settings
+from conftest import member_workspace, own
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-from identity.auth import Login, challenge
+from identity.auth import Login
 from identity.browser_sessions import COOKIE
+from identity.oidc import challenge
 from inference.service import Router
 from providers import BUILTINS
 from sqlmodel import select
@@ -24,12 +26,24 @@ URL = "https://provider.test/v1"
 PROVIDER = {"provider_id": "mistral", "method": "api_key"}
 
 
+def start_login(client, *, register=False, invitation=None, query=None, headers=None):
+    origin = str(client.base_url).rstrip("/")
+    return client.post(
+        "/auth/start",
+        json={"intent": "register" if register else "login", "invitation": invitation},
+        headers={"origin": origin} if headers is None else headers,
+        params=query,
+    )
+
+
 class IdP:
     def __init__(self):
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.bad = False
         self.age = 0
         self.methods = ["S256"]
+        self.claims = {}
+        self.subjects = {}
 
     def __call__(self, request):
         if request.url.path.endswith("openid-configuration"):
@@ -43,6 +57,9 @@ class IdP:
                     "code_challenge_methods_supported": self.methods,
                 },
             )
+        if request.url.path == "/oidc/v1/userinfo":
+            token = request.headers["authorization"].removeprefix("Bearer ")
+            return httpx.Response(200, json={"sub": self.subjects[token]})
         if request.url.path == "/keys":
             return httpx.Response(
                 200,
@@ -67,31 +84,53 @@ class IdP:
                 "exp": now + 120,
                 "aud": self.params["client_id"][0],
                 "nonce": "invalid" if self.bad else self.params["nonce"][0],
+                **self.claims,
             },
             self.key,
             algorithm="RS256",
         )
-        return httpx.Response(200, json={"id_token": token})
+        access = str(len(self.subjects))
+        self.subjects[access] = self.claims.get("sub", form["code"][0])
+        return httpx.Response(
+            200,
+            json={"id_token": token, "access_token": access, "token_type": "Bearer"},
+        )
 
-    def login(self, client, user, *, register=False, tamper=False):
-        if register:
-            start = client.post(
-                "/auth/register", headers={"origin": str(client.base_url).rstrip("/")}
-            )
-            destination = start.json()["redirect"]
-        else:
-            start = client.get("/auth/login?register=1" if tamper else "/auth/login")
-            destination = start.headers["location"]
+    def login(self, client, user, *, register=False, tamper=False, onboard=True):
+        start = start_login(
+            client, register=register, query={"register": "1"} if tamper else None
+        )
+        assert start.status_code == 200, start.text
+        destination = start.json()["redirect"]
         self.params = parse_qs(urlsplit(destination).query)
         assert self.params["max_age"] == ["0"]
-        assert self.params["prompt"] == ["login"]
+        assert self.params["prompt"] == ["create" if register else "login"]
         assert self.params["code_challenge_method"] == ["S256"]
         callback = {"code": user, "state": self.params["state"][0]}
         if tamper:
             callback["register"] = "1"
         response = client.get("/auth/callback", params=callback)
         assert client.get("/auth/callback", params=callback).status_code == 400
-        if response.status_code == 303 and response.headers["location"] == "/":
+        landing = response.headers.get("location", "")
+        if landing == "/onboarding" and onboard:
+            # Submit the organization name as the browser does.
+            start = client.get("/api/onboarding")
+            assert start.status_code == 200, start.text
+            profile = start.json()
+            result = client.post(
+                "/api/onboarding",
+                headers={
+                    "origin": str(client.base_url).rstrip("/"),
+                    "X-CSRF-Token": profile["csrf_token"],
+                },
+                json={
+                    "name": (profile["name"] or profile["email"] or "Personal")[:80],
+                },
+            )
+            assert result.status_code == 201, result.text
+        if landing == "/" or (landing == "/onboarding" and onboard):
+            # The previous person's workspace is not part of this sign-in.
+            client.headers.pop("X-Workspace-ID", None)
             account = client.get("/api/account").json()
             client.headers["X-Workspace-ID"] = account["workspaces"][0]["id"]
         return response
@@ -118,12 +157,8 @@ async def test_workspace_accounts_are_database_bound(storage):
     from gateway import workspace_root
 
     async with AsyncSession(storage) as session, session.begin():
-        owner = await db.workspace_for_login(
-            session, db.identity(ISSUER, "subscriber"), register=True
-        )
-        other = await db.workspace_for_login(
-            session, db.identity(ISSUER, "second"), register=True
-        )
+        owner = await member_workspace(session, db.identity(ISSUER, "subscriber"))
+        other = await member_workspace(session, db.identity(ISSUER, "second"))
         assert not owner.config["accounts"]
         assert not owner.config["providers"]
         assert not owner.config["auto_reset"]
@@ -165,14 +200,8 @@ async def test_browser_session_survives_recreation_and_respects_identity_boundar
         idp.login(client, "member", register=True)
         sid = client.cookies.get(COOKIE)
         expected = client.get("/api/workspace").json()
-    async with AsyncSession(storage) as session, session.begin():
-        row = await session.get(db.Browser, db.digest(sid))
-        expires = row.expires
-        row.data = {**row.data, "policy": db.digest(cfg.model_dump_json())}
-    with start(cfg) as upgraded:
-        upgraded.cookies.set(COOKIE, sid)
-        upgraded.headers["X-Workspace-ID"] = expected["owner"]
-        assert upgraded.get("/api/workspace").json() == expected
+    async with AsyncSession(storage) as session:
+        expires = (await session.get(db.Browser, db.digest(sid))).expires
     await db.bootstrap(storage)
     async with AsyncSession(storage) as session:
         assert (await session.get(db.Browser, db.digest(sid))).expires == expires
@@ -192,7 +221,7 @@ async def test_browser_session_survives_recreation_and_respects_identity_boundar
         assert refreshed["owner"] == expected["owner"]
         assert refreshed["provider_catalog"] == expected["provider_catalog"]
         headers = {"origin": ORIGIN, "X-CSRF-Token": expected["csrf_token"]}
-        assert restarted.post("/auth/logout", headers=headers).status_code == 303
+        assert restarted.post("/auth/logout", headers=headers).status_code == 204
     with start(cfg) as again:
         again.cookies.set(COOKIE, sid)
         assert again.get("/api/workspace").status_code == 401
@@ -231,7 +260,11 @@ async def test_sign_in_cannot_register_or_grant_access(storage):
     idp = IdP()
     with app(storage, idp) as client:
         for headers in ({}, {"origin": "https://other.test"}):
-            assert client.post("/auth/register", headers=headers).status_code == 403
+            for register in (False, True):
+                assert (
+                    start_login(client, register=register, headers=headers).status_code
+                    == 403
+                )
         response = idp.login(client, "unknown", tamper=True)
         assert response.headers["location"] == "/?registration=required"
         assert COOKIE not in client.cookies
@@ -256,7 +289,8 @@ def test_fresh_authentication_required(storage, age):
         idp.age = age
         assert idp.login(client, "user", register=True).status_code == 400
         idp.age = 0
-        assert idp.login(client, "user", register=True).headers["location"] == "/"
+        landing = idp.login(client, "user", register=True).headers["location"]
+        assert landing == "/onboarding"
         client.cookies.clear()
         idp.age = age
         assert idp.login(client, "user").status_code == 400
@@ -264,34 +298,29 @@ def test_fresh_authentication_required(storage, age):
 
 
 def test_organization_routing_for_both_flows(storage, monkeypatch):
+    monkeypatch.setenv("AUTH_PROVIDER", "zitadel")
     monkeypatch.setenv("OIDC_ISSUER", ISSUER)
     monkeypatch.setenv("OIDC_CLIENT_ID", "client")
     monkeypatch.setenv("OIDC_ORIGIN", ORIGIN)
     monkeypatch.setenv("OIDC_EXTRA_SCOPES", '["openid","urn:example:org:123"]')
     api = workspace_app(storage, Login.load(), httpx.MockTransport(IdP()))
     with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
-        login = client.get("/auth/login?scope=other").headers["location"]
-        registration = client.post("/auth/register", headers={"origin": ORIGIN}).json()[
-            "redirect"
-        ]
+        login = start_login(client, query={"scope": "other"}).json()["redirect"]
+        registration = start_login(client, register=True).json()["redirect"]
         for url in (login, registration):
             params = parse_qs(urlsplit(url).query)
-            assert params["scope"] == ["openid urn:example:org:123"]
+            assert params["scope"] == ["openid profile email urn:example:org:123"]
             assert params["code_challenge_method"] == ["S256"]
 
 
-def test_registration_prompt_override_is_separate_from_login(storage):
+def test_registration_prompt_is_separate_from_login(storage):
     idp = IdP()
-    cfg = Login(
-        issuer=ISSUER, origin=ORIGIN, client_id="client", registration_prompt="create"
-    )
+    cfg = Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
     api = workspace_app(storage, cfg, httpx.MockTransport(idp))
     with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
-        url = client.post("/auth/register", headers={"origin": ORIGIN}).json()[
-            "redirect"
-        ]
+        url = start_login(client, register=True).json()["redirect"]
         assert parse_qs(urlsplit(url).query)["prompt"] == ["create"]
-        url = client.get("/auth/login").headers["location"]
+        url = start_login(client).json()["redirect"]
         assert parse_qs(urlsplit(url).query)["prompt"] == ["login"]
 
 
@@ -488,10 +517,10 @@ def test_sign_in_rejects_non_object_provider_response(storage, path):
 
     with app(storage, provider) as client:
         if path == "/.well-known/openid-configuration":
-            assert client.get("/auth/login").status_code == 503
+            assert start_login(client).status_code == 503
         else:
             assert idp.login(client, "owner").status_code == 400
-        assert client.get("/auth/accounts").status_code == 401
+        assert client.get("/api/account").status_code == 401
 
 
 def test_login_denials(storage):
@@ -501,7 +530,7 @@ def test_login_denials(storage):
         assert idp.login(c, "owner").status_code == 400
         assert c.get("/api/workspace").status_code == 401
         idp.methods = ["plain"]
-        assert c.get("/auth/login").status_code == 503
+        assert start_login(c).status_code == 503
 
 
 async def test_per_user_crud_and_revocation(storage):
@@ -570,7 +599,7 @@ async def test_per_user_crud_and_revocation(storage):
                     == 404
                 )
         sid = client.cookies.get(COOKIE)
-        assert client.post("/auth/logout", headers=alice).status_code == 303
+        assert client.post("/auth/logout", headers=alice).status_code == 204
         assert (
             client.get(
                 "/api/workspace", headers={**auth, "Cookie": COOKIE + "=" + sid}
@@ -600,6 +629,18 @@ async def test_per_user_crud_and_revocation(storage):
                 assert "user-secret" not in repr(row)
 
 
+async def test_only_an_owner_can_activate_a_provisioned_workspace(storage):
+    founder = db.identity(ISSUER, "founder")
+    guest = db.identity(ISSUER, "guest")
+    async with AsyncSession(storage) as session, session.begin():
+        row = await session.get(db.Workspace, "local")
+        await own(session, row, founder)
+        await db.add_member(session, row.identity, guest, "member")
+        assert await db.login_state(session, guest, register=True) == "onboarding"
+        assert await db.login_state(session, founder, register=True) == "active"
+        assert await db.login_state(session, guest, register=False) == "active"
+
+
 async def test_registered_workspace_tokens_and_restart(storage):
     from unittest.mock import AsyncMock
 
@@ -624,7 +665,7 @@ async def test_registered_workspace_tokens_and_restart(storage):
         row.id = owner
         assert not row.identity
         assert (await session.exec(select(db.ApiToken))).first() is None
-        row.identity = db.identity(ISSUER, "alice")
+        await own(session, row, db.identity(ISSUER, "alice"))
     idp = IdP()
     with app(storage, idp) as client:
         assert (
@@ -741,10 +782,7 @@ def test_only_configured_hosts_can_select_callback(storage):
     )
     api = workspace_app(storage, cfg, httpx.MockTransport(idp))
     with TestClient(api, base_url=lan, follow_redirects=False) as client:
-        assert (
-            client.get("/auth/login", headers={"host": "unknown.test"}).status_code
-            == 400
-        )
+        assert start_login(client, headers={"host": "unknown.test"}).status_code == 400
         assert idp.login(client, "lan-user", register=True).status_code == 303
         assert idp.params["redirect_uri"] == [lan + "/auth/callback"]
         csrf = client.get("/api/workspace").json()["csrf_token"]
@@ -782,7 +820,7 @@ def test_http_without_server_certificate(storage):
             client.post(
                 "/auth/logout", headers={"origin": url, "X-CSRF-Token": csrf}
             ).status_code
-            == 303
+            == 204
         )
         assert client.get("/api/workspace").status_code == 401
 
@@ -790,10 +828,10 @@ def test_http_without_server_certificate(storage):
 async def test_matching_unregistered_identity_still_requires_registration(storage):
     from starlette.websockets import WebSocketDisconnect
 
-    identity = db.identity(ISSUER, "unregistered")
     async with AsyncSession(storage) as session, session.begin():
         row = await session.get(db.Workspace, "local")
-        row.identity = identity
+        await own(session, row, db.identity(ISSUER, "unregistered"))
+        identity = row.identity
         session.add(
             db.ApiToken(
                 owner=row.id,
@@ -856,7 +894,7 @@ async def test_no_credential_before_verified_ownership(storage):
         async with AsyncSession(storage) as session, session.begin():
             record = await session.get(db.Workspace, "local")
             assert record is not None
-            record.identity = db.identity(ISSUER, "alice")
+            await own(session, record, db.identity(ISSUER, "alice"))
         assert client.get("/v1/models", headers=headers).status_code == 401
 
 
@@ -1118,7 +1156,9 @@ async def test_delegated_provider(storage, monkeypatch, kind):
             )
             assert (
                 client.get(oauth.CALLBACK, params=args).headers["location"]
-                == "/w/"
+                == "/o/"
+                + client.get("/api/account").json()["account"]["id"]
+                + "/w/"
                 + client.headers["X-Workspace-ID"]
                 + "/providers/connections/provider-my?oauth=connected"
             )
@@ -1556,7 +1596,9 @@ async def test_openrouter_authorization(storage):
         )
         assert (
             c.get(callback, params=args).headers["location"]
-            == "/w/"
+            == "/o/"
+            + c.get("/api/account").json()["account"]["id"]
+            + "/w/"
             + c.headers["X-Workspace-ID"]
             + "/providers/connections/provider-work?oauth=connected"
         )
@@ -2277,7 +2319,6 @@ def test_oauth_basic_form_encodes_both_credentials(storage):
         issuer=ISSUER,
         origin=ORIGIN,
         client_id="client:+ /%",
-        method="client_secret_basic",
         secret=SecretStr("s+ :%/é"),
     )
 

@@ -1,3 +1,4 @@
+import { accountId, localPage, workspaceId } from "@/lib/navigation";
 import { fieldText } from "@/lib/field-value";
 import type { ListAccountLogsParams } from "@/lib/api/generated";
 
@@ -43,8 +44,7 @@ export function filters(
   const stream = choice("stream", ["true", "false"]);
   return {
     period: choice("period", ["1h", "24h", "7d", "30d"] as const) ?? "24h",
-    ...(typeof window !== "undefined" &&
-    location.pathname.startsWith("/account/")
+    ...(typeof window !== "undefined" && accountId() && !workspaceId()
       ? { workspace_id: match("workspace_id", tracePattern) }
       : {}),
     mode: input.get("mode") === "evaluation" ? "evaluation" : "live",
@@ -73,7 +73,7 @@ function query(values: ListAccountLogsParams) {
   }
   if (
     typeof window !== "undefined" &&
-    /^\/(?:account\/|w\/[a-f0-9]{32}\/)logs(?:\/|$)/.test(location.pathname) &&
+    /^\/logs(?:\/|$)/.test(localPage()) &&
     new URLSearchParams(location.search).get("view") === "calls"
   )
     params.set("view", "calls");

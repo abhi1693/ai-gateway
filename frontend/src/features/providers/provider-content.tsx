@@ -1,5 +1,6 @@
 "use client";
 
+import { setupAuthorization, setupPath } from "../workspace/setup-path";
 import { confirmed, notifyError } from "@/ui/feedback";
 import { references } from "@/features/aliases/graph";
 import { AliasLinks } from "@/features/aliases/alias-links";
@@ -29,7 +30,7 @@ import { Confirm } from "@/ui/organisms/confirm";
 import { Edit } from "@/features/resources/edit";
 import { Missing } from "@/features/resources/missing";
 import { recordId, type View } from "@/features/resources/records";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import {
   useDeleteProvider,
   useDisconnectSubscription,
@@ -43,6 +44,16 @@ function useAuthorizationNotice(view: View, data: Context["data"]) {
   useEffect(() => {
     const url = new URL(location.href);
     const error = url.searchParams.get("oauth");
+    if (error && setupAuthorization(false)) {
+      if (error === "connected") {
+        location.replace(scopedHref("/overview"));
+        return;
+      }
+      if (error === "failed" || error === "openrouter_failed") {
+        location.replace(scopedHref(setupPath + "?failed=1"));
+        return;
+      }
+    }
     if (
       view === "detail" &&
       (error === "connected" || error === "reconnected")
@@ -89,14 +100,17 @@ export function ProviderContent({
   const group = params.has("provider")
     ? providerGroups(data).find((p) => p.id === params.get("provider"))
     : undefined;
+  const editable = canManage(data.role);
+  if (!editable && (view === "add" || view === "edit"))
+    return <Link href="/providers/connections">View provider accounts</Link>;
   function actions(c: Connection, compact = false) {
     return (
       <div className="actions">
         {!compact && c.id !== "typesafe" && (
           <OpenPlayground variant="primary" account={c.name} />
         )}
-        <Edit href={href(c)} name={c.name} compact={compact} />
-        {c.kind !== "managed" && (
+        {editable && <Edit href={href(c)} name={c.name} compact={compact} />}
+        {editable && c.kind !== "managed" && (
           <Confirm
             label="Disconnect"
             title={"Disconnect " + c.name + "?"}
@@ -272,7 +286,9 @@ function ProviderDetails({
                   : []),
               ]}
             />
-            <SavedConnectionCheck ctx={ctx} account={c.name} />
+            {canManage(data.role) && (
+              <SavedConnectionCheck ctx={ctx} account={c.name} />
+            )}
           </DetailSection>
           <Features ctx={ctx} name={accountName} />
         </div>

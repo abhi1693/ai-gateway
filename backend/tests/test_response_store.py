@@ -201,11 +201,10 @@ async def test_snapshot_fields():
     from storage import response_store
 
     read = response_store.read_response
-    legacy = b'{"id":"resp_old"}'
-    assert read(legacy, None) == legacy
-    with pytest.raises(HTTPException) as exc:
-        read(legacy, QueryParams())
-    assert exc.value.status_code == 404
+    for params in (None, QueryParams()):
+        with pytest.raises(HTTPException) as exc:
+            read(b'{"id":"incomplete"}', params)
+        assert exc.value.status_code == 503
     image = {"type": "input_image", "image_url": "data:image/png;base64,AAAA"}
     call = {
         "type": "function_call",

@@ -1,8 +1,9 @@
 "use client";
 
+import { inSetup, setupPath } from "../workspace/setup-path";
 import { visit } from "@/lib/navigation";
 import { DetailHeader } from "@/ui/organisms/detail";
-import { Button } from "@/ui/atoms";
+import { Button, Link } from "@/ui/atoms";
 import { ProviderIcon } from "./provider-icon";
 import { ProviderForm } from "./provider-form";
 import { useState, useRef } from "react";
@@ -64,6 +65,7 @@ export function Connect({
   }
   const connectionPrefix =
     method === "oauth" && provider?.id === "openai" ? "codex-" : "provider-";
+  const guided = inSetup();
   const backLabel = (name: string) => {
     if (method && methods.length > 1) return "Back";
     return initial ? name + " accounts" : "Providers";
@@ -87,44 +89,71 @@ export function Connect({
         </section>
       ) : (
         <>
-          <DetailHeader
-            heading={heading}
-            icon={<ProviderIcon id={provider.icon ?? provider.id} />}
-            title={
-              editing ? "Edit " + editing : "Add " + provider.name + " account"
-            }
-            back={
-              editing
-                ? {
-                    href:
-                      "/providers/connections/" + connectionPrefix + editing,
-                    label: editing,
-                  }
-                : {
-                    label: backLabel(provider.name),
-                    disabled: locked || busy,
-                    onClick: () => {
-                      if (method && methods.length > 1)
-                        return change({ provider });
-                      if (initial) return visit(groupHref(provider.id));
-                      return change();
-                    },
-                  }
-            }
-          >
-            {editing && <span>{provider.name}</span>}
-            {method &&
-              (methods.length > 1 || (editing && method === "oauth")) && (
-                <span>{authLabel(provider, method)}</span>
+          {guided ? (
+            <div className="setup-provider-title">
+              <ProviderIcon id={provider.icon ?? provider.id} />
+              <h1 ref={heading} tabIndex={-1}>
+                Connect {provider.name}
+              </h1>
+              {method && methods.length > 1 ? (
+                <Button
+                  variant="quiet"
+                  disabled={busy || locked}
+                  onClick={() => change({ provider })}
+                >
+                  Change method
+                </Button>
+              ) : (
+                <Link href={setupPath}>Choose another provider</Link>
               )}
-          </DetailHeader>
-          {!editing && provider.profile && (
-            <p className="detail-note">{provider.profile.description}</p>
+            </div>
+          ) : (
+            <>
+              {" "}
+              <DetailHeader
+                heading={heading}
+                icon={<ProviderIcon id={provider.icon ?? provider.id} />}
+                title={
+                  editing
+                    ? "Edit " + editing
+                    : "Add " + provider.name + " account"
+                }
+                back={
+                  editing
+                    ? {
+                        href:
+                          "/providers/connections/" +
+                          connectionPrefix +
+                          editing,
+                        label: editing,
+                      }
+                    : {
+                        label: backLabel(provider.name),
+                        disabled: locked || busy,
+                        onClick: () => {
+                          if (method && methods.length > 1)
+                            return change({ provider });
+                          if (initial) return visit(groupHref(provider.id));
+                          return change();
+                        },
+                      }
+                }
+              >
+                {editing && <span>{provider.name}</span>}
+                {method &&
+                  (methods.length > 1 || (editing && method === "oauth")) && (
+                    <span>{authLabel(provider, method)}</span>
+                  )}
+              </DetailHeader>
+              {!editing && provider.profile && (
+                <p className="detail-note">{provider.profile.description}</p>
+              )}
+            </>
           )}
           <section className={method ? "connect-full" : "connect-panel"}>
             {!method && (
               <>
-                <p>How would you like to connect?</p>
+                {!guided && <p>How would you like to connect?</p>}
                 <div className="methods">
                   {methods.map((m) => (
                     <Button

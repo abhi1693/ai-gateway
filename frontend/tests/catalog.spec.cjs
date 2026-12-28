@@ -173,7 +173,7 @@ test("local provider shows only its own models with links back to their workspac
   await expect(result(page, "Local")).toContainText("Studio · lab");
   await expect(
     page.getByRole("link", { name: "Local", exact: true }),
-  ).toHaveAttribute("href", new RegExp("/w/" + app.data.owner + "/models/"));
+  ).toHaveAttribute("href", new RegExp(app.workspaceRoot + "/models/"));
   await expect(result(page, "Dialog")).toHaveCount(0);
 });
 
@@ -203,7 +203,7 @@ for (const [section, path] of [
       ).toBeVisible();
       await expect(
         page.getByRole("link", { name: "Back to list" }),
-      ).toHaveAttribute("href", "/w/" + app.data.owner + "/" + section);
+      ).toHaveAttribute("href", app.workspaceRoot + "/" + section);
     },
   );
 }

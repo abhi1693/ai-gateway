@@ -269,9 +269,15 @@ async def test_file_metadata(storage):
             second.id,
             first.id,
         ]
+        from sqlalchemy.exc import IntegrityError
+
+        with pytest.raises(IntegrityError):
+            async with db.AsyncSession(storage) as session, session.begin():
+                row = await session.get(db.BatchInput, first.id)
+                row.size_bytes = None
         async with db.AsyncSession(storage) as session, session.begin():
             old = await session.get(db.BatchInput, first.id)
-            old.size_bytes = None
+            old.payload = b"unreadable"
             new = await session.get(db.BatchInput, second.id)
             new.payload = b"unreadable"
         page = await c.get("/v1/files?order=asc")

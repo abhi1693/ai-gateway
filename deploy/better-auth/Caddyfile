@@ -1,0 +1,26 @@
+{
+    servers {
+        trusted_proxies static {$HOST_BRIDGE}
+        trusted_proxies_strict
+        client_ip_headers X-Forwarded-For
+    }
+    admin off
+    auto_https off
+}
+
+:4501 {
+    @issuer expression `"https://" + {http.request.host} + "/api/auth" == "{$OIDC_ISSUER}"`
+    handle @issuer {
+        reverse_proxy better-auth:3000 {
+            header_up X-Forwarded-Proto https
+            header_up X-Gateway-Client-IP {client_ip}
+            header_up -CF-Connecting-IP
+            header_up -X-Real-IP
+        }
+    }
+    @gateway host localhost 127.0.0.1 {$LAN_IP}
+    handle @gateway {
+        reverse_proxy router:4501
+    }
+    respond 404
+}

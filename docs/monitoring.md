@@ -1,6 +1,6 @@
 # Monitoring AI Gateway
 
-Open [Activity](http://localhost:4501/account/activity) or [Logs](http://localhost:4501/account/logs) to review all of your workspaces together. Use the workspace filter to narrow the account view. Enter a workspace for **Overview** and **Logs** scoped to that workspace. The router, PostgreSQL and the existing metadata worker supply the data. No external service or new credential is required. The operator integrations below are optional and disabled by default.
+Open **Activity** at `/o/<org-id>/activity` or **Logs** at `/o/<org-id>/logs` to review all of your workspaces together. Use the workspace filter to narrow the account view. Enter a workspace for **Overview** and **Logs** scoped to that workspace. The router, PostgreSQL and the existing metadata worker supply the data. No external service or new credential is required. The operator integrations below are optional and disabled by default.
 
 Account **Activity** and workspace **Overview** compare periods, rank models and tokens, and break down usage over time. The report counts a request once against the final answer model. Dispatched calls contribute their own reported usage, including failed attempts and classification. Estimated USD covers only priced calls. Missing prices and subscription usage are not evidence of zero cost. Token counts depend on what each provider reports. Compare periods with similar reporting coverage. Identical model IDs can span workspaces. Token rows retain the issuing workspace.
 

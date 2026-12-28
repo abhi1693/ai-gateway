@@ -104,7 +104,7 @@ export function AliasPreview({
           </p>
         )}
         <div className="detail-foot">
-          <Link href="/caching/defaults">
+          <Link href="/caching/defaults/edit">
             Workspace defaults <ChevronRight />
           </Link>
         </div>

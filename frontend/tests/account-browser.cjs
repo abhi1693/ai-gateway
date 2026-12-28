@@ -42,7 +42,8 @@ async function checkChartTooltip(interval, screenshot) {
     });
 }
 
-async function run({ origin, cookies, first }) {
+async function run({ origin, organization, cookies, first }) {
+  const orgPath = "/o/" + organization;
   const browser = await chromium.launch({ headless: true, channel: "chrome" });
   try {
     const desktop = { width: 1915, height: 938 };
@@ -55,7 +56,7 @@ async function run({ origin, cookies, first }) {
         return r.abort();
       }
       if (url.pathname.startsWith("/api/workspace")) {
-        const id = new URL(r.request().frame().url()).pathname.split("/")[2];
+        const id = new URL(r.request().frame().url()).pathname.split("/")[4];
         if (!id || id !== r.request().headers()["x-workspace-id"])
           errors.push("scope mismatch " + url.pathname);
       }
@@ -116,7 +117,7 @@ async function run({ origin, cookies, first }) {
         });
     };
     await p.goto(origin);
-    await p.waitForURL(origin + "/account/workspaces");
+    await p.waitForURL(origin + orgPath + "/workspaces");
     await link("Providers").click();
     await link("OpenAI").waitFor();
     await p
@@ -149,7 +150,7 @@ async function run({ origin, cookies, first }) {
     await link(localModel).waitFor();
     await shot("catalog-local-provider");
     await link(localModel).click();
-    await p.waitForURL(origin + "/w/" + first + "/models/*");
+    await p.waitForURL(origin + orgPath + "/w/" + first + "/models/*");
     await p.getByRole("heading", { name: localModel, exact: true }).waitFor();
     await link("Models").click();
     await link(localModel).waitFor();
@@ -161,7 +162,7 @@ async function run({ origin, cookies, first }) {
     assert.equal(await link("gemma2:2b").count(), 0);
     assert.equal(await link("gemma3:1b").count(), 1);
     await shot("workspace-catalog-local");
-    await p.goto(origin + "/account/models");
+    await p.goto(origin + orgPath + "/models");
     const task = p.getByRole("combobox", { name: "Model task" });
     await pickOption(task, "embedding");
     await link("Text Embedding 3 Small")
@@ -190,7 +191,7 @@ async function run({ origin, cookies, first }) {
     assert.equal(await workspaceAccess.count(), 1);
     assert.equal(
       await workspaceAccess.getAttribute("href"),
-      "/account/workspaces",
+      orgPath + "/workspaces",
     );
     assert.equal(await p.locator(".catalog-path-foot").count(), 0);
     await link("Scheduled shutdown · Feb 10, 2027").waitFor();
@@ -282,9 +283,9 @@ async function run({ origin, cookies, first }) {
     await failure.getByRole("button", { name: "Dismiss notification" }).click();
     await failure.waitFor({ state: "detached" });
     const second = await link("Design studio").getAttribute("href");
-    assert.match(second, /^\/w\/[a-f0-9]{32}\/overview$/);
+    assert.match(second, /^\/o\/[a-f0-9]{32}\/w\/[a-f0-9]{32}\/overview$/);
     const another = await ctx.newPage();
-    await another.goto(origin + "/w/" + first + "/tokens");
+    await another.goto(origin + orgPath + "/w/" + first + "/tokens");
     await another.getByRole("button", { name: /Switch workspace/ }).waitFor();
     // Keep the isolation check open, but run interactions in the foreground.
     // Chrome throttles animation frames used by Playwright in background tabs.
@@ -297,11 +298,10 @@ async function run({ origin, cookies, first }) {
       name: "Find workspace",
     });
     await workspaceSearch.fill("Design");
-    await link("Design studio").waitFor();
-    assert.equal(
-      await p.getByRole("link", { name: /^Default workspace/ }).count(),
-      0,
-    );
+    const option = (name) =>
+      p.locator(".scope-menu").getByRole("link", { name });
+    await option("Design studio").waitFor();
+    assert.equal(await option(/^Default workspace/).count(), 0);
     await workspaceSearch.press("Escape");
     await link("Models").click();
     await link("Workspace models").waitFor();
@@ -365,7 +365,7 @@ async function run({ origin, cookies, first }) {
     await p.getByText(/Connected · 1 model ·/).waitFor();
     const accountName = p.getByLabel("Account name", { exact: true });
     assert(await accountName.isEditable());
-    assert.equal(await p.getByText("Rename account").count(), 0);
+    assert.equal(await p.getByText("Rename organization").count(), 0);
     await p.getByLabel("Concurrent requests").fill("5");
     await accountName.fill("codex");
     await p.getByText(/The name codex is reserved/).waitFor();
@@ -405,12 +405,17 @@ async function run({ origin, cookies, first }) {
     await link("studio-demo").waitFor();
     await shot("provider-accounts");
     await another.goto(
-      origin + "/w/" + first + "/providers/connections?provider=openai",
+      origin +
+        orgPath +
+        "/w/" +
+        first +
+        "/providers/connections?provider=openai",
     );
     await another.getByRole("link", { name: "Add account" }).waitFor();
     assert.equal(await another.getByText("studio-main").count(), 0);
-    await another.goto(origin + "/w/" + first + "/tokens");
-    await link("Account").click();
+    await another.goto(origin + orgPath + "/w/" + first + "/tokens");
+    await p.locator(".scope-name").first().click();
+    await button("User menu").click();
     await link("Profile").click();
     await link("Publishing").waitFor();
     await p.getByText("Paused", { exact: true }).waitFor();
@@ -436,22 +441,24 @@ async function run({ origin, cookies, first }) {
     );
     await link("Research").click();
     await p.waitForURL(
-      origin + "/w/" + first + "/tokens/" + "2".padStart(32, "0"),
+      origin + orgPath + "/w/" + first + "/tokens/" + "2".padStart(32, "0"),
     );
     await button("Switch workspace").click();
     await workspaceSearch.fill("Design studio");
     await workspaceSearch.press("ArrowDown");
     assert(
-      await link("Design studio").evaluate((a) => a === document.activeElement),
+      await option("Design studio").evaluate(
+        (a) => a === document.activeElement,
+      ),
     );
     await p.keyboard.press("Enter");
     await p.waitForURL(origin + second.replace("/overview", "/tokens"));
     assert.equal(await link("Publishing").count(), 0);
     await button("Switch workspace").click();
-    await p.getByRole("link", { name: /^Default workspace/ }).click();
-    await p.waitForURL(origin + "/w/" + first + "/tokens");
+    await option(/^Default workspace/).click();
+    await p.waitForURL(origin + orgPath + "/w/" + first + "/tokens");
     await link("Publishing").waitFor();
-    await link("Account").click();
+    await p.locator(".scope-name").first().click();
     await link("Activity").click();
     await p.getByText("gpt-5-mini", { exact: true }).first().waitFor();
     const automatic = async () => {
@@ -471,17 +478,19 @@ async function run({ origin, cookies, first }) {
     await automatic();
     assert.equal(await p.locator(".usage-report .cost-strip").count(), 0);
     await p.locator(".activity-metrics").getByText("Known API spend").waitFor();
-    // The rail follows the viewport even when the activity report is taller.
-    const switcher = button("Switch account");
-    const checkSwitcher = async () => {
-      const box = await switcher.boundingBox();
-      assert(box, "Account switcher is visible");
-      const gap = p.viewportSize().height - box.y - box.height;
-      assert(gap >= 0 && gap <= 24, "Account switcher stays at the bottom");
+    const identity = button("User menu");
+    const checkUserMenu = async () => {
+      const box = await identity.boundingBox();
+      assert(box, "User menu is visible");
+      const gap = p.viewportSize().width - box.x - box.width;
+      assert(
+        gap >= 0 && gap <= 32 && box.y >= 0 && box.y <= 24,
+        "User menu stays at the top right",
+      );
     };
-    await checkSwitcher();
+    await checkUserMenu();
     await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await checkSwitcher();
+    await checkUserMenu();
     await p.evaluate(() => window.scrollTo(0, 0));
 
     // Match the viewport to the report for the full-page README screenshot.
@@ -490,7 +499,7 @@ async function run({ origin, cookies, first }) {
         () => document.documentElement.scrollHeight,
       );
       await p.setViewportSize({ ...desktop, height });
-      await checkSwitcher();
+      await checkUserMenu();
     }
     await shot("account-activity");
     if (process.env.BROWSER_ARTIFACTS) await p.setViewportSize(desktop);
@@ -503,7 +512,7 @@ async function run({ origin, cookies, first }) {
     const localActivity = activityTable.getByRole("link", { name: localModel });
     await localActivity.waitFor();
     assert(
-      (await localActivity.getAttribute("href")).startsWith("/account/logs?"),
+      (await localActivity.getAttribute("href")).startsWith(orgPath + "/logs?"),
     );
     await activityTable.getByText("1 of 2 calls reported").waitFor();
     assert.equal(
@@ -605,7 +614,7 @@ async function run({ origin, cookies, first }) {
     await pickOption(scope, { label: "Design studio" });
     await p.getByText(/No matching requests/).waitFor();
     await p.setViewportSize({ width: 390, height: 844 });
-    await p.goto(origin + "/account/workspaces");
+    await p.goto(origin + orgPath + "/workspaces");
     await link("Design studio").waitFor();
     await p
       .getByRole("link", { name: "Default workspace costs this month" })
@@ -615,7 +624,8 @@ async function run({ origin, cookies, first }) {
       0,
     );
     await shot("account-mobile");
-    await button("Open menu").click();
+    await link("Design studio").click();
+    await p.waitForURL(origin + second);
     await button("Switch workspace").click();
     await shot("switcher-mobile");
     await p.keyboard.press("Escape");
@@ -623,14 +633,15 @@ async function run({ origin, cookies, first }) {
       await button("Switch workspace").getAttribute("aria-expanded"),
       "false",
     );
-    await p.keyboard.press("Escape");
-    await link("Design studio").click();
-    await p.waitForURL(origin + second);
     await p.getByRole("heading", { name: "Overview", exact: true }).waitFor();
     await automatic();
-    await p.getByText("No activity in this period", { exact: true }).waitFor();
+    await p.getByText("No activity in this period").waitFor();
+    assert.equal(
+      await p.getByRole("link", { name: "Resume setup" }).count(),
+      0,
+    );
     await shot("workspace-empty");
-    await p.goto(origin + "/w/" + first + "/overview");
+    await p.goto(origin + orgPath + "/w/" + first + "/overview");
     await p.getByText("gpt-5-mini", { exact: true }).first().waitFor();
     await shot("workspace-overview-mobile");
     await p.setViewportSize({ width: 1440, height: 900 });
@@ -645,7 +656,7 @@ async function run({ origin, cookies, first }) {
     await p.setViewportSize({ width: 390, height: 844 });
     await shot("workspace-local-activity-mobile");
     await localActivity.click();
-    await p.waitForURL(origin + "/w/" + first + "/logs?*");
+    await p.waitForURL(origin + orgPath + "/w/" + first + "/logs?*");
     assert.equal(new URL(p.url()).searchParams.get("model"), localModel);
     await p.getByRole("table", { name: "requests" }).waitFor();
     await p
@@ -653,7 +664,7 @@ async function run({ origin, cookies, first }) {
       .first()
       .waitFor();
     assert.equal(await p.getByRole("link", { name: /Open trace/ }).count(), 2);
-    await p.goto(origin + "/w/" + first + "/overview");
+    await p.goto(origin + orgPath + "/w/" + first + "/overview");
     await p.getByText("gpt-5-mini", { exact: true }).first().waitFor();
     await p.setViewportSize({ width: 390, height: 844 });
     assert.equal(await button("Provider health").count(), 0);
@@ -671,10 +682,9 @@ async function run({ origin, cookies, first }) {
     assert(await modal.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
     await shot("workspace-log-mobile");
     await button("Close request details").click();
-    await button("Open menu").click();
-    await link("Account").click();
+    await p.locator(".scope-name").first().click();
     await p.setViewportSize({ width: 1440, height: 900 });
-    await p.goto(origin + "/account/activity");
+    await p.goto(origin + orgPath + "/activity");
     await button("Costs").click();
     await p
       .locator(".cost-headline")
@@ -684,7 +694,7 @@ async function run({ origin, cookies, first }) {
     await shot("costs-account");
     assert.equal(await button("Budgets").count(), 0);
     await link("Budgets").click();
-    await p.waitForURL(origin + "/account/budgets");
+    await p.waitForURL(origin + orgPath + "/budgets");
     await p.getByRole("heading", { name: "Budgets", exact: true }).waitFor();
     await button("New budget").click();
     assert.equal(
@@ -724,7 +734,7 @@ async function run({ origin, cookies, first }) {
     await p
       .getByText("No provider calls match this period and filters.")
       .waitFor();
-    await p.goto(origin + "/w/" + first + "/overview?view=costs");
+    await p.goto(origin + orgPath + "/w/" + first + "/overview?view=costs");
     await p
       .locator(".cost-headline")
       .getByText("60 / 88", { exact: true })
@@ -747,7 +757,7 @@ async function run({ origin, cookies, first }) {
     await p.setViewportSize({ width: 1440, height: 900 });
     assert.equal(await button("Budgets").count(), 0);
     await link("Budgets").click();
-    await p.waitForURL(origin + "/w/" + first + "/budgets");
+    await p.waitForURL(origin + orgPath + "/w/" + first + "/budgets");
     await p
       .getByRole("table", { name: "budgets" })
       .getByText("Enforce")
@@ -758,7 +768,7 @@ async function run({ origin, cookies, first }) {
     );
     assert.equal(
       await link("Account budgets").getAttribute("href"),
-      "/account/budgets",
+      orgPath + "/budgets",
     );
     await button("New budget").click();
     assert.equal(
@@ -830,13 +840,13 @@ async function run({ origin, cookies, first }) {
     await shot("budgets-mobile");
     await p.setViewportSize({ width: 1440, height: 900 });
     await button("Switch workspace").click();
-    await link("Design studio").click();
+    await option("Design studio").click();
     await p.waitForURL(origin + second.replace("/overview", "/budgets"));
     await p.getByText("No budgets set.", { exact: true }).waitFor();
     assert.equal(await p.getByRole("progressbar").count(), 0);
     await button("Switch workspace").click();
-    await p.getByRole("link", { name: /^Default workspace/ }).click();
-    await p.waitForURL(origin + "/w/" + first + "/budgets");
+    await option(/^Default workspace/).click();
+    await p.waitForURL(origin + orgPath + "/w/" + first + "/budgets");
     await checkMeter("limit", "4.6% over");
     for (const [amount, tone, status] of [
       ["1.62", "limit", "At limit"],
@@ -946,7 +956,7 @@ async function run({ origin, cookies, first }) {
         .count(),
       2,
     );
-    await p.goto(origin + "/w/" + first + "/budgets");
+    await p.goto(origin + orgPath + "/w/" + first + "/budgets");
     await link("Overview").click();
     await button("Costs").click();
     await p.getByRole("button", { name: /Review 28 unresolved/ }).click();
@@ -971,7 +981,10 @@ async function run({ origin, cookies, first }) {
       .first()
       .waitFor();
     await shot("costs-statement");
-    await p.goto(origin + "/account/workspaces");
+    const directory = await p.goto(origin + orgPath + "/workspaces");
+    assert.equal(directory.status(), 200);
+    await link("Design studio").waitFor();
+    assert.equal(await link("Design studio").getAttribute("href"), second);
     await button("Make Design studio default").click();
     await button("Make Default workspace default").click();
     await button("Delete Design studio").click();
@@ -982,7 +995,10 @@ async function run({ origin, cookies, first }) {
     assert.equal(await link("Design studio").count(), 0);
     assert.equal((await p.goto(origin + second)).status(), 404);
     await another.reload();
-    assert.equal(new URL(another.url()).pathname, "/w/" + first + "/tokens");
+    assert.equal(
+      new URL(another.url()).pathname,
+      orgPath + "/w/" + first + "/tokens",
+    );
     assert.deepEqual(errors, []);
     await coverage?.finish();
   } finally {

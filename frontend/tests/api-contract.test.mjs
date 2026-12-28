@@ -32,7 +32,7 @@ test("rejects unrelated origins, non-API paths and unscoped workspace calls befo
       detail: "Invalid API path.",
     });
   }
-  location.pathname = "/account/profile";
+  location.pathname = "/o/" + "b".repeat(32) + "/profile";
   await assert.rejects(workspaceFetch("/api/workspace/jobs"), {
     status: 400,
     detail: "Select a workspace to continue.",
@@ -60,7 +60,7 @@ test("the shared transport handles binary, empty, nested and non-JSON responses"
     status: 500,
     detail: "Request failed. Check the form and try again.",
   });
-  await assert.rejects(request("/auth/accounts"), { status: 401 });
+  await assert.rejects(request("/auth/start"), { status: 401 });
   assert.deepEqual(redirects, []);
 });
 
@@ -97,7 +97,7 @@ test("a tab pins its first session and never returns another account's data", as
     headers: { "X-CSRF-Token": "submitted" },
   });
   assert.equal(calls[3].headers.get("x-csrf-token"), "submitted");
-  await assert.rejects(request("/auth/accounts"), { status: 401 });
+  await assert.rejects(request("/auth/start"), { status: 401 });
   assert.deepEqual(redirects, []);
   await assert.rejects(request("/api/workspace"), { status: 401 });
   await assert.rejects(request("/api/account"), {

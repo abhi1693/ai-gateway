@@ -131,14 +131,11 @@ test("a project change resets previous grants and only allows the project's pinn
   await choose(project, "frozen");
   await expect(
     page.getByRole("link", { name: "Connect a provider" }),
-  ).toHaveAttribute(
-    "href",
-    "/w/" + app.data.owner + "/providers/connections/add",
-  );
+  ).toHaveAttribute("href", app.workspaceRoot + "/providers/connections/add");
   await check(page, aliasesOnly).check();
   await expect(
     page.getByRole("link", { name: "Add an alias" }),
-  ).toHaveAttribute("href", "/w/" + app.data.owner + "/aliases/add");
+  ).toHaveAttribute("href", app.workspaceRoot + "/aliases/add");
   await app.button("Cancel").click();
   await expect(page).toHaveURL(/\/tokens$/);
 });
@@ -348,7 +345,7 @@ for (const suffix of ["", "/edit"]) {
       await expect(heading(page, "Record unavailable")).toBeVisible();
       await expect(
         page.getByRole("link", { name: "Back to list" }),
-      ).toHaveAttribute("href", "/w/" + app.data.owner + list);
+      ).toHaveAttribute("href", app.workspaceRoot + list);
       await expect(app.button(create)).toHaveCount(0);
       await expect(app.button("Save changes")).toHaveCount(0);
     },

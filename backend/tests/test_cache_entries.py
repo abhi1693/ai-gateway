@@ -8,6 +8,7 @@ from test_account import SCOPE, account, create
 from test_cache_admin import CONNECTIONS, DRAFT
 from test_playground import CHATS, SEND, respond, signed_in, submission
 from test_response_cache import STATUS, enable_workspace
+from test_workspace import IdP
 
 LOCAL = CONNECTIONS + "/local"
 ENTRIES = LOCAL + "/entries"
@@ -15,6 +16,44 @@ ENTRIES = LOCAL + "/entries"
 
 def answer_url(reply):
     return ENTRIES + "/" + reply.headers["x-ai-trace-id"]
+
+
+@pytest.mark.parametrize("direct", [False, True], ids=["listing", "answer"])
+def test_cached_playground_answers_are_private_between_managers(storage, direct):
+    from identity.browser_sessions import COOKIE
+    from test_account_members import join, shared, workspaces
+    from test_playground import configure_playground
+
+    idp = IdP()
+    with (
+        signed_in(storage, idp=idp) as (owner, _),
+        signed_in(storage, "bob", idp=idp) as (admin, _),
+    ):
+        org = shared(owner)
+        join(owner, admin, org, "admin")
+        owner.headers[SCOPE] = workspaces(owner, org)[0]["id"]
+        token = configure_playground(owner)
+        enable_workspace(owner)
+        # Use the same router and its in-memory cache with two genuine sessions.
+        other = {
+            "Cookie": f"{COOKIE}={admin.cookies[COOKIE]}",
+            "X-CSRF-Token": admin.headers["X-CSRF-Token"],
+        }
+        mine = owner.post(SEND, json=submission(token, "First chat"))
+        theirs = owner.post(SEND, json=submission(token, "Second chat"), headers=other)
+        assert mine.headers[STATUS] == theirs.headers[STATUS] == "MISS"
+        if direct:
+            assert owner.get(answer_url(mine)).status_code == 200
+            assert owner.get(answer_url(theirs), headers=other).status_code == 200
+            assert owner.get(answer_url(theirs)).status_code == 404
+            assert owner.get(answer_url(mine), headers=other).status_code == 404
+        else:
+            page = owner.get(ENTRIES + "?limit=1").json()
+            assert page["total"] == 1
+            assert page["items"][0]["chat_id"] == mine.headers["x-playground-chat"]
+            assert owner.get(ENTRIES + "?offset=1").json()["items"] == []
+            search = {"search": mine.headers["x-ai-trace-id"]}
+            assert owner.get(ENTRIES, params=search, headers=other).json()["total"] == 0
 
 
 @pytest.mark.parametrize("stream", [True, False])
@@ -162,15 +201,9 @@ async def test_cache_entries_response_replacement_and_clear_during_view(
         assert client.get(ENTRIES).json()["total"] == 0
 
 
-async def test_cache_entries_owner_session_required_even_with_token(
-    storage, monkeypatch
-):
-    import test_playground
-    from test_workspace import IdP
-
+async def test_cache_entries_owner_session_required_even_with_token(storage):
     idp = IdP()
-    monkeypatch.setattr(test_playground, "IdP", lambda: idp)
-    with signed_in(storage) as (client, _):
+    with signed_in(storage, idp=idp) as (client, _):
         token = client.post(
             "/api/workspace/tokens",
             json={"name": "Viewer", "policy": {"models": ["m"]}},

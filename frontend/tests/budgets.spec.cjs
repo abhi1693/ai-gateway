@@ -42,6 +42,7 @@ test("a budget must be positive, including amounts with twelve fractional digits
     },
   );
   await app.button("New budget").click();
+  await expect(page).toHaveURL(/\/budgets\/add$/);
   const amount = field(page, "Limit in USD");
   for (const zero of ["0", "0.000000000000"]) {
     await amount.fill(zero);
@@ -170,6 +171,14 @@ test("stale model budget edits preserve the target, revision, provider and typed
     /30% used/,
   );
   await app.button("Edit budget for vendor/chat · Every 2 days").click();
+  await expect(page).toHaveURL(
+    "https://router.invalid" +
+      app.workspaceRoot +
+      "/budgets/" +
+      current.id +
+      "/edit",
+  );
+  await page.reload();
   await expect(combo(page, "Provider")).toBeDisabled();
   await expect(field(page, "Model")).toHaveValue("vendor/chat");
   await expect(field(page, "Limit in USD")).toHaveValue("20");

@@ -1,5 +1,6 @@
 "use client";
 
+import { canManage } from "@/features/workspace/context";
 import { references } from "@/features/aliases/graph";
 import { AliasLinks } from "@/features/aliases/alias-links";
 import { Summary as CostSummary } from "@/features/costs/summary";
@@ -27,6 +28,7 @@ export function ProviderAccounts({
   actions: (account: Connection) => ReactNode;
 }>) {
   const { id, accounts, choice } = group;
+  const editable = canManage(data.role);
   const catalog = choice && !id.startsWith("custom-");
   const aliases = (c: Connection) => references(data.aliases, c.name);
   const renderModels = () => {
@@ -42,7 +44,7 @@ export function ProviderAccounts({
         title={group.name}
         icon={<ProviderIcon id={choice?.icon ?? id} />}
         back={{ href: base, label: "Provider accounts" }}
-        actions={<ProviderActions group={group} />}
+        actions={editable && <ProviderActions group={group} />}
       >
         {choice?.local && <span>Self-hosted</span>}
         {choice && (
@@ -73,9 +75,11 @@ export function ProviderAccounts({
           {!accounts.length ? (
             <>
               <h3>No accounts connected</h3>
-              <p className="detail-note">
-                Add an account to use {group.name} models in this workspace.
-              </p>
+              {editable && (
+                <p className="detail-note">
+                  Add an account to use {group.name} models in this workspace.
+                </p>
+              )}
             </>
           ) : (
             <Table
@@ -111,7 +115,9 @@ export function ProviderAccounts({
                       },
                     ]
                   : []),
-                { label: "Actions", rowAction: true, render: actions },
+                ...(editable
+                  ? [{ label: "Actions", rowAction: true, render: actions }]
+                  : []),
               ]}
             />
           )}

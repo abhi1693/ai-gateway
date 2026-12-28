@@ -1,8 +1,10 @@
 import type {
   AccountInfo,
+  FirstWorkspace,
+  OnboardingSession,
+  InvitationPreview,
   ActivityReport,
-  BrowserAccounts,
-  Registration,
+  AuthRedirect,
   ModelRegistry,
   CostReport,
   CostControls,
@@ -10,6 +12,7 @@ import type {
   Challenge,
   ErrorDetail,
   OpenRouterAuthorization,
+  AccountRef,
   Progress,
   ProviderChoice,
   ProviderInfo,
@@ -19,25 +22,40 @@ import type {
 } from "@/lib/api/generated";
 
 const owner = "0123456789abcdef0123456789abcdef";
-const session = "a".repeat(32);
 const csrf = "browser-fixture";
 const now = Math.floor(Date.now() / 1000);
 
+export const personal: AccountRef = {
+  id: "b".repeat(32),
+  name: "River",
+  role: "owner",
+  created: now,
+};
+
+export const onboarding: OnboardingSession = {
+  name: "River",
+  email: "river@example.test",
+  csrf_token: csrf,
+};
+
+export const firstWorkspace: FirstWorkspace = {
+  workspace_id: owner,
+  account_id: "a".repeat(32),
+};
+
+export const invitationPreview: InvitationPreview = {
+  name: "Studio team",
+  role: "member",
+  expires: now + 86400,
+};
+
 export function account(): AccountInfo {
   return {
-    accounts: [
-      {
-        id: session,
-        name: "River",
-        email: null,
-        expires: now + 3600,
-        label: null,
-      },
-    ],
     csrf_token: csrf,
-    active_account: session,
     name: "River",
     email: null,
+    account: personal,
+    accounts: [personal],
     workspaces: [
       {
         id: owner,
@@ -62,6 +80,8 @@ export function workspace(): WorkspaceInfo {
     owner,
     csrf_token: csrf,
     revision: 7,
+    role: "owner",
+    answered: true,
     aliases: {},
     circuits: {},
     connection_ids: {},
@@ -138,37 +158,7 @@ export const approval: OpenRouterAuthorization = {
 };
 export const error = (detail: string): ErrorDetail => ({ detail });
 
-export function signedIn(): AccountInfo {
-  const identity = account();
-  const active = identity.accounts[0];
-  identity.accounts.push(
-    {
-      ...active,
-      id: "b".repeat(32),
-      name: null,
-      email: "second@example.org",
-      label: "Studio",
-    },
-    {
-      ...active,
-      id: "c".repeat(32),
-      name: null,
-      email: "personal@example.org",
-    },
-    { ...active, id: "d".repeat(32), name: null },
-  );
-  return identity;
-}
-
-export function signedOut(): BrowserAccounts {
-  return {
-    accounts: signedIn().accounts,
-    active_account: null,
-    csrf_token: csrf,
-  };
-}
-
-export function registration(redirect: string): Registration {
+export function authRedirect(redirect: string): AuthRedirect {
   return { redirect };
 }
 
@@ -337,5 +327,28 @@ export function unmeteredActivity(): ActivityReport {
     workspaces: [
       { ...current, id: owner, name: "Studio", workspace_id: owner },
     ],
+  };
+}
+
+export function historyPage(
+  older: boolean,
+): import("@/lib/api/generated").AuditPage {
+  const id = (older ? "1" : "2").repeat(32);
+  return {
+    items: [
+      {
+        id,
+        created: now - (older ? 60 : 0),
+        actor_id: "3".repeat(32),
+        actor: "River",
+        action: older ? "workspace_deleted" : "member_role_changed",
+        target_id: "4".repeat(32),
+        label: older ? "Research" : "Sky",
+        workspace_id: older ? "5".repeat(32) : null,
+        before: older ? null : "member",
+        after: older ? null : "admin",
+      },
+    ],
+    next: older ? null : id,
   };
 }

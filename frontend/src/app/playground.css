@@ -3,7 +3,7 @@
   --pg-width: 790px;
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - 2 * var(--gutter));
+  height: calc(100dvh - var(--bar-height) - 2 * var(--gutter));
   min-height: 510px;
   gap: var(--space-4);
   min-width: 0;
@@ -812,7 +812,7 @@
 }
 @media (max-width: 900px) {
   .playground {
-    height: calc(100dvh - 60px - 2 * var(--gutter));
+    height: calc(100dvh - var(--bar-height) - 2 * var(--gutter));
     gap: 10px;
   }
   .pg-heading > h1 {

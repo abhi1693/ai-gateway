@@ -1,5 +1,6 @@
 "use client";
 
+import { canManage } from "@/features/workspace/context";
 import { DetailList } from "@/ui/organisms/detail";
 import type { CallCost } from "@/lib/api/generated";
 import { Link } from "@/ui/atoms";
@@ -15,6 +16,7 @@ export function Receipt({
   entry,
 }: Readonly<{ ctx: Scope; entry: CallCost }>) {
   const scoped = "owner" in ctx.data;
+  const role = ctx.account.account.role;
   const current =
     "owner" in ctx.data && entry.connection_id
       ? Object.entries(ctx.data.connection_ids ?? {}).find(
@@ -25,12 +27,12 @@ export function Receipt({
     <section className="account-panel cost-receipt">
       <div className="cost-heading">
         <h2>Call breakdown</h2>
-        {current && entry.channel !== "subscription" && (
+        {canManage(role) && current && entry.channel !== "subscription" && (
           <Link href={"/models/" + modelKey(current, entry.model) + "/edit"}>
             Edit rates
           </Link>
         )}
-        {entry.source !== "socket" && (
+        {role !== "billing" && entry.source !== "socket" && (
           <Link
             href={traceLink(entry.trace_id, {
               mode: entry.benchmark ? "evaluation" : "live",
@@ -126,9 +128,16 @@ export function Receipt({
           empty="No price components."
         />
       )}
-      {scoped && entry.channel === "api" && entry.state !== "pending" && (
-        <Corrections key={entry.id + entry.revision} ctx={ctx} entry={entry} />
-      )}
+      {scoped &&
+        canManage(role) &&
+        entry.channel === "api" &&
+        entry.state !== "pending" && (
+          <Corrections
+            key={entry.id + entry.revision}
+            ctx={ctx}
+            entry={entry}
+          />
+        )}
     </section>
   );
 }

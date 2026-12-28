@@ -14,7 +14,7 @@ import { DetailList } from "@/ui/organisms/detail";
 import { Missing } from "@/features/resources/missing";
 import { recordId, type View } from "@/features/resources/records";
 import { Panel } from "@/features/workspace/panel";
-import type { Context } from "@/features/workspace/context";
+import { canManage, type Context } from "@/features/workspace/context";
 import {
   useSetTokenStatus,
   useRotateToken,
@@ -28,11 +28,51 @@ import { TokenSecret } from "./token-secret";
 
 import { date } from "@/ui/date";
 
+const providerAccounts = (t: TokenInfo) =>
+  t.policy.connections
+    ? t.policy.connections.map((x) => x.split("/")[1]).join(", ") || "None"
+    : "All current and future";
+
+function TokenFacts({ token }: Readonly<{ token: TokenInfo }>) {
+  const p = token.policy;
+  return (
+    <DetailList
+      className="facts"
+      items={[
+        [
+          "Project",
+          token.project === personal ? "Personal workspace" : token.project,
+        ],
+        [
+          "Alias access",
+          p.aliases
+            ? p.aliases.join(", ") || "No aliases"
+            : "Direct models and aliases",
+        ],
+        ["Provider accounts", providerAccounts(token)],
+        ["Models", p.models?.join(", ") ?? "All enabled"],
+        ["Created", date(token.created)],
+        ["Expiration", p.expires ? date(p.expires) : "No expiration"],
+        ["Last request", token.last_used ? date(token.last_used) : "Never"],
+        ["Inference requests", token.requests.toLocaleString()],
+        ["Requests per minute", p.rpm ?? "Project rate"],
+        [
+          "Tokens this " + (p.period ?? "month"),
+          token.used.toLocaleString() +
+            (p.budget ? " / " + p.budget.toLocaleString() : ""),
+        ],
+        ["Unreported requests", token.unreported],
+      ]}
+    />
+  );
+}
+
 export function TokenContent({
   ctx,
   view,
 }: Readonly<{ ctx: Context; view: View }>) {
   const { data, busy, options, run } = ctx;
+  const editable = canManage(data.role);
   const [secret, setSecret] = useState<TokenSecretData>();
   const rotate = useRotateToken({ request: options });
   const status = useSetTokenStatus({ request: options });
@@ -47,10 +87,6 @@ export function TokenContent({
   const badge = (t: TokenInfo) => (
     <Badge muted={state(t) !== "Active"}>{state(t)}</Badge>
   );
-  const scope = (t: TokenInfo) =>
-    t.policy.connections
-      ? t.policy.connections.map((x) => x.split("/")[1]).join(", ") || "None"
-      : "All current and future";
   function actions(t: TokenInfo, compact = false) {
     const identifier = t.id;
     return (
@@ -124,10 +160,14 @@ export function TokenContent({
     return (
       <Table
         label="tokens"
-        add="Add token"
+        add={editable ? "Add token" : undefined}
         href="/tokens"
         rows={data.tokens}
-        empty="Create a token for your first application."
+        empty={
+          editable
+            ? "Create a token for your first application."
+            : "No tokens yet."
+        }
         columns={[
           {
             label: "Token",
@@ -140,22 +180,28 @@ export function TokenContent({
             ),
           },
           { label: "Status", value: state, render: badge },
-          { label: "Provider accounts", value: scope },
+          { label: "Provider accounts", value: providerAccounts },
           {
             label: "Last request",
             value: (t) => t.last_used ?? 0,
             render: (t) => (t.last_used ? date(t.last_used) : "Never"),
           },
-          {
-            label: "Actions",
-            rowAction: true,
-            render: (t) => actions(t, true),
-          },
+          ...(editable
+            ? [
+                {
+                  label: "Actions",
+                  rowAction: true,
+                  render: (t: TokenInfo) => actions(t, true),
+                },
+              ]
+            : []),
         ]}
       />
     );
   const t =
     view === "add" ? undefined : data.tokens.find((n) => n.id === recordId());
+  if (!editable && (view === "add" || view === "edit"))
+    return <Link href="/tokens">View API tokens</Link>;
   if (view === "add" || (view === "edit" && t))
     return (
       <TokenEditor
@@ -168,43 +214,15 @@ export function TokenContent({
       />
     );
   if (!t) return <Missing href="/tokens" />;
-  const p = t.policy;
   return (
     <Panel title={t.name}>
       <CostSummary filters={{ token: t.id, group: "model" }} showTop />
       <Link href={requestLink({ token_id: t.id })}>View requests</Link>
       <div className="record-head">
         {badge(t)}
-        {actions(t)}
+        {editable && actions(t)}
       </div>
-      <DetailList
-        className="facts"
-        items={[
-          [
-            "Project",
-            t.project === personal ? "Personal workspace" : t.project,
-          ],
-          [
-            "Alias access",
-            p.aliases
-              ? p.aliases.join(", ") || "No aliases"
-              : "Direct models and aliases",
-          ],
-          ["Provider accounts", scope(t)],
-          ["Models", p.models?.join(", ") ?? "All enabled"],
-          ["Created", date(t.created)],
-          ["Expiration", p.expires ? date(p.expires) : "No expiration"],
-          ["Last request", t.last_used ? date(t.last_used) : "Never"],
-          ["Inference requests", t.requests.toLocaleString()],
-          ["Requests per minute", p.rpm ?? "Project rate"],
-          [
-            "Tokens this " + (p.period ?? "month"),
-            t.used.toLocaleString() +
-              (p.budget ? " / " + p.budget.toLocaleString() : ""),
-          ],
-          ["Unreported requests", t.unreported],
-        ]}
-      />
+      <TokenFacts token={t} />
     </Panel>
   );
 }

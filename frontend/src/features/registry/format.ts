@@ -72,7 +72,7 @@ export function page(
   type: "models" | "providers",
   id?: string,
 ) {
-  const base = (ctx.workspace ? "" : "/account") + "/" + type;
+  const base = "/" + type;
   if (!id) return base;
   return base + (ctx.workspace && type === "models" ? "/catalog/" : "/") + id;
 }

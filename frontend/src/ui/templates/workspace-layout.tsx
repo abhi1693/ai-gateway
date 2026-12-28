@@ -5,46 +5,55 @@ import { useState, type ReactNode } from "react";
 import { Menu } from "lucide-react";
 import { Link } from "../atoms";
 import { IconButton } from "../molecules";
+import { ScopeBar, type ScopeProps } from "../organisms/scope-bar";
 import { Sidebar, type SidebarProps } from "../organisms/sidebar";
 
 export function WorkspaceLayout({
   children,
-  ...sidebar
-}: SidebarProps & { children: ReactNode }) {
-  const { links, current, brand, workspace } = sidebar;
+  scope,
+  accountControl,
+  ...links
+}: Omit<SidebarProps, "label"> & {
+  scope: ScopeProps;
+  children: ReactNode;
+  accountControl?: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
+  const label = scope.workspace ? "Workspace" : "Organization";
   return (
-    <div className="shell" data-scope={workspace ? "workspace" : "account"}>
+    <div
+      className="shell"
+      data-scope={scope.workspace ? "workspace" : "account"}
+    >
       <Link className="skip" href="#content">
         Skip to content
       </Link>
+      <ScopeBar
+        {...scope}
+        accountControl={accountControl}
+        menu={
+          <span className="scope-toggle">
+            <IconButton
+              variant="quiet"
+              icon={Menu}
+              label="Open menu"
+              aria-haspopup="dialog"
+              onClick={() => setOpen(true)}
+            />
+          </span>
+        }
+      />
       <aside>
-        <Sidebar {...sidebar} />
+        <Sidebar {...links} label={label} />
       </aside>
-      <div className="mobile-bar">
-        <IconButton
-          variant="quiet"
-          icon={Menu}
-          label="Open menu"
-          aria-haspopup="dialog"
-          onClick={() => setOpen(true)}
-        />
-        <span className="mobile-context">
-          {workspace && <small>{workspace}</small>}
-          {current}
-        </span>
-        <Link href={links[0][1]} aria-label="AI Gateway home">
-          {brand}
-        </Link>
-      </div>
       {open && (
         <Dialog
           onDismiss={close}
           className="drawer"
-          label={workspace ? "Workspace navigation" : "Account navigation"}
+          label={label + " navigation"}
         >
-          <Sidebar {...sidebar} close={close} />
+          <Sidebar {...links} label={label} close={close} />
         </Dialog>
       )}
       <main id="content" tabIndex={-1}>

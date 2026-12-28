@@ -1242,16 +1242,20 @@ def test_private_page_mapping_and_repeated_lifespan(storage, monkeypatch, tmp_pa
     )
     for index in range(2):
         with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
-            assert c.get("/account/logs").status_code == 303
-            assert c.get("/w/" + "a" * 32 + "/overview").status_code == 303
+            assert c.get("/o/" + "b" * 32 + "/logs").status_code == 303
+            assert (
+                c.get("/o/" + "b" * 32 + "/w/" + "a" * 32 + "/overview").status_code
+                == 303
+            )
             assert idp.login(c, "user" + str(index), register=True).status_code == 303
-            prefix = "/w/" + c.headers["X-Workspace-ID"]
+            root = "/o/" + c.get("/api/account").json()["account"]["id"]
+            prefix = root + "/w/" + c.headers["X-Workspace-ID"]
             for url in (
                 prefix + "/overview",
                 prefix + "/logs",
                 prefix + "/logs/" + "a" * 32,
-                "/account/logs",
-                "/account/logs/" + "a" * 32,
+                root + "/logs",
+                root + "/logs/" + "a" * 32,
             ):
                 reply = c.get(url)
                 assert reply.status_code == 200
@@ -1259,7 +1263,9 @@ def test_private_page_mapping_and_repeated_lifespan(storage, monkeypatch, tmp_pa
                 assert reply.headers["referrer-policy"] == "no-referrer"
                 if url.endswith("a" * 32):
                     assert reply.text.endswith("logs/record")
-            assert c.get("/w/" + "a" * 32 + "/logs").status_code == 404
+            assert (
+                c.get("/o/" + "b" * 32 + "/w/" + "a" * 32 + "/logs").status_code == 404
+            )
             assert c.get("/monitoring").status_code != 200
 
 

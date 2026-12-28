@@ -184,9 +184,9 @@ def test_replay_needs_a_supported_previous_assistant_item(previous):
 
 def test_replay_validates_complete_history_and_size_after_expansion(monkeypatch):
     previous = output(False)
-    with pytest.raises(HTTPException) as legacy:
+    with pytest.raises(HTTPException) as malformed:
         store.expand_input({"input": "next"}, previous, require_input=True)
-    assert legacy.value.detail == "response_inputs_not_stored"
+    assert malformed.value.status_code == 503
     saved = [previous, store.snapshot("first question")]
     with pytest.raises(ValueError):
         store.expand_input({}, saved, require_input=True)

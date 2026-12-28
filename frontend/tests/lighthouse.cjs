@@ -33,7 +33,7 @@ const targets = supplied.length
   ? supplied.map((target) => new URL(target).href)
   : ["overview", "playground"].map(
       (page) =>
-        `${process.env.LIGHTHOUSE_ORIGIN}/w/${process.env.LIGHTHOUSE_WORKSPACE}/${page}`,
+        `${process.env.LIGHTHOUSE_ORIGIN}/o/${process.env.LIGHTHOUSE_ORGANIZATION}/w/${process.env.LIGHTHOUSE_WORKSPACE}/${page}`,
     );
 for (const target of targets) {
   if (!["http:", "https:"].includes(new URL(target).protocol)) {
@@ -49,6 +49,7 @@ if (supplied.length) {
   delete environment.LIGHTHOUSE_COOKIE;
   delete environment.LIGHTHOUSE_COOKIE_NAME;
   delete environment.LIGHTHOUSE_ORIGIN;
+  delete environment.LIGHTHOUSE_ORGANIZATION;
   delete environment.LIGHTHOUSE_WORKSPACE;
 } else if (!environment.LIGHTHOUSE_COOKIE || !environment.LIGHTHOUSE_ORIGIN) {
   throw new Error("CI Lighthouse needs an authenticated local test session");

@@ -4,8 +4,16 @@ const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 
-async function run({ origin, workspace, cookies, trace, request }) {
-  const site = origin + "/w/" + workspace;
+async function run({
+  origin,
+  organization,
+  workspace,
+  cookies,
+  trace,
+  request,
+}) {
+  const orgPath = "/o/" + organization;
+  const site = origin + orgPath + "/w/" + workspace;
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   let page;
   try {
@@ -148,7 +156,7 @@ async function run({ origin, workspace, cookies, trace, request }) {
     await lookup.press("Enter");
     await page.waitForURL(/request_id=/);
     await record.waitFor();
-    await page.goto(origin + "/account/activity");
+    await page.goto(origin + orgPath + "/activity");
     await page.getByRole("heading", { name: "Top API tokens" }).waitFor();
     const count = activities;
     await page.clock.fastForward(10_100);
@@ -156,7 +164,7 @@ async function run({ origin, workspace, cookies, trace, request }) {
       .locator(".activity-metric")
       .getByText(String(21 + count), { exact: true })
       .waitFor();
-    await page.goto(origin + "/account/logs");
+    await page.goto(origin + orgPath + "/logs");
     await record.waitFor();
     const previous = lists;
     await page.clock.fastForward(5_100);

@@ -55,6 +55,7 @@ def pack(
     generation: int,
     secret: str,
     origin: Origin | None = None,
+    playground_author: str | None = None,
 ) -> Record:
     raw = json.dumps(
         answer, separators=(",", ":"), ensure_ascii=False, allow_nan=False
@@ -62,7 +63,7 @@ def pack(
     signature = hmac.digest(
         secret.encode(), f"answer:1:{key}:{generation}:".encode() + raw, "sha256"
     )
-    return Record(signature + raw, generation, origin)
+    return Record(signature + raw, generation, origin, playground_author)
 
 
 def unpack(record: Record, key: str, secret: str) -> tuple[dict[str, Any], Candidate]:

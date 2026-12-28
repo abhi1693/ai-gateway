@@ -119,14 +119,13 @@ def summary(
     )
 
 
-def owned(
-    user: dict[str, Any], now: float
-) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+def owned(user: dict[str, Any], now: float) -> tuple[ColumnElement[bool], ...]:
     # The workspace comes exclusively from the authenticated browser session.
     # Keep token scope for /v1 and admission, never use it as ownership.
     return (
         col(Job.owner) == user["owner"],
         store.retained(now),
+        store.visible_to(user.get("member")),
     )
 
 

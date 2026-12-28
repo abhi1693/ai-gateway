@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import audit
 from storage import database as db
 
 from . import budgets, ledger, totals
@@ -116,16 +117,6 @@ def snap(call: CostCall) -> dict[str, Any]:
     }
 
 
-def _legacy_cost(record: dict[str, Any]) -> dict[str, Any]:
-    """Older traces stored only a numeric estimate and a subscription flag."""
-    value = record.get("usage_estimate_usd")
-    state = "estimated" if value is not None else "unknown"
-    return {
-        "usd": str(value) if value is not None else None,
-        "state": "subscription" if record.get("subscription") else state,
-    }
-
-
 def _sync_receipts(data: dict[str, Any], items: list[CostCall]) -> None:
     for item in items:
         # Standalone simulation classifiers were recorded as attempts.
@@ -141,9 +132,6 @@ def _sync_receipts(data: dict[str, Any], items: list[CostCall]) -> None:
         for record in data.get(group, [])
         if record.get("dispatched")
     ]
-    for record in calls:
-        if "cost" not in record:
-            record["cost"] = _legacy_cost(record)
     ledger.record_cost(data, ledger.summary(calls))
 
 
@@ -201,6 +189,7 @@ async def _apply(
     reason: str,
     changes: Sequence[tuple[CostCall, Receipt]],
     now: int,
+    actor: str,
 ) -> None:
     updated = defaultdict(list)
     for row, bill in changes:
@@ -214,7 +203,7 @@ async def _apply(
                 call_id=row.id,
                 revision=row.revision,
                 created=now,
-                actor=who,
+                actor=actor,
                 reason=reason,
                 previous=previous,
                 updated=snap(row),
@@ -225,7 +214,12 @@ async def _apply(
 
 
 async def correct(
-    engine: AsyncEngine, who: str, owner: str, body: Correction
+    engine: AsyncEngine,
+    who: str,
+    owner: str,
+    body: Correction,
+    *,
+    actor: str | None = None,
 ) -> Proposal:
     async with AsyncSession(engine) as s, s.begin():
         modifying = bool(body.confirm)
@@ -251,7 +245,12 @@ async def correct(
             return proposal
         if proposal.confirm != body.confirm:
             raise HTTPException(409, "Proposal changed. Preview it again.")
-        await _apply(s, who, owner, body.reason, changes, now)
+        if actor:
+            member = await audit.writer(s, who, actor)
+            audit.record(
+                s, member, "charges_corrected", owner, w.name, workspace_id=owner
+            )
+        await _apply(s, who, owner, body.reason, changes, now, actor or who)
         proposal.applied = True
         return proposal
 
@@ -293,12 +292,7 @@ async def compare(
     since = await s.scalar(
         select(db.Workspace.registered_at).where(db.Workspace.id == owner)
     )
-    from sqlalchemy import text
-
-    horizon = await s.scalar(text("SELECT applied FROM costhistory"))
-    incomplete = statement.start < max(
-        since or 0, horizon - 30 * totals.DAY, totals.calendar_floor(now)
-    )
+    incomplete = statement.start < max(since or 0, totals.calendar_floor(now))
     return Comparison(
         provider=statement.provider,
         connection_id=statement.connection_id,
@@ -340,11 +334,16 @@ async def _validate_statement(
 async def statements(engine: AsyncEngine, who: str, owner: str) -> list[Comparison]: ...
 @overload
 async def statements(
-    engine: AsyncEngine, who: str, owner: str, body: Statement
+    engine: AsyncEngine,
+    who: str,
+    owner: str,
+    body: Statement,
+    *,
+    actor: str | None = None,
 ) -> Comparison: ...
 @overload
 async def statements(
-    engine: AsyncEngine, who: str, owner: str, *, key: str
+    engine: AsyncEngine, who: str, owner: str, *, key: str, actor: str | None = None
 ) -> None: ...
 async def statements(
     engine: AsyncEngine,
@@ -352,6 +351,8 @@ async def statements(
     owner: str,
     body: Statement | None = None,
     key: str | None = None,
+    *,
+    actor: str | None = None,
 ) -> Comparison | list[Comparison] | None:
     now = int(time.time())
     async with AsyncSession(engine) as s, s.begin():
@@ -362,6 +363,16 @@ async def statements(
             item = await s.get(CostStatement, key)
             if not item or item.owner != owner:
                 raise HTTPException(404, "Statement not found.")
+            if actor:
+                member = await audit.writer(s, who, actor)
+                audit.record(
+                    s,
+                    member,
+                    "statement_deleted",
+                    item.id,
+                    item.provider,
+                    workspace_id=owner,
+                )
             await s.delete(item)
             return None
         if body:
@@ -376,6 +387,16 @@ async def statements(
                 usd=Decimal(body.usd),
             )
             s.add(item)
+            if actor:
+                member = await audit.writer(s, who, actor)
+                audit.record(
+                    s,
+                    member,
+                    "statement_added",
+                    item.id,
+                    item.provider,
+                    workspace_id=owner,
+                )
             return await compare(s, owner, item, now)
         items = await s.exec(
             select(CostStatement)

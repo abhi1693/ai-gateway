@@ -1,5 +1,6 @@
 "use client";
 
+import { canManage } from "@/features/workspace/context";
 import { Checkbox } from "@/ui/molecules/fields";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -25,6 +26,8 @@ export function Calls({
   filters,
 }: Readonly<{ ctx: Scope; filters: Filters }>) {
   const scoped = "owner" in ctx.data;
+  const role = ctx.account.account.role;
+  const editable = scoped && canManage(role);
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<"recent" | "cost">("recent");
   const [active, setActive] = useState<CallCost>();
@@ -48,6 +51,7 @@ export function Calls({
         <p className="cost-note">
           Individual calls cover the last 35 days. Earlier dates are available
           as daily totals.
+          {!scoped && " Deleting a workspace removes its individual calls."}
         </p>
       )}
       {entry && (
@@ -86,7 +90,7 @@ export function Calls({
             q.isPending ? "Loading charges…" : "No calls match these filters."
           }
           columns={[
-            ...(scoped
+            ...(editable
               ? [
                   {
                     label: "Reprice",
@@ -190,7 +194,7 @@ export function Calls({
             {
               label: "Log",
               render: (c) =>
-                c.source === "socket" ? (
+                role === "billing" || c.source === "socket" ? (
                   "—"
                 ) : (
                   <Link
@@ -205,7 +209,7 @@ export function Calls({
             },
           ]}
         />
-        {!!chosen.length && (
+        {editable && !!chosen.length && (
           <Corrections
             key={chosen.map((x) => x.id + x.revision).join()}
             ctx={ctx}

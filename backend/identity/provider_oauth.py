@@ -1,6 +1,7 @@
 """Delegated HTTP credentials. Workspace sign-in and provider grants are independent."""
 
 import asyncio
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -24,7 +25,8 @@ from config.settings import AccountDefaults, Environment, Name, Provider, Strict
 from cryptography.fernet import InvalidToken
 from fastapi import FastAPI, HTTPException, Request, params
 from fastapi.responses import JSONResponse, RedirectResponse
-from identity.auth import challenge
+from identity.access import MANAGERS
+from identity.oidc import challenge
 from providers.base import Definition
 from providers.registry import builtin
 from pydantic import Field, SecretStr
@@ -32,8 +34,9 @@ from sqlalchemy import delete, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlmodel import col
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from storage import audit
 from storage import database as db
 
 AUTHORIZATION_EXPIRED = "Authorization expired. Start again."
@@ -514,6 +517,9 @@ async def save(
         }
         db.configuration(row)
         row.revision += 1
+        await audit.workspace(
+            session, user, "provider_saved", attempt.name, attempt.name
+        )
     return "reconnected" if previous else "connected"
 
 
@@ -558,12 +564,32 @@ class AuthorizationAttempts:
                 and attempt.csrf == account["csrf"]
             ):
                 async with AsyncSession(self.engine) as s:
-                    if await s.scalar(
-                        db.owned_workspaces(account["identity"]).where(
-                            db.Workspace.id == owner
+                    # The role may have changed since authorization started.
+                    organization = await s.scalar(
+                        select(db.Organization)
+                        .join(
+                            db.Workspace,
+                            col(db.Workspace.identity) == col(db.Organization.id),
                         )
-                    ):
-                        return {**account, "owner": owner}
+                        .join(
+                            db.Membership,
+                            col(db.Membership.organization)
+                            == col(db.Workspace.identity),
+                        )
+                        .where(
+                            db.Workspace.id == owner,
+                            col(db.Workspace.registered_at).is_not(None),
+                            db.Membership.identity == account["member"],
+                            col(db.Membership.role).in_(MANAGERS),
+                        )
+                    )
+                    if organization:
+                        return {
+                            **account,
+                            "identity": organization.id,
+                            "account": organization.public_id,
+                            "owner": owner,
+                        }
                 break
         raise HTTPException(404, AUTHORIZATION_EXPIRED)
 
@@ -705,6 +731,15 @@ def _openrouter_grant(
     return result
 
 
+def openrouter_denial_path(organization: str) -> str:
+    """Only a public organization ID can form the denial return path."""
+    if not re.fullmatch(r"[a-f0-9]{32}", organization):
+        raise HTTPException(400, "Invalid organization ID")
+    # Serialize the 128-bit value at its original width, including leading zeros.
+    public_id = int(organization, 16)
+    return f"/o/{public_id:032x}/workspaces?oauth=openrouter_failed"
+
+
 def _openrouter_routes(
     api: FastAPI,
     session: params.Depends,
@@ -806,10 +841,12 @@ def _openrouter_routes(
         # OpenRouter omits state on denial. Never consume another pending grant.
         if not query.get("state"):
             return RedirectResponse(
-                "/account/workspaces?oauth=openrouter_failed", 303, headers=PRIVATE
+                openrouter_denial_path(account["account"]),
+                303,
+                headers=PRIVATE,
             )
         user = await attempts.callback_user(account, "openrouter", query["state"])
-        prefix = "/w/" + user["owner"]
+        prefix = f"/o/{user['account']}/w/{user['owner']}"
         flow = attempts.take(user, "openrouter", query.get("state"), manual=False)
         try:
             outcome = await attempts.finish_openrouter(
@@ -894,7 +931,7 @@ def _google_routes(
     ) -> RedirectResponse:
         query = request.query_params
         user = await attempts.callback_user(account, "gemini", query.get("state"))
-        prefix = "/w/" + user["owner"]
+        prefix = f"/o/{user['account']}/w/{user['owner']}"
         flow = attempts.take(user, "gemini", query.get("state"))
         try:
             data = await post(
