@@ -1,0 +1,47 @@
+---
+title: Provider Prompt Caching
+sidebar_position: 3
+sidebar_class_name: doc-prompt-caching
+slug: /caching/provider-prompt-caching/
+description: Reuse shared instructions across different questions, control paid cache writes and check how many input tokens a provider reused.
+---
+
+If every support question starts with the same handbook, put the handbook in a `system` message and each question in a separate `user` message. The provider can reuse the shared beginning of the prompt and generate a fresh answer for each question.
+
+## Enable reuse for an alias
+
+1. As an [Owner or Admin](../access-control/roles.mdx), open **Caching** in your workspace. Under **Aliases**, select **Edit** beside the alias your app calls.
+2. Under **Provider prompt caching**, set **Reuse the prompt prefix** to **On**. Choose **Inherit** to follow the [workspace policy](./overview.mdx#check-workspace-defaults) or **Off** to stop the gateway from sending reuse hints.
+3. Choose whether to allow [paid writes](#control-paid-writes). Check **Provider prompt reuse** and **Paid writes** under **Effective settings**, then select **Save alias**.
+
+![Prompt prefix reuse turned on with paid prompt cache writes set to Default](./images/prompt-settings.png)
+
+## Control paid writes
+
+The gateway sends a cache key for supported OpenAI chat models. For OpenRouter, it sends a cache key or a session identifier when session affinity applies. Neither requires you to enable paid writes.
+
+For direct Anthropic requests and supported Claude models on OpenRouter, the gateway can ask the provider to cache everything through the last nonempty `system` message in the opening instructions. Keep changing details like ticket IDs and dates after that message.
+
+- **Default** leaves paid writes disabled when your app calls this alias directly. As a [nested alias](../routing/nested-aliases.mdx), it inherits the calling alias’s permission.
+- **Allow** lets the gateway request a paid write when the provider supports it, the write price is available and the request passes budget checks.
+- **Block** prevents the gateway from requesting paid writes on any route through this alias.
+
+:::warning[Direct Anthropic requests need Allow]
+Turning on prefix reuse alone won’t add a cache marker to a direct Anthropic request. Choose **Allow** on the alias your app calls if you accept the write cost. A nested alias set to **Block** can still prevent the write.
+:::
+
+## Verify a cache read
+
+Send two text requests with the same API token, alias and opening instructions. Change only the question, for example from “How long do I have to return an order?” to “Who pays for return shipping?”
+
+1. Open **Logs → [Provider Calls](../monitoring/provider-calls.mdx#read-the-call-details)** and select the second request’s **Trace** ID.
+2. Expand **Call details** and check **Cached input**. A positive count confirms the provider reused input tokens. **Unknown** means the provider didn’t report a count.
+3. For totals since this router started, open **Caching → Response activity** and expand **Costs, bypasses and provider reuse**.
+
+![Response activity showing 2,048 provider prompt tokens read and zero written, alongside one response cache hit](./images/prompt-activity.png)
+
+Here, the provider reported **2,048 tokens** read from its prompt cache. The **50% hit rate** above counts [complete responses](./response-caching.mdx) served by the gateway. A response hit skips the provider call entirely.
+
+:::tip[Compare a request without gateway hints]
+Send `X-AI-Prompt-Cache: bypass` to skip prompt hints for one request. If the gateway already has a saved answer, also send `X-AI-Cache: bypass` so the request reaches the provider. The provider may still cache input automatically.
+:::

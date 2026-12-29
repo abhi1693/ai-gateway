@@ -310,3 +310,26 @@ test("TypeSafe readers can find Jev decisions and Intent routing from the overvi
     await expect.poll(() => image.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
   }
 });
+
+for (const width of [390, 1330]) {
+  test(`Smart Routing groups its strategies under Routing at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("./");
+    const mobile = width < 500;
+    if (mobile) await page.getByRole("button", { name: "Toggle navigation bar" }).click();
+    const menu = page.locator(mobile ? ".navbar-sidebar" : ".theme-doc-sidebar-menu");
+    const group = menu.getByRole("button", { name: "Smart Routing", exact: true });
+    const peer = menu.getByRole("link", { name: "Failover", exact: true });
+    const strategy = menu.getByRole("link", { name: "Balanced", exact: true });
+    await expect(group).toBeVisible();
+    await expect(group).toHaveCSS("font-weight", await peer.evaluate(el => getComputedStyle(el).fontWeight));
+    expect(await group.evaluate(el => getComputedStyle(el, "::before").maskImage)).not.toBe("none");
+    if (await group.getAttribute("aria-expanded") === "true") await group.click();
+    await expect(strategy).toBeHidden();
+    await group.click();
+    await expect(strategy).toBeVisible();
+    await expect.poll(async () => (await strategy.boundingBox()).x).toBeGreaterThan((await group.boundingBox()).x);
+    await strategy.click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Balanced");
+  });
+}

@@ -1,0 +1,54 @@
+---
+title: Cost Corrections & Repricing
+sidebar_position: 6
+sidebar_class_name: doc-cost-corrections
+slug: /budgets-and-costs/cost-corrections-and-repricing/
+description: Correct a recorded API charge using provider evidence, reprice selected calls with private rates and review the impact before confirming.
+---
+
+Open **Overview → Costs → Provider calls** in the workspace. Use a provider correction when you know the final amount. Use repricing when you have the recorded usage and want to calculate the charge again with private rates.
+
+[Owners and Admins](../access-control/roles.mdx#choose-a-role) can correct settled API calls within the 35-day call history window. Open the workspace view to see these controls.
+
+## Correct one charge
+
+1. Select the model name to open [Call breakdown](./call-costs-and-pricing-details.mdx#open-a-call). Match the **Provider reference** to the generation on your provider’s statement.
+2. Under **Correct charge**, choose **Enter provider charge**. If the gateway estimated $0.10 and the provider charged $0.15, enter `0.15` in **Confirmed charge in USD**. If the provider confirmed the call was free, choose **Confirm no charge**.
+3. Select **Preview changes**. Check the call ID, previous amount, new amount and change in spend.
+
+![Correction preview showing a change from $0.10 to $0.15, a $0.05 increase and the Confirm correction button](./images/correction-preview.png)
+
+The example increases recorded spend by **$0.05**. If the preview shows **Release**, that amount comes out of reserved funds. Select **Confirm correction** to apply the preview or **Cancel** to discard it.
+
+:::warning[Corrections affect the original period]
+The gateway updates the charge and matching budget balances for the period when the call ran. Reopen **Call breakdown → Corrections** to see the previous amount, new amount, date and reason.
+:::
+
+## Reprice calls with private rates
+
+For one call, choose **Apply private rates** under **Correct charge**. For several calls, use the **Reprice** checkboxes in **Provider calls**. Select the calls on the same page before choosing **Preview changes**. Moving to another page clears the selection.
+
+![Writer and Editor selected in the Reprice column with Preview changes below the table](./images/reprice-calls.png)
+
+Check each proposed charge and the total change before selecting **Confirm correction**.
+
+- **No checkbox** — Pending calls, calls with reserved funds, local and subscription calls, and provider-reported charges are ineligible for repricing.
+- **Set a private rate first** — Open the call and select **Edit rates** for the model on that provider account.
+- **The private rates do not fully cover this call** — Check the recorded quantities and rates for each component. The gateway needs enough information to price the entire call, with at least one applicable private rate.
+
+## Correct several calls from a statement
+
+To check the overall difference first, see [Provider Statement Reconciliation](./provider-statement-reconciliation.mdx).
+
+Use [Export calls](./cost-reports.mdx#export-the-calls) to get the current call IDs and revisions. In **Costs → Reconcile**, find **Reconcile individual generations** and paste up to 250 rows into **Paste provider evidence as CSV**.
+
+:::tip[Prepare the four required columns]
+Rename the export’s `id` column to `call_id`. Keep `revision` and `reference`, replace `usd` with the provider’s confirmed amount and remove all other columns. Use this exact header and column order.
+:::
+
+```csv
+call_id,revision,reference,usd
+f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1,1,gen-458,0.15
+```
+
+Each call ID and provider reference must be unique in the file. Select **Preview changes**, review the amounts and select **Confirm correction**. If the gateway says a charge changed, export the latest revision and preview again.

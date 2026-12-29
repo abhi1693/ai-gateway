@@ -1,0 +1,53 @@
+---
+title: Background Jobs
+sidebar_position: 12
+sidebar_class_name: doc-playground-jobs
+slug: /playground/background-jobs/
+description: Run a Playground request in the background, return to the answer later and use Jobs to check progress, cancel work or restart a request.
+---
+
+Run a request in the background when you want to leave the Playground while the model works. You can return to the same chat to read the answer and ask a follow-up. For up to 100 independent requests, see [Batch Processing](../batch-processing/overview.mdx).
+
+## Start a job
+
+1. In **Playground**, select an API token and a target that supports **Responses**. Leave **Output format** on **Automatic**.
+2. Select the sliders icon (**Generation settings**). Set **API** to **Responses** and check **Run in background**. The streaming control disappears.
+3. Enter a prompt such as **Draft a five-day itinerary for Kyoto.** Select **Send message** and wait for **Running in background** or the finished reply.
+
+Once the job is running, you can leave the page. Open [Chat History](./chat-history.mdx#reopen-a-chat) and select the conversation to check progress or read the reply. To stop the request from the chat, select **Stop generating**.
+
+## Find a job
+
+Open **Jobs** in the workspace sidebar. Search by target, job ID or trace ID. If you’ve sent several requests to the same target, filter by **API token** and **Job status**, then check the submission time.
+
+![Jobs with status and token filters, showing two successful requests and one cancelled request to the same target](./images/background-jobs.png)
+
+Select the target or the arrow at the end of its row. **Elapsed** includes time spent waiting to start. Check **Time in queue** to see how much of that time the job spent waiting.
+
+| Status | What to check |
+| --- | --- |
+| **Queued** or **Running** | A queued job shows its start deadline. Once it starts, you can leave and come back later. |
+| **Succeeded** | Open **Result** before the **Available until** date. |
+| **Cancelling** or **Cancelled** | Wait for cancellation to finish. A cancelled job has no saved response. |
+| **Failed** | Read the error on the details page and correct the problem before restarting. |
+| **Interrupted** | The outcome is unknown. Check the [request trace](../monitoring/request-traces.mdx) and usage before retrying to avoid paying twice. |
+| **Expired** | Check whether the job missed its start deadline or the saved response expired or was erased. |
+
+## Use the result
+
+[Owners and Admins](../access-control/roles.mdx#choose-a-role) can view results and manage jobs from **Jobs**. For a text reply, switch between **Answer** and **Full JSON**. When available, choose how to bring the result into the Playground.
+
+- **Continue in Playground** brings the conversation into a chat so you can ask a follow-up.
+- **Reuse prompt** copies the last prompt into a fresh draft so you can change the target or settings.
+
+:::warning[Erasing a result affects everyone]
+**Erase result** permanently removes the saved response for the workspace and the client that submitted the job. Job history remains visible. If the saved input is still available, the job can still be restarted.
+:::
+
+## Cancel or restart a job
+
+For a queued or running job, select **Cancel job** and confirm. The provider may still charge for work it already received.
+
+Once the job has stopped or finished, select **Restart job**. Check the API token and **Processing** mode, then confirm. The gateway creates a new job using the saved input and current routing rules. If the input is unavailable, the Playground opens so you can enter a new prompt.
+
+![Restart confirmation for job be118e2a showing the Studio API token and Standard processing](./images/restart-job.png)

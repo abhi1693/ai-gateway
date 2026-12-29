@@ -1,0 +1,47 @@
+---
+title: Call Costs & Pricing Details
+sidebar_position: 5
+sidebar_class_name: doc-call-costs
+slug: /budgets-and-costs/call-costs-and-pricing-details/
+description: Check the charge for one provider call, verify the rates used for tokens and searches, and compare the call with the full request total.
+---
+
+Open **Overview → Costs → Provider calls** in a workspace. Choose **Highest charge** to investigate a spike, or keep **Most recent** to check a request you just sent.
+
+## Open a call
+
+Select the model name to open **Call breakdown**. If you started in [Cost Reports](./cost-reports.mdx#find-the-source-of-an-increase), any filters you applied there still narrow the list.
+
+![Provider calls sorted by highest charge, showing a successful Writer call with an estimated cost of $0.15](./images/cost-provider-calls.png)
+
+Here, **Succeeded** describes the outcome of the call. **Estimated** means the gateway calculated the $0.15 charge from usage and rates. Check **Pricing** for the calculation method and **Provider reference** to match the call to the provider’s records when available.
+
+## Verify the charge
+
+When the gateway has itemized usage, each row shows a quantity, a rate and the resulting amount. Check the denominator in **Rate** before multiplying. The example below uses sample rates.
+
+![Price components showing $0.10 for input, $0.01 for two web searches and $0.04 for output](./images/price-components.png)
+
+- **Text input** costs **$0.10** for 10,000 tokens at $10 per million.
+- **Web search** costs **$0.01** for two searches at $5 per thousand.
+- **Text output** costs **$0.04** for 2,000 tokens at $20 per million.
+
+Together, the three components account for the full **$0.15** charge.
+
+**Source** shows where each rate came from. In this call, both token rates came from the **Registry**. An **Override** supplied the search rate. If your calculation differs, check the source for each component and the date shown beneath it.
+
+:::info[Which amount counts toward spend?]
+**Charge** is the recorded cost. **Admission quote** is the estimate the gateway used before starting the call. **Reserved** shows funds still held against a budget. Don’t add either figure to the charge.
+:::
+
+## Compare the call with the request
+
+Select **Request total** to see spending for the same trace grouped by **Call role**. A retry or a routing decision can add another provider call to the request. Use **Open log** when available to [compare the calls](../monitoring/provider-calls.mdx#compare-calls-for-one-request) and see which one returned the answer.
+
+## Investigate a missing or revised charge
+
+- **Partial** means the gateway could price only part of the call. Read the explanation above the components to find the missing usage or rate.
+- **Unknown** means the gateway couldn’t determine the charge. Check the provider’s record before treating the call as free.
+- **Corrections** lists the reason, date and previous and updated amounts for each adjustment. Workspace Owners and Admins can review this history on non-pending API calls from the workspace’s **Costs** view.
+
+See [Cost Corrections & Repricing](./cost-corrections-and-repricing.mdx) to enter a confirmed provider charge or apply private rates to past calls.

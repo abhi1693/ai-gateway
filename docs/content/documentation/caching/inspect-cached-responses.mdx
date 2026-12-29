@@ -1,0 +1,42 @@
+---
+title: Inspect Cached Responses
+sidebar_position: 5
+sidebar_class_name: doc-inspect-responses
+slug: /caching/inspect-cached-responses/
+description: Find a saved answer by alias or trace ID, check how often the gateway reused it and open the original request or Playground turn.
+---
+
+Use **Cached responses** to read a saved answer without sending another request to the provider. Opening the answer leaves its hit count and expiration time unchanged.
+
+## Find a saved response
+
+1. As an [Owner or Admin](../access-control/roles.mdx), open **Caching** in the workspace that handled the request.
+2. Under **Cache connections**, select **Manage** beside the [connection the alias uses](./cache-connections.mdx#assign-aliases).
+3. Scroll to **Cached responses**. Search by alias, provider account name, model or part of the trace ID. Enter `API` or `Playground` to find entries by source. Search skips prompt and answer text.
+
+:::tip[Use the original trace ID]
+The entry keeps the trace ID of the request that saved the answer. Later cache hits have their own trace IDs. If you only have the ID of a hit, search by alias and compare **Saved** with the time of your request.
+:::
+
+![Search for d845b3b0 showing a streamed response from Playground turn 1 with two hits](./images/cached-responses.png)
+
+Here, the `summarize` alias routed to `first/m`. The gateway saved the answer for one hour and served it twice after the original request. **Size** shows how much storage the entry uses.
+
+## Read the answer and open its source
+
+Select **View answer** to load the saved text. For a streamed response, the dialog combines the chunks into a single answer. If the provider returned multiple choices, each appears separately.
+
+![Cached answer for summarize with the saved time and View trace link](./images/cached-answer.png)
+
+- Select **View trace** in the dialog or the short **Trace** ID in the table to inspect the original request. See [Request Traces](../monitoring/request-traces.mdx#open-a-trace) for routing and timing details.
+- For a Playground entry, select **Playground · Turn 1** or the turn number shown in **Source** to open that point in the conversation.
+
+:::info[Playground entries are private]
+Only the person who created a Playground conversation can inspect its cached responses, even when another person has the Owner or Admin role. Deleting the conversation removes its cached responses.
+:::
+
+## If an answer is missing
+
+Clear the search and select **Refresh**. The table lists the most recently used entries first. If you see **This cached response is no longer available**, close the dialog and refresh the list. An entry can expire, be replaced or be cleared while the page is open.
+
+If the list is empty, check that the alias uses [Exact responses](./response-caching.mdx#save-answers-for-an-hour). **Deduplicate only** keeps no completed answers. Each router stores its own entries in memory, so another router can show a different list.

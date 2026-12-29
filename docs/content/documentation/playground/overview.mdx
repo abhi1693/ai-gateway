@@ -1,0 +1,48 @@
+---
+title: Playground
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-playground
+slug: /playground/
+description: Test a model or alias in the Playground, inspect the request and response, check token usage and return to a saved conversation.
+---
+
+Open **Playground** in your workspace to try a model or [alias](../routing/model-aliases.mdx) with the same API token your app uses. The token’s permissions and limits apply to each request.
+
+## Send a message
+
+1. Choose an **API token**. If you have only one active token, the Playground selects it for you.
+2. Open **Target** and choose a model or alias. See [Models](../models/overview.mdx) to check which models are enabled. This example uses the **Studio** token and `mistral/mistral-small-latest` from [Quick Start](../getting-started/quickstart.mdx#try-the-playground).
+3. Enter **Say hello in French.** and select the up arrow (**Send message**). Your provider may charge for the request.
+
+![Playground showing the Studio token, the selected Mistral model and a Bonjour reply with timing and usage](./images/first-reply.png)
+
+The reply took **141 ms** in this example. **First token** shows that the first part arrived after **99 ms**. Select **View trace** to see which provider handled the request and where the time went in [Request Traces](../monitoring/request-traces.mdx#open-a-trace).
+
+:::tip[No matching targets]
+Check that the selected token allows the provider account and model. If you changed the output format, switch back to **Automatic** and reopen **Target**. If you see **No active tokens**, [create a token](../access-control/manage-tokens.mdx#create-a-token) or ask a workspace administrator for access.
+:::
+
+## Inspect a turn
+
+Select the braces icon (**Inspect request**) below the message box to open the inspector. Choose **Response** to see the result of the selected turn. Here, the model used **3 input tokens** and **5 output tokens**, for **8 tokens** in total.
+
+![Response inspector showing HTTP 200, timing, input and output tokens, a stop finish reason and the response JSON](./images/response-inspector.png)
+
+- To check exactly what went out, scroll to **Sent request** in **Response**. The **Request** tab previews the next request, including any edits you’ve made.
+- To change how the model answers, open **Settings** and adjust the output limit or temperature in [Generation Settings](./generation-settings.mdx). See [Messages & Context](./messages-and-context.mdx) to add instructions for follow-ups.
+- Use the [Request & Response Inspector](./request-response-inspector.mdx) to validate a Chat Completions request or edit its JSON before sending.
+- To summarize a document or download an answer, see [Files & Attachments](./files-and-attachments.mdx).
+- Use [Web Search](./web-search.mdx) to look up information and check the sources behind a reply.
+- See [Image Generation & Editing](./image-generation-and-editing.mdx) to create an image or change part of an existing one.
+- Use [Video Generation](./video-generation.mdx) to create and download an MP4 clip.
+- See [Audio Generation & Text to Speech](./audio-generation-and-text-to-speech.mdx) to get a spoken reply or record a script.
+- Use [Dictation](./dictation.mdx) to speak part or all of your prompt and review it before sending.
+- Use [Background Jobs](./background-jobs.mdx) to leave a request running and return to the answer later.
+- See [Playground Troubleshooting](./troubleshooting.mdx) if a target is missing, **Send message** is disabled or a reply stops early.
+
+## Continue or start over
+
+Send **How would I say that in the evening?** in the same chat to ask a follow-up. To get a fresh answer to the previous prompt, select **Regenerate** under the reply. This bypasses [response caching](../caching/response-caching.mdx) and can incur another provider charge.
+
+Choose **New chat** to start with an empty conversation. See [Chat History](./chat-history.mdx) to reopen, rename or delete a saved conversation.

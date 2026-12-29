@@ -1,0 +1,48 @@
+---
+title: Messages & Context
+sidebar_position: 3
+sidebar_class_name: doc-messages-context
+slug: /playground/messages-and-context/
+description: Give a model instructions, preview the messages it receives and edit a follow-up while keeping saved Playground turns intact.
+---
+
+Use **Messages** to give the model instructions that carry over to follow-up questions. For example, you can ask it to translate every greeting into French once, then send just the greetings.
+
+## Add an instruction
+
+1. Open **Playground → New chat** and choose a token and chat model. This example uses **Chat Completions** in [Generation Settings](./generation-settings.mdx).
+2. Select **Add context** on the welcome screen. Under **Conversation context**, choose **System** and select **Add message**.
+3. Enter `Translate each greeting into French. Reply with the translation only.` in the new message.
+
+![System message in the Playground editor asking the model to translate greetings into French](./images/system-message.png)
+
+Type **Good morning!** in the main message box and select **Send message**. You should see a reply such as **Bonjour !**
+
+## Check what the next request includes
+
+Open **Messages** again. If the inspector is closed, select the braces icon (**Inspect request**) first. You’ll see the instruction, your greeting and the model’s reply in order.
+
+![Conversation context showing the System instruction, the User greeting and the Assistant reply](./images/conversation-context.png)
+
+Type **Good evening!** in the main message box. Before sending, open **Request → Next request**. The `messages` list now includes a fourth message with the `user` role. The original instruction is still first, so you can send the new greeting on its own.
+
+To compare that preview with what the gateway received on the previous turn, open **Response → Sent request**. See the [Playground overview](./overview.mdx#inspect-a-turn) for timing and token usage.
+
+## Edit the conversation
+
+In **Messages**, use the role selector beside **Add message** to choose where a new message goes.
+
+- **System** and **Developer** add instructions at the beginning. Use the arrows to put multiple instructions in the order you want.
+- **User** and **Assistant** add messages at the end. To show the model an example, add a **User** question followed by an **Assistant** answer, then type your new question in the main message box.
+
+Edit the text directly, use the arrows to move a message or select the trash icon to remove it. The Playground skips empty messages. If a message has attachments, remove them before changing its role.
+
+:::info[Saved turns stay unchanged]
+Your edits apply to the next request. Select **Discard edits** to restore the saved context. Sending from an earlier turn adds a new turn and keeps the later versions.
+:::
+
+## When a follow-up looks wrong
+
+- **A reply is missing.** The Playground excludes partial replies after an interrupted stream. Review and edit the partial text in **Messages** to include it.
+- **Send repeats an earlier turn.** If the Playground offers **Send as follow-up**, choose it to include the previous answer with the repeated question.
+- **The editor says JSON mode is active.** Open **Request** and select **Back to composer** to use the message editor again.

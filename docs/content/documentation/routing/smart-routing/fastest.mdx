@@ -1,0 +1,68 @@
+---
+title: Fastest
+sidebar_position: 4
+sidebar_class_name: doc-fastest
+slug: /routing/smart-routing/fastest/
+description: Choose the model with the shortest average request duration, configure a fallback for missing measurements and set a mean latency limit.
+---
+
+import styles from "../routing.module.css";
+
+Choose **Fastest** when you want the complete reply as soon as possible. The gateway compares eligible models by their average request duration over the last 24 hours.
+
+## What counts as fast?
+
+Suppose two models have these measurements in your workspace.
+
+<div className={styles.scores}>
+
+| 24-hour average | Model A | Model B |
+| --- | ---: | ---: |
+| Time to first token | 100 ms | 250 ms |
+| Full request duration | 1,200 ms | **700 ms** |
+
+</div>
+
+**Fastest picks Model B.** Model A starts streaming sooner, but Model B finishes half a second earlier on average. If you care about the number of output tokens generated per second, choose [**Highest throughput**](./highest-throughput.mdx).
+
+## Set up Fastest
+
+1. Open **Aliases → research → Edit** or [create an alias](../model-aliases.mdx#create-an-alias).
+2. On **Routing**, set **Strategy** to **Fastest**.
+3. Select an account and model for **Target 1**. Choose **Add target** to compare a second model, or select **All eligible models** to include the account’s available models.
+4. Under **Fallback when no model has measurements**, select a model that can handle the first request. In this example, it’s `mistral-small-latest`.
+5. Leave **Prefer eligible subscriptions before comparing scores** unchecked to compare all eligible targets by latency. Choose **Save alias**.
+
+<div className={styles.editor}>
+
+![Fastest routing for two Mistral models with mistral-small-latest selected as the fallback for missing measurements](../images/fastest.png)
+
+</div>
+
+## When measurements are missing
+
+If only one eligible model has a recent duration, Fastest uses that model. If none have measurements, the gateway can use the fallback you selected. With **None · require 24h measurements**, the request has no eligible route in that situation.
+
+A model with a recorded 0% success rate over the last 24 hours is excluded. To try another target after a provider call fails, configure the [failover policy](../failover.mdx#control-retries).
+
+## Set a mean latency limit
+
+To exclude models that average more than 800 ms, open **Limits → Model requirements**, enter `800` under **Max mean latency (ms)** and save.
+
+<div className={styles.editor}>
+
+![Model requirements with Max mean latency set to 800 milliseconds](../images/mean-latency-limit.png)
+
+</div>
+
+In the example above, Model B qualifies and Model A drops out. A limit of `600` excludes both. The limit applies to historical averages, so an individual request can still take longer.
+
+:::warning[The fallback must meet the limit]
+A model with no latency measurements can’t satisfy a mean latency limit, even if you selected it as the fallback. Leave this field blank until the workspace has measurements.
+:::
+
+## Verify the selection
+
+Open **Models** and compare **Mean time · 24h** and **Success · 24h** for the accounts and models in your alias.
+
+[Send a chat request](../../getting-started/api-request.mdx#send-a-chat-request) using `research`. In **Logs → Provider calls**, find `research` under **Requested** and check **Model** and **Duration**. If the model with the shortest average didn’t handle the request, check [token access](../model-aliases.mdx#control-access), model requirements and subscription preference.

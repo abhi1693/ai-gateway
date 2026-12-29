@@ -1,0 +1,45 @@
+---
+title: Metadata Overrides
+sidebar_position: 5
+sidebar_class_name: doc-metadata-overrides
+slug: /models/metadata-overrides/
+description: Set token limits and private prices for one model on a provider account, add a conditional rate and restore source values.
+---
+
+Use **Metadata overrides** when a provider account has a different context limit or negotiated price for a model. The gateway uses these values to display limits, estimate costs and check budgets before sending requests. Increasing a displayed limit won’t change what the provider accepts.
+
+## Set limits and prices
+
+As a workspace owner or admin, open **Models → Workspace models**. Find the model on the correct provider account and select the pencil in its row.
+
+![Metadata overrides with a 64,000-token context, automatic output limit and separate input and output prices](./images/metadata-overrides.png)
+
+In this example, the account has a 64,000-token context and negotiated text prices.
+
+1. Set **Context tokens** to `64000`. Leave **Max output tokens** blank to keep the source’s output limit.
+2. Enter `0.60` under **Input / 1M** and `2.00` under **Output / 1M**. Both prices are in USD per million tokens.
+3. Select **Save metadata**. Open [Model Details](./model-details.mdx#check-limits-and-rates) to verify the values under **Specifications**.
+
+:::warning[Zero and blank have different meanings]
+A price of `0` tells the gateway that usage is free. Leave the field blank to use the source price. Subscription accounts show only token limits because usage counts against the account’s quota.
+:::
+
+## Add a conditional rate
+
+Suppose the input price rises to $0.90 per million tokens when a request exceeds 32,000 input tokens.
+
+1. Under **Private rates**, select **Add rate**.
+2. Choose **Text** for **Usage**, **input** for **Direction** and **1M tokens** for **Per**.
+3. Enter `0.90` for **USD** and `32001` for **Min input tokens**. Select **Save metadata**.
+
+![Private text input rate of $0.90 per million tokens for requests with at least 32,001 input tokens](./images/private-rate.png)
+
+At 32,000 input tokens, the base price applies. At 32,001, the more specific rate applies to the request’s entire text input. The output price stays the same.
+
+Leave unused conditions blank. Both input token bounds are inclusive. Dates use UTC and include **Effective from** but exclude **Ends before**. Avoid overlapping rates with equal priority.
+
+## Restore source values
+
+Clear the fields you want to reset and use the trash icon to remove any private rates that no longer apply. Select **Save metadata**. To clear all overrides, leave every field blank and remove every rate.
+
+Changes apply to future calls. For past charges, see [Cost Corrections and Repricing](../budgets-and-costs/cost-corrections-and-repricing.mdx).

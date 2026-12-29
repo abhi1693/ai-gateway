@@ -1,0 +1,42 @@
+---
+title: Caching
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-caching
+slug: /caching/
+description: Choose when to reuse a completed response, share a request in progress or let a provider reuse a prompt prefix. Check the result in your workspace.
+---
+
+Open **Caching** in your workspace to see which [model aliases](../routing/model-aliases.mdx) can reuse an answer. Under **Aliases**, check **Responses** for the reuse mode and **Lifetime** for how long a saved answer stays available.
+
+## Choose what to reuse
+
+- Choose [**Exact responses**](./response-caching.mdx) when you can serve the same answer more than once. For example, if two readers send identical requests to summarize an article, the second can reuse the first summary. Matching requests that arrive while the summary is still generating share that work too.
+- [**Deduplicate only**](./response-caching.mdx#share-only-requests-in-progress) lets simultaneous requests share one generation. Once it finishes, the next request starts a new provider call.
+- [**Provider prompt caching**](./provider-prompt-caching.mdx) helps when a long document stays the same but each question changes. A supported provider can reuse the shared beginning of the prompt and still generate a new answer.
+
+:::info[Who can reuse a response?]
+The gateway isolates cached responses by workspace and API token. Two readers can share a summary if your app sends both requests with the same token. Requests with different tokens get separate cache entries.
+:::
+
+## Check workspace defaults
+
+By default, both **Response caching** and **Provider prompt caching** use **Selected aliases**. You choose which aliases to enable. The five-minute lifetime shown here applies to exact responses stored in **Local**. Manage [cache connections](./cache-connections.mdx) to set storage limits or change the default cache.
+
+![Workspace defaults with Selected aliases for both policies and a five-minute lifetime for Local](./images/workspace-defaults.png)
+
+Select **Edit defaults** to change the workspace policy. **On by default** enables reuse unless an alias opts out. If a setting is **Off** at the gateway or account level, a workspace can’t turn it back on. Follow **Account defaults** to check the inherited policy.
+
+## Verify a cache hit
+
+1. Under **Aliases**, choose an alias with **Exact responses** enabled. In the [cURL example](../getting-started/api-request.mdx#send-a-chat-request), replace `research` with that alias and send the request.
+2. Check the response header `X-AI-Cache-Status`. A `MISS` means the gateway found no saved answer. Wait for the request to finish.
+3. Repeat the same request with the same API token before the entry expires. A `HIT` means the gateway returned the saved answer. You can also check **Decision** in [Request Traces](../monitoring/request-traces.mdx#check-the-result).
+
+![Response activity showing one hit, one miss, zero shared requests and one provider call avoided](./images/response-activity.png)
+
+Here, one hit and one miss give a **50% hit rate**. **Provider calls avoided** also counts requests that joined a generation in progress. Those appear under **Shared requests** and don’t affect the hit rate. To see which answers the gateway saved, [inspect cached responses](./inspect-cached-responses.mdx).
+
+:::tip[Check the router if you keep seeing misses]
+**Local** stores responses in memory on one router. A request that reaches another router may miss. Restarting the router clears its local entries and resets its **Response activity** counters. See [Cache Troubleshooting](./troubleshooting.mdx) for repeated misses and bypass reasons.
+:::

@@ -1,0 +1,49 @@
+---
+title: Cost Reports
+sidebar_position: 4
+sidebar_class_name: doc-cost-reports
+slug: /budgets-and-costs/cost-reports/
+description: Compare API spending across periods, find the provider or model behind a change, inspect unresolved charges and export a filtered CSV.
+---
+
+Open **Overview → Costs** in a workspace to see what drove spending. To compare workspaces, open **Activity → Costs** in your organization and group by **Workspace**.
+
+## Choose a period
+
+Select **Breakdown** and choose **Last 7 days**. Leave **All traffic** selected for the full picture, or switch to **Live only** or **Evaluations only** to separate the two sources of spending.
+
+For a billing period, choose **Custom dates**. Both dates are inclusive. For example, setting **From UTC** to January 1 and **Through UTC** to January 3 includes all three UTC days.
+
+## Read the total
+
+In this example, **Known API spend** is **$12**. The provider reported $3 directly and the gateway estimated another $9 from usage and rates.
+
+![Cost summary showing $12 in known API spend, $3 reported, $9 estimated, no reservations and 39 of 40 calls fully priced](./images/cost-summary.png)
+
+- **Reserved** shows funds held for requests in progress. See how reservations affect the [remaining budget](./overview.mdx#read-the-remaining-balance).
+- **Fully priced** counts metered API calls with complete pricing. Here, **39 / 40** means one call still needs review. Subscription and local calls appear separately.
+
+:::warning[Unpriced calls can change the total]
+Select **Review 1 unresolved** to find the affected call in **Provider calls**. Select its model name to see **Call breakdown** and check for missing prices or usage. A missing charge doesn’t mean the call was free.
+:::
+
+## Find the source of an increase
+
+Under **Group costs by**, choose **Provider**. **Share** shows each provider’s portion of known spend. **Change** compares it with the preceding period of the same length.
+
+![Spend by provider showing OpenAI at $9 with a $3 increase and OpenRouter unchanged at $3](./images/spend-by-provider.png)
+
+OpenAI accounts for **75%** of known spend. Its cost rose from $6 to $9, while OpenRouter stayed at $3.
+
+1. Select **OpenAI** in the table to open **Provider calls** filtered to that provider.
+2. Change **Most recent** to **Highest charge**. Select a model name to open **Call breakdown**. For a worked example, see [Call Costs & Pricing Details](./call-costs-and-pricing-details.mdx#verify-the-charge).
+3. When available, select **Trace** to see why [one request produced several calls](../monitoring/provider-calls.mdx#why-the-call-count-differs-from-the-request-count).
+4. Return to **Breakdown** and group by **Model** or **API token** to narrow the search. Select **×** on the provider filter to include other providers again.
+
+## Export the calls
+
+Check the period, traffic and active filters, then select **Export calls** to download `gateway-costs.csv`.
+
+:::info[Why an export can differ from the report]
+Individual call details are retained for 35 days. Older totals can still appear in the report. Organization reports can also include deleted workspaces, while exports include calls from active workspaces only.
+:::

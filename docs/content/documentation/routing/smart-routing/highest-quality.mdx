@@ -1,0 +1,61 @@
+---
+title: Highest Quality
+sidebar_position: 5
+sidebar_class_name: doc-highest-quality
+slug: /routing/smart-routing/highest-quality/
+description: Route requests by Intelligence index, check which models have a score and set a minimum for your alias.
+---
+
+import styles from "../routing.module.css";
+
+Choose **Highest quality** to send each request to the eligible model with the highest **Intelligence index**. The gateway uses a benchmark score to select a model before it generates a reply.
+
+## Check which models have a score
+
+Open **Models**, select a model for the provider account you plan to use and look under **Specifications → Intelligence index**. The gateway reads the Artificial Analysis Intelligence Index from the OpenRouter public catalog when a matching entry is available.
+
+:::warning[Models without a score are excluded]
+Highest quality needs an Intelligence index for at least one eligible model. If none of your models have a score, use [Balanced](./balanced.mdx) to compare them on the other available metrics.
+:::
+
+## Set up Highest quality
+
+1. Open **Aliases → research → Edit** or [create an alias](../model-aliases.mdx#create-an-alias).
+2. On **Routing**, set **Strategy** to **Highest quality**.
+3. Select a provider account and choose **All eligible models**. To compare a shortlist instead, select one model and use **Add target** for each additional model.
+4. Leave **Prefer eligible subscriptions before comparing scores** unchecked if you want the highest index to win across all account types. Choose **Save alias**.
+
+<div className={styles.editor}>
+
+![Highest quality routing for the research alias with all eligible models from the mistral account](../images/highest-quality.png)
+
+</div>
+
+## Set a minimum score
+
+Use **Limits → Model requirements → Min intelligence index** to control which models can serve the request if your first choice becomes unavailable. Enter a value from `0` to `100` and save.
+
+<div className={styles.editor}>
+
+![Model requirements with Min intelligence index set to 75](../images/min-intelligence-index.png)
+
+</div>
+
+Suppose Model A scores **82** and Model B scores **75**. With both available, Model A wins. The minimum matters when Model A is unavailable.
+
+<div className={styles.ranking}>
+
+| Minimum | If only Model B is available |
+| --- | --- |
+| **75** | Model B meets the minimum exactly and can serve the request. |
+| **80** | Model B falls below the minimum. No model qualifies. |
+
+</div>
+
+Clear the field to remove the minimum. Models still need a reported score. If you want to balance quality against price or speed, use [Balanced](./balanced.mdx).
+
+## Verify the selection
+
+[Send a chat request](../../getting-started/api-request.mdx#send-a-chat-request) using `research`. In **Logs → Provider calls**, find `research` under **Requested** and check **Provider account** and **Model**.
+
+If a lower-scoring model answered, check the [token’s permissions](../model-aliases.mdx#control-access), the alias’s model requirements and subscription preference. Check the same request for an earlier failed call that triggered [failover](../failover.mdx#verify-a-failover).

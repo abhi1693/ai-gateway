@@ -1,0 +1,54 @@
+---
+title: Budgets & Costs Troubleshooting
+sidebar_label: Troubleshooting
+sidebar_position: 8
+sidebar_class_name: doc-budget-troubleshooting
+slug: /budgets-and-costs/troubleshooting/
+description: Diagnose blocked requests, find reserved funds, resolve missing prices and explain differences between cost reports and provider statements.
+---
+
+For a rejected API request, check `error.code` and `error.cost_reason` when present. For a completed request with a missing charge, start in [Provider calls](#a-successful-call-has-no-price).
+
+## The budget shows money left but requests fail
+
+For **HTTP 429** with `cost_budget_exhausted`, open **Budgets** and check **Remaining** on every matching **Enforce** row. Follow **Account budgets** to check limits shared across workspaces.
+
+![Workspace with $9 remaining and a Notebook token with $8 spent and $2 reserved against a $10 daily limit](./images/reserved-token-budget.png)
+
+The workspace has **$9 remaining**, but the **Notebook** token has **$0**. Its meter shows **80% used** because the gateway has recorded $8 in charges. Requests in progress have reserved the other $2. Raising the workspace limit won’t free up the token’s balance.
+
+Use the reason in the response to decide what to do next.
+
+- **`funds_reserved`** — Wait for outstanding requests to finish, then check **Reserved** and **Remaining** again.
+- **`limit_reached`** — Check **Next reset** or review the [enforced limit](./budget-scopes-and-policies.mdx#when-several-budgets-apply).
+- **`insufficient_budget`** — The request could cost more than the remaining balance. Reduce the output limit, choose a lower-cost model or wait for the reset.
+- **`request_too_large`** — The request could exceed the entire budget even after a reset. Lower its maximum cost before retrying.
+
+:::tip[Other 429 errors]
+For `token_budget_exhausted`, `token_budget_pending` or `token_rate_limit`, check [Rate Limits & Token Budgets](../access-control/rate-limits.mdx#resolve-an-http-429). For `subscription_quota_limit`, check the provider’s [subscription windows](./subscription-limits.mdx#if-requests-stop).
+:::
+
+## The gateway can’t estimate the maximum cost
+
+**HTTP 400** with `cost_unbounded` means an enforced budget needs a maximum cost that the gateway can’t calculate. Increasing the dollar limit won’t supply the missing information.
+
+- **Missing input or output prices** — Open **Models** and check the rates for the model on the selected provider account. Add the missing rate or choose a priced model.
+- **Unknown output length** — Set **Output limit** in [Generation Settings](../playground/generation-settings.mdx#try-a-short-reply).
+- **Search or media fees** — Try the request without web search or attachments. For image or video output, choose a size, quality or duration with a known price.
+- **Classifier or reviewer** — Check the rates for the model performing that step as well as the model generating the answer.
+
+## A successful call has no price
+
+Open **Overview → Costs → Provider calls**. Read **Pricing** beside **Outcome**. In this example, the Writer call succeeded, but the gateway lacked the text input rate.
+
+![A successful Writer call showing Unknown pricing, Missing text input rate and a dash in the USD column](./images/missing-input-rate.png)
+
+Select the model name to inspect [Call breakdown](./call-costs-and-pricing-details.mdx#open-a-call). If the quantities are available, check the private rates and [reprice eligible calls](./cost-corrections-and-repricing.mdx#reprice-calls-with-private-rates). If the provider supplied a final amount, use [Correct charge](./cost-corrections-and-repricing.mdx#correct-one-charge).
+
+:::warning[A missing price doesn’t mean the call was free]
+Choose **Confirm no charge** only when the provider has confirmed that the call was free.
+:::
+
+## The report and statement disagree
+
+In [Cost Reports](./cost-reports.mdx#choose-a-period), match the provider account and full UTC dates on the statement. Choose **All traffic** to include evaluations. Check **Unresolved** and **Incomplete history** before [investigating the difference](./provider-statement-reconciliation.mdx#investigate-a-mismatch). A shared provider account can include usage from outside this workspace.

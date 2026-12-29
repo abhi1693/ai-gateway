@@ -1,0 +1,47 @@
+---
+title: Provider Statement Reconciliation
+sidebar_position: 7
+sidebar_class_name: doc-provider-statements
+slug: /budgets-and-costs/provider-statement-reconciliation/
+description: Compare a provider statement with known API spend for the same account and UTC dates, investigate differences and verify individual charges.
+---
+
+Open **Overview → Costs → Reconcile** in the workspace that sent the requests. [Owners and Admins](../access-control/roles.mdx#choose-a-role) can save a comparison between a provider’s statement total and the API charges recorded in that workspace.
+
+## Compare a statement
+
+1. Under **Compare a provider statement**, choose the **Provider** and **Provider account** on the statement. Use **All accounts** only if the total covers every account for that provider in this workspace.
+2. Set **From** and **Through** to the first and last full UTC days on the statement. Both dates count. For December 1–3, enter December 3 as **Through**.
+3. Enter the full **Statement total (USD)** and select **Compare**. For example, enter `0.50` for a 50-cent statement.
+
+![OpenAI statement for the Production account from December 1 through December 3 with a total of $0.50](./images/statement-comparison.png)
+
+:::tip[Check the time zone]
+The latest selectable date is yesterday in UTC. If the provider uses a different time zone, check the start and end times before comparing daily totals.
+:::
+
+## Read the difference
+
+The gateway subtracts **Known** API spend from **Statement**. A positive difference means the provider’s total is higher. A negative difference means the gateway recorded more.
+
+![Saved comparison showing a $0.50 statement, $0.35 known spend, a $0.15 difference, one unresolved call and incomplete history](./images/statement-difference.png)
+
+Here, **$0.50 − $0.35 = $0.15**. Two details matter before you decide whether to correct a charge.
+
+- **Incomplete history** means the period starts before the workspace began recording calls or before the earliest retained history.
+- **Unresolved** counts calls with missing or partial costs and calls still pending. The one unresolved call might explain some or all of the gap.
+
+:::warning[Compare leaves the difference unallocated]
+Saving the comparison doesn’t change individual charges. The provider account may also have activity from another workspace or from outside AI Gateway.
+:::
+
+## Investigate a mismatch
+
+1. Open [Cost Reports](./cost-reports.mdx#choose-a-period). Choose **Custom dates**, enter the same UTC dates and select **All traffic** to include evaluations.
+2. Group by **Provider account** and select the account on the statement. For **All accounts**, group by **Provider** instead.
+3. In **Provider calls**, select a model name and match the [provider reference](./call-costs-and-pricing-details.mdx#open-a-call) to the statement. Wait for pending calls to settle before adjusting a charge.
+4. If the provider confirms a different amount, use [Cost Corrections & Repricing](./cost-corrections-and-repricing.mdx#correct-one-charge). Reopen **Reconcile** to see the saved statement compared with the updated charges.
+
+## Replace a comparison
+
+If you entered the wrong account, dates or total, select the trash icon beside the comparison and confirm **Delete**. Recorded calls stay intact. Enter the corrected details and select **Compare** again.

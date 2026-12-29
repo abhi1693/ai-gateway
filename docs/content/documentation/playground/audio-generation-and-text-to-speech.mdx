@@ -1,0 +1,40 @@
+---
+title: Audio Generation & Text to Speech
+sidebar_position: 9
+sidebar_class_name: doc-playground-audio
+slug: /playground/audio-generation-and-text-to-speech/
+description: Ask a model for a spoken reply or record a script in the Playground. Choose a voice, adjust the delivery and download the audio.
+---
+
+Choose **Audio (.wav)** or **Audio (.mp3)** to let the model decide what to say. If you’ve already written the words, choose **Text to speech** to hear your script.
+
+## Get a spoken reply
+
+1. Open **Playground → New chat** and select an API token. Choose **Chat Completions** in [Generation Settings](./generation-settings.mdx#try-a-short-reply).
+2. Under **Target**, choose a model or alias that supports audio output. Set **Output format** to **Audio (.wav)** or **Audio (.mp3)**.
+3. In **Voice**, enter a voice name supported by the model. Enter **Greet the audience.** in the message box and select **Send message**.
+
+![Playground message box with the prompt Greet the audience and Audio (.wav) selected](./images/audio-reply.png)
+
+Play the reply in the conversation or select **Download WAV** or **Download MP3** to save it. If the provider includes a transcript, expand **Transcript** to read it. Otherwise, use **Add captions (.vtt)** to load your own captions locally.
+
+## Read a script aloud
+
+1. Set **Output format** to **Text to speech** and select a speech model or alias under **Target**.
+2. Enter the words to read in **Script**. Put delivery cues such as *Speak slowly and pause after the greeting* in **Voice instructions** if available.
+3. Choose **Audio format** first, then **Voice**. To use a voice outside the list, choose **Custom voice ID** and enter the provider’s **Voice ID**.
+4. Leave **Speed** blank for the model’s default or enter a multiplier within the displayed range. Select **Generate and play**.
+
+![Text to speech showing the Hello world script, beta voice, WAV format, default speed and the latest recording with a Download WAV link](./images/text-to-speech.png)
+
+Under **Latest recording**, press **Play** if playback didn’t start automatically. Expand **Recording script** to check which words you recorded after editing the script.
+
+:::warning[Save the take you want]
+Download the recording before generating another take, switching targets or selecting **Back to chat**.
+:::
+
+## Check voice settings
+
+Changing **Audio format** resets the preset voice, speed and instructions. Check those fields again before generating.
+
+If you see **No route supports this combination of speed and instructions**, clear **Speed** or remove the voice instructions. Both settings must work on the same route, even if your alias offers them separately.

@@ -1,0 +1,56 @@
+---
+title: Model Aliases
+sidebar_position: 2
+sidebar_class_name: doc-model-aliases
+slug: /routing/model-aliases/
+description: Create a workspace alias, control which clients can use it, and switch the underlying model without changing your app.
+---
+
+import styles from "./routing.module.css";
+
+Give your app a stable model name such as `research`, then switch the provider or model behind it whenever you need to.
+
+Workspace owners and admins can manage aliases. If you already created `research` in [Send an API request](../getting-started/api-request.mdx), skip to [changing the model](#change-the-model).
+
+## Create an alias
+
+Start with a [connected provider account](../getting-started/quickstart.mdx#connect-a-provider) and a chat model.
+
+:::warning[Choose a permanent name]
+You can’t rename a saved alias. Use a unique name in this workspace with 1–48 letters (A–Z, a–z), digits, hyphens or underscores. The name `add` is reserved.
+:::
+
+1. Open **Aliases → Add alias** and enter `research` under **Alias name**.
+2. Choose **Direct** for **Strategy** and **Published** for **Access**.
+3. Under **Account or alias**, select your provider account. Under **Model**, select a chat model. This example uses `mistral-small-latest` on the `mistral` account.
+
+<div className={styles.editor}>
+
+![Routing settings for the published research alias pointing directly to mistral-small-latest](./images/direct-alias.png)
+
+</div>
+
+Choose **Save alias**. The alias overview should show `research` as the **Model ID**. Use that value in your app’s `model` field.
+
+## Control access
+
+| Access | Who can use the alias |
+| --- | --- |
+| **Published** | Clients with an authorized token and other aliases in the workspace. |
+| **Internal** | Other aliases only. Use this for a shared target such as [the local pool](./overview.mdx#share-local-traffic-with-a-cloud-fallback). |
+| **Disabled** | Neither clients nor other aliases. Use this to pause routing through the alias without deleting it. |
+
+Publishing an alias doesn’t grant access to its targets. In [**API tokens**](../access-control/overview.mdx#choose-what-the-app-can-call), check that the token allows the provider account and model. If **Limit this token to selected aliases** is on, select `research` too. This setting blocks direct model calls with that token.
+
+## Change the model
+
+1. Open **Aliases → research → Edit**.
+2. On **Routing**, choose the new account and model. Check that the tokens your apps use can access the new target before you save.
+3. Choose **Save alias**, then [send a chat request](../getting-started/api-request.mdx#send-a-chat-request) with the same `research` model ID.
+4. In **Logs → Provider calls**, find the new request. **Requested** should show `research`, while **Provider account** and **Model** identify the new target.
+
+## Restore a previous version
+
+Open **Aliases → research → Versions**. Choose **Restore** beside the revision you want and confirm. Restoring creates a new revision and keeps the history intact.
+
+If the alias points to another alias, the gateway uses that alias’s current settings. Restoring `research` won’t roll back changes to `local-pool`.

@@ -1,0 +1,43 @@
+---
+title: Batch Processing Troubleshooting
+sidebar_label: Troubleshooting
+sidebar_position: 5
+sidebar_class_name: doc-batch-troubleshooting
+slug: /batch-processing/troubleshooting/
+description: Find a batch after a lost response, fix rejected requests and recover individual results without repeating successful work.
+---
+
+If you received a batch ID, check its status before sending another request. Use [Get batch](../../operations/getBatch.mdx) for IDs starting with `batch_` and [Get message batch](../../operations/getMessageBatch.mdx) for `msgbatch_`. Use the same gateway and API token you used to submit the batch.
+
+## I lost the submission response
+
+If you supplied an **Idempotency-Key**, retry promptly with the same key and unchanged request body. If you didn’t, check [List batches](../../operations/listBatches.mdx) or [List message batches](../../operations/listMessageBatches.mdx). Compare the creation time and request count with your submission.
+
+:::warning[409 idempotency_conflict]
+The key is already associated with different work. Check the original batch before using a new key. A fresh key can run the same requests again and incur additional charges.
+:::
+
+## The gateway rejected my batch
+
+If two tickets both use `ticket-41`, the gateway rejects the whole batch with `invalid_batch_custom_id`. Give the second ticket its own ID, such as `ticket-42`, and submit the corrected batch.
+
+![Chat Completions batch rejected with HTTP 400 and invalid_batch_custom_id](./images/duplicate-custom-id.png)
+
+| Error | What to check |
+| --- | --- |
+| `invalid_batch_request` | Send 1–100 entries. Use `body` for Chat Completions or `params` with a positive `max_tokens` for Messages. |
+| `job_stream_unsupported` | Remove `stream: true` from the chat request. Leave streaming off for every item. |
+| `job_queue_full` | The workspace needs room for the entire batch. Wait for pending jobs to finish or split the requests into smaller batches. |
+| `file_not_found` | Check the token and input file ID. [Upload the JSONL file again](./jsonl-file-uploads.mdx#upload-the-file) if it expired. |
+
+## I can’t retrieve the results
+
+**Chat Completions** — A file marked `processed` is ready for submission. If you only have a `file-` ID, [start the batch](./jsonl-file-uploads.mdx#start-the-batch). Once processing finishes, download each available output or error file.
+
+**Messages** — A `409 batch_in_progress` response means at least one item is still pending. Wait for `processing_status` to reach `ended`, then [read the results](./message-batches.mdx#read-the-results). This also applies after requesting cancellation.
+
+## Only some requests succeeded
+
+Match results to your original inputs by `custom_id`. For [Chat Completions](./chat-completions-batches.mdx#download-replies-and-retry-failures), check `request_counts.failed` and the error file. For Messages, inspect each line’s `result.type`.
+
+Save successful replies first. If only `ticket-42` failed, correct that request and submit it alone with a new idempotency key.

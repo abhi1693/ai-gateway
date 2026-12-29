@@ -1,0 +1,42 @@
+---
+title: Models
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-model-overview
+slug: /models/
+description: Find a model for your task, check which provider accounts have access and try the model in the Playground.
+---
+
+Open **Models** in your workspace. Start in **Catalog** to compare capabilities and prices. If you already know the model you want, open **Workspace models** to check access and copy its direct model ID.
+
+## Find a model for your task
+
+1. In **Catalog**, change **All access** to **Enabled here** to narrow the list to models enabled in this workspace.
+2. Open **All tasks** and choose a task such as **Chat**. See [Model Catalog](./model-catalog.mdx) to filter by input, output and capability.
+3. Check **Input and output** and **Context**. Under **API price (USD)**, check the unit before comparing prices. A chat model may show input and output prices per million tokens, while an image model may show a price per image.
+
+![Sample catalog with Enabled here selected, showing chat and image models, their prices and access](./images/enabled-models.png)
+
+In this sample catalog, **Dialog** accepts text and returns text. **1 enabled** means one provider account has the model enabled. Select the model name to see which account it is.
+
+## Check workspace access
+
+Switch to [Workspace models](./workspace-models.mdx) and search for the model. If several accounts offer it, use **All providers** to narrow the list to one account.
+
+![Workspace models on the main account showing dialog enabled automatically and motion disabled by a workspace rule](./images/workspace-models.png)
+
+Read **Access** and **Rule** together. Here, `dialog` is **Enabled** through **Automatic** access. The workspace follows the provider account’s default access for that model. A **Workspace** rule explicitly disables `motion` on the same account.
+
+If you see **Outside current catalog**, select **Refresh**. A saved rule can keep a model in the list after the provider stops listing it. Check that the provider account still offers the model before using it.
+
+## Try a model
+
+Open an enabled chat model and select **Open Playground**. Choose an API token and check **Target** before [sending a message](../playground/overview.mdx#send-a-message).
+
+:::tip[Enabled here but missing in the Playground]
+Check the token’s [provider account and model permissions](../access-control/manage-tokens.mdx#verify-the-first-request). Set **Output format** to **Automatic** and check the target list again.
+:::
+
+To use the same account from your app, copy **Direct model ID** under **Model IDs**. In the example, the ID is `main/dialog`. To keep the name your app sends stable when you switch accounts or models, [create an alias](../routing/model-aliases.mdx#create-an-alias).
+
+If a model is enabled but unavailable, see [Models Troubleshooting](./troubleshooting.mdx).

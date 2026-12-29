@@ -1,0 +1,42 @@
+---
+title: Activity Dashboard
+sidebar_position: 2
+sidebar_class_name: doc-activity-dashboard
+slug: /monitoring/activity/
+description: Compare activity across workspaces, interpret request and token totals, and trace a spike in usage back to a model or API token.
+---
+
+Open **Activity → Overview** in your organization to see which workspaces, models and API tokens account for a change in usage.
+
+## Choose a workspace and period
+
+Start with **All workspaces** and **Last 24 hours**. To investigate a spike, select a workspace and narrow the period to **Last hour**. For a longer comparison, choose **Last 7 days** or **Last 30 days**.
+
+![Activity overview showing the workspace and period selectors, one request, 20 tokens and a 100% completion rate](./images/activity-overview.png)
+
+Inside a workspace, open **Overview → Summary** for the same metrics scoped to that workspace. If you only see **Costs**, check your [organization role](../access-control/roles.mdx#choose-a-role). The Billing role has access to costs only on this dashboard.
+
+## Read the summary
+
+- **Requests** counts finished requests, including failures. A retry doesn’t add another request.
+- **Token volume** adds reported usage across provider calls, including retries, classifiers and evaluators. **Partial usage** means only some calls reported token counts.
+- **Known API spend** adds available cost estimates. A dash means no estimate was available.
+- **Cached input** shows the percentage of input tokens served from cache among calls that reported cache usage.
+- **Completion rate** is the percentage of finished requests that completed successfully, including requests that recovered after a retry.
+
+When a percentage change appears below a metric, it compares the selected period with the preceding period of equal length. **No prior data** can also appear when the previous value was zero.
+
+## Investigate a spike
+
+1. Switch between **Tokens**, **Requests** and **API spend** above the model chart. If token volume rose while request count stayed flat, open **Trends → Token breakdown** to compare uncached input, cached input and output.
+2. Check **Provider calls** in **Trends** to see whether API, subscription or local calls increased. **Request outcomes** shows how many requests completed.
+3. Return to **Overview**. Check **Top API tokens** and **Workspaces** for the selected measure. Choose **View all model activity** to see individual models, including those grouped together in the chart.
+4. Select a model name in **Model activity** to open matching logs. To see all requests for the selected workspace and period, choose [**View logs**](./request-logs.mdx) instead.
+
+## Why a model can show zero requests
+
+In the [recovered request](./overview.mdx#why-one-request-can-have-two-provider-calls), the first answer failed validation and the second passed. Each model used 10 tokens.
+
+![Model activity showing one provider call and 10 tokens for each model, with the completed request attributed to mistral-large-latest](./images/model-activity.png)
+
+The dashboard counts the request once against the last model asked to answer. That’s why `mistral-small-latest` shows **0 requests** and **1 provider call**, while `mistral-large-latest` shows **1 completed request**. [Open the trace](./overview.mdx#find-a-request) to compare the attempts.

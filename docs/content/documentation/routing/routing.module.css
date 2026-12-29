@@ -1,0 +1,153 @@
+.route {
+  margin: 1.5rem auto;
+  max-width: 32rem;
+  text-align: center;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.alias, .pool, .cloud, .servers span {
+  border: 1px solid var(--ifm-toc-border-color);
+  border-radius: 0.5rem;
+  padding: 0.6rem;
+}
+
+.alias {
+  width: fit-content;
+  margin: auto;
+  color: var(--ifm-color-primary);
+  border-color: currentColor;
+}
+
+.alias::after, .branches > div::before {
+  content: "";
+  display: block;
+  width: 1px;
+  height: 1rem;
+  background: var(--ifm-color-emphasis-500);
+  margin: auto;
+}
+
+.alias::after {
+  margin-bottom: -1.6rem;
+  margin-top: 0.6rem;
+}
+
+.branches {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 1rem;
+  position: relative;
+}
+
+.branches::before {
+  content: "";
+  position: absolute;
+  inset: 0 25% auto;
+  border-top: 1px solid var(--ifm-color-emphasis-500);
+}
+
+.pool, .cloud {
+  margin: 0.4rem 0.25rem 0;
+  background: var(--ifm-background-surface-color);
+}
+
+.pool > span {
+  display: block;
+}
+
+.servers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+}
+
+.servers span {
+  flex: auto;
+  padding: 0.3rem;
+  background: var(--ifm-color-emphasis-100);
+}
+
+.ranking {
+  --first-column: 34%;
+}
+
+.strategies table, .ranking table {
+  display: table;
+  width: 100%;
+}
+
+article :global(.theme-doc-markdown) :is(.strategies, .ranking) table tr :is(th, td):first-child {
+  white-space: normal;
+  width: var(--first-column, 58%);
+  min-width: 7.75rem;
+  overflow-wrap: normal;
+}
+
+:global(.theme-doc-markdown) .editor img {
+  width: 100%;
+}
+
+.rotation {
+  margin: 1.5rem 0;
+  font-size: 0.9375rem;
+}
+
+.rotation figcaption, .rotation div span {
+  color: var(--ifm-color-emphasis-700);
+  font-size: 0.875rem;
+}
+
+.rotation div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 0.5rem;
+  margin-top: 1rem;
+}
+
+.rotation ol {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 0.3rem;
+  list-style: none;
+  padding: 0;
+  margin: 0.4rem 0 0;
+}
+
+.rotation ol li {
+  text-align: center;
+  margin: 0;
+  line-height: 2.25rem;
+  font-weight: 600;
+  border-radius: 0.375rem;
+  color: var(--ifm-color-primary);
+  background: var(--ifm-menu-color-background-active);
+}
+
+.rotation ol:first-of-type li:nth-child(even),
+.rotation ol:last-of-type li:nth-child(4n + 3) {
+  background: var(--ifm-color-emphasis-200);
+  color: var(--ifm-heading-color);
+}
+
+.scores table {
+  display: table;
+  width: 100%;
+}
+
+.scores tr > :not(:first-child) {
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .scores table {
+    font-size: 0.875rem;
+  }
+
+  .scores tr > :is(th, td) {
+    padding: 0.55rem 0.3rem;
+  }
+}

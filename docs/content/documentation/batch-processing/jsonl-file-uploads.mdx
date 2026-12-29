@@ -1,0 +1,56 @@
+---
+title: JSONL File Uploads
+sidebar_position: 3
+sidebar_class_name: doc-jsonl-uploads
+slug: /batch-processing/jsonl-file-uploads/
+description: Download a sample JSONL file, upload it to the gateway and use the returned file ID to start a Chat Completions batch.
+---
+
+import useBaseUrl from "@docusaurus/useBaseUrl";
+
+Use a JSON Lines (JSONL) file when you already have a list of independent Chat Completions requests. Upload the file once, then use its ID to start a batch.
+
+If your client sends the file in parts, see [Files & Uploads](../files-and-uploads/overview.mdx).
+
+## Prepare the file
+
+<a href={useBaseUrl("/examples/tickets.jsonl")} download="tickets.jsonl">Download tickets.jsonl</a> for the two support tickets from [Chat Completions Batches](./chat-completions-batches.mdx). Open it in a text editor and replace `research` on both lines with a model alias your token can use.
+
+- Keep each request on one line. Use 1–100 lines, with no blank lines, surrounding array or commas between records.
+- Give each line a unique `custom_id`, such as `ticket-41`.
+- Keep `method` set to `POST` and `url` set to `/v1/chat/completions`. Put the model and messages inside `body` and leave streaming off.
+
+## Upload the file
+
+Open [Upload batch file](../../operations/uploadBatchFile.mdx) and select **Try it**. Enter your gateway API token, leave **purpose** set to `batch`, choose `tickets.jsonl` and select **Send request**.
+
+![Upload batch file dialog with purpose set to batch and tickets.jsonl selected](./images/upload-batch-file.png)
+
+Copy the `id` beginning with `file-`. The gateway reports the filename as `batch.jsonl` even when you upload `tickets.jsonl`. Use the ID to identify your upload.
+
+![Upload response showing a file ID, expiration time and processed status](./images/uploaded-file.png)
+
+:::note[Processed means the file is ready]
+The requests haven’t started yet. Create the batch with the same API token before the input file expires, 24 hours after upload.
+:::
+
+## Start the batch
+
+Open [Create batch](../../operations/createBatch.mdx) and select **Try it**. Replace the entire **Request body** with the JSON below, then substitute your file ID.
+
+```json
+{
+  "input_file_id": "file-1b673519702670a8e62d50b08bd5e0ee"
+}
+```
+
+Select **Send request**. Copy the new batch ID and [check individual results](./chat-completions-batches.mdx#check-individual-results). For the sample file, `request_counts.total` should be `2`.
+
+## Fix a rejected upload or batch
+
+| Error | What to check |
+| --- | --- |
+| `invalid_batch_file` | Check that each line is valid JSON and the file contains at most 100 requests. |
+| `invalid_batch_request` | Supply either `input_file_id` or `requests`. Check each line’s method, URL and body. |
+| `invalid_batch_custom_id` | Give each request a distinct, printable ID of 1–128 characters. |
+| `file_not_found` | Check the file ID, token and expiration time. Upload the file again if it expired. |

@@ -1,0 +1,51 @@
+---
+title: Request & Response Inspector
+sidebar_position: 4
+sidebar_class_name: doc-request-inspector
+slug: /playground/request-response-inspector/
+description: Preview and validate a Playground request, edit Chat Completions JSON and compare the sent request with the returned response.
+---
+
+Use **Request** to check what the Playground will send next. To investigate a reply you already received, open **Response** and scroll to **Sent request** for that turn.
+
+## Preview the next request
+
+1. Open **Playground → New chat** and select a token and a chat model. Choose **Chat Completions** in [Generation Settings](./generation-settings.mdx).
+2. Type **Say hello in French.** Leave the message unsent.
+3. Select the braces icon (**Inspect request**) below the message box. Under **Next request**, check the target in `model`, the conversation in `messages` and whether streaming is enabled.
+
+![Request tab showing a French greeting prompt, the selected Mistral target and streaming enabled](./images/inspector-draft.png)
+
+:::warning[Copied JSON includes inline files]
+The inspector shortens inline file data on screen. The copy button includes the full data. Review the JSON for attachments and private messages before sharing it.
+:::
+
+## Validate before sending
+
+Select **Validate** and scroll to **Validation**. The gateway checks whether the request is compatible with the selected target and token. Your draft stays in the message box.
+
+![Validation showing one eligible candidate, valid true and inference performed false](./images/inspector-valid.png)
+
+Here, `valid` is `true` and `eligible_candidates` is `1`. The gateway found one eligible target. The result also shows `inference_performed` is `false`. Only sending the request can confirm that the provider accepts it.
+
+## Edit the JSON
+
+**Edit JSON** and **Validate** are available for Chat Completions. If you chose **Responses**, you can still preview the request and inspect the result.
+
+1. Select **Edit JSON**. In **Request JSON**, replace the `"model": "mistral/mistral-small-latest"` line with `"temperature": 0.2`, keeping the comma at the end of the line. If you chose another model, replace its line instead.
+2. Keep the `messages` array and select **Validate** again. When you omit `model`, the Playground supplies the target from the toolbar. If you include it, it must match that target exactly.
+3. Select **Send message** in the composer. On a narrow screen, close the inspector first. Your provider may charge for this request.
+
+:::tip[Return to the message editor]
+While JSON mode is active, **Settings** and **Messages** point back to the JSON editor. Select **Back to composer** to discard the JSON edits and resume editing [Messages & Context](./messages-and-context.mdx).
+:::
+
+## Compare the reply with the sent request
+
+Open **Response** for the completed turn. The summary shows status, timing and reported token usage. Scroll past the response JSON to **Sent request**.
+
+![Sent request containing temperature 0.2 and the Mistral model selected in the toolbar](./images/inspector-sent.png)
+
+The sent request includes both the new temperature and the model supplied by the toolbar. Changing the draft for your next message leaves this record unchanged.
+
+If you used an alias, select **View trace** to check which provider and model handled the turn. See [Request Traces](../monitoring/request-traces.mdx#check-the-result) for routing, retries and delivery details.

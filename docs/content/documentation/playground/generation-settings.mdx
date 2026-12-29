@@ -1,0 +1,51 @@
+---
+title: Generation Settings
+sidebar_position: 2
+sidebar_class_name: doc-generation-settings
+slug: /playground/generation-settings/
+description: Set a token limit, adjust sampling, stream a reply or run a background request. Preview the settings that will reach the gateway.
+---
+
+Open **Playground**, choose a token and target, then select the sliders icon (**Generation settings**) below the message box. The **Settings** tab shows the controls available for your target and output format.
+
+## Try a short reply
+
+1. Choose **Chat Completions** under **API**. Leave **Stream response** checked to see the reply as it arrives.
+2. Set **Output limit** to `64` and **Temperature** to `0.2`. Leave **Top P** and **Seed** blank.
+3. Enter **Say hello in French.** Open **Request** and check that **Next request** includes `max_completion_tokens` set to `64` and `temperature` set to `0.2`.
+4. Select **Send message**. In **Response**, check **Output** for the tokens used and **Finish reason** for why generation stopped.
+
+![Chat Completions settings with streaming enabled, a 64-token output limit and temperature set to 0.2](./images/generation.png)
+
+The limit is a ceiling. A short greeting can use just a few tokens. If an answer stops mid-sentence and **Finish reason** is `length`, try raising **Output limit** within the range shown. See the [Playground overview](./overview.mdx#inspect-a-turn) to compare the sent request with the reply.
+
+## Adjust how the model answers
+
+Leave a numeric field blank to omit it from the request. Change one setting at a time so you can tell what affected the result.
+
+- **Temperature** (`0` to `2`) controls how much the model favors likely next tokens. Lower values favor more predictable wording. Higher values allow more variation.
+- **Top P** (`0` to `1`) narrows the choices to the most likely tokens whose combined probability reaches the threshold. Try this with **Temperature** left blank.
+- **Seed** accepts a whole number for supported Chat Completions models. Reusing the same seed can help you compare runs, but identical replies aren’t guaranteed.
+- **Reasoning effort** asks a supported model how much effort to spend reasoning. Choose a level offered by the target or leave it at **Default**.
+
+:::tip[No single model supports these settings together]
+An alias can offer controls from several models. One model on the route must support all the settings you send together. Clear the last option you changed or select a specific model. For Chat Completions, use **Request → Validate** to check compatibility without running inference.
+:::
+
+## Run a background request
+
+With **Automatic** or text output selected, switch **API** to **Responses**. Check **Run in background**. The streaming control disappears. Select **Send message** to submit the job. See [Background Jobs](./background-jobs.mdx) to check progress or stop the request.
+
+For structured output, choose **JSON schema** under **Response format** and edit **Output schema**. The example requires an object with a single string field named `answer`. Choose **Text** to remove the schema.
+
+![Responses settings with Run in background selected and the example JSON schema for an answer field](./images/background-schema.png)
+
+## Set routing and advanced options
+
+For Chat Completions with an alias, use **Task ID** to supply an exact task name. When **Routing task** is available, enter a description for the decision model. The answer model still receives the original message. See [Intent Routing](../routing/intent-routing.mdx#control-what-the-decision-model-receives).
+
+Expand **Advanced JSON options** to supply additional Chat Completions fields such as stop sequences or penalties. Enter a JSON object in **Additional fields** and review **Request** before sending.
+
+:::warning[Reset changes more than the numeric fields]
+**Reset** switches back to Chat Completions, restores streaming where supported and turns off search and background execution. It clears the schema, sampling settings, output limit, reasoning effort, routing fields and advanced JSON. Your draft message stays in place.
+:::

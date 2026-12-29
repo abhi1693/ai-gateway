@@ -1,0 +1,48 @@
+---
+title: Direct Routing
+sidebar_position: 3
+sidebar_class_name: doc-direct-routing
+slug: /routing/direct-routing/
+description: Route an alias to one account and model, or use a model filter to narrow the choices in another alias.
+---
+
+import styles from "./routing.module.css";
+
+Choose **Direct** when you want an alias to send requests to exactly one target. Choose a provider account and model to fix where requests go, or select another alias to reuse its routing rules.
+
+## Route to one model
+
+Suppose your app sends `research` and you want every request to use `mistral-small-latest` on the `mistral` account.
+
+1. Open **Aliases → research → Edit**. If you haven’t created `research` yet, follow [Create an alias](./model-aliases.mdx#create-an-alias).
+2. On **Routing**, set **Strategy** to **Direct**. If you’re switching from a strategy with several targets, remove the extra targets so only one remains.
+3. Under **Account or alias**, select `mistral`. Under **Model**, choose `mistral-small-latest` and select **Save alias**.
+
+The alias overview should show `mistral/mistral-small-latest` under **Target**. Your app still sends `research`.
+
+:::warning[No backup model]
+If that account or model is unavailable, Direct has no other target to try. To keep a second model in reserve, use [Failover](./failover.mdx).
+:::
+
+## Route to another alias
+
+Suppose an internal alias called `mistral-pool` rotates between `mistral-small-latest` and `mistral-large-latest`. You can [share that pool across aliases](./nested-aliases.mdx) without copying its targets.
+
+In the **Routing** tab for `research`, keep **Direct** and select `mistral-pool` under **Account or alias**. The **Model** field changes to **Model filter**.
+
+- **Use alias selection** lets the pool choose between its eligible models using its own strategy.
+- **mistral-small-latest** limits this route to targets with that model ID. Other clients of the pool can still use both models.
+
+<div className={styles.editor}>
+
+![Direct routing from research to the round-robin mistral-pool alias with the model filter set to mistral-small-latest](./images/direct-model-filter.png)
+
+</div>
+
+Choose **Save alias**. If several accounts in the pool serve the filtered model, the pool can still choose among those accounts. To guarantee a particular account, [route to one model](#route-to-one-model) instead.
+
+## Verify the route
+
+[Send a chat request](../getting-started/api-request.mdx#send-a-chat-request) using `research`. Open **Logs → Provider calls** and find `research` under **Requested**. Check **Provider account** and **Model** against the target you chose.
+
+If the filtered route stops working after a pool change, open **Edit → Routing** and select **View mistral-pool**. Check that the pool still includes the selected model and that the [token has access](./model-aliases.mdx#control-access) to an account that serves it.

@@ -1,0 +1,70 @@
+---
+title: Chat Completions Batches
+sidebar_position: 2
+sidebar_class_name: doc-chat-batches
+slug: /batch-processing/chat-completions-batches/
+description: Submit a batch of chat requests, download replies and errors as JSONL, and retry only the requests that failed.
+---
+
+Suppose you need a one-line summary for each support ticket. Send one Chat Completions request per ticket and use the ticket number as its `custom_id`. You can then match every reply or error to the original ticket.
+
+## Submit two tickets
+
+Open [Create batch](../../operations/createBatch.mdx), select **Try it** and enter your gateway API token. Paste this JSON into **Request body**. Replace `research` in both entries with a [model alias](../routing/model-aliases.mdx) your token can use.
+
+```json{
+  "requests": [
+    {
+      "custom_id": "ticket-41",
+      "body": {
+        "model": "research",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Summarize in one line: My order is late."
+          }
+        ]
+      }
+    },
+    {
+      "custom_id": "ticket-42",
+      "body": {
+        "model": "research",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Summarize in one line: I was charged twice."
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+Select **Send request** and save the returned batch `id`. Keep the same token for the remaining steps.
+
+:::tip[Retrying after a connection error]
+Set **Idempotency-Key** before submitting. If you lose the response, repeat the same submission with the same key to retrieve the original batch. Reusing that key with a different request body returns `409`.
+:::
+
+## Check individual results
+
+Open [Get batch](../../operations/getBatch.mdx), select **Try it**, paste the ID into **batch_id** and select **Send request**. While the status is `in_progress`, check again later.
+
+In this test run, the second ticket used an unavailable model. The batch reached `completed`, but `request_counts.failed` is `1`. Under `items`, `ticket-42` shows `model_not_found`.
+
+![Get batch response with one successful ticket, one failed ticket and both output and error file IDs](./images/chat-batch-results.png)
+
+## Download replies and retry failures
+
+Use [Download file](../../operations/downloadFile.mdx) with each available file ID. Each line is a JSON object with the original `custom_id`.
+
+- **`output_file_id`** — Read the summary from `response.body.choices[0].message.content` and save it with the ticket.
+- **`error_file_id`** — Read `error.code` and find the matching request in your original input.
+
+For this example, [check model access](../models/workspace-models.mdx#check-access), correct the model for `ticket-42` and submit only that entry in a new batch. Use a fresh idempotency key.
+
+:::warning[If the submission itself fails]
+Check that the batch contains 1–100 requests with unique, nonempty IDs and streaming turned off. A duplicate `custom_id` or `stream: true` rejects the whole submission before any work starts.
+:::

@@ -1,0 +1,84 @@
+---
+title: Intent Routing
+sidebar_position: 7
+sidebar_class_name: doc-intent-routing
+slug: /routing/intent-routing/
+description: Classify each chat request before selecting an answer model, control what the decision model receives and verify the result in Logs.
+---
+
+import styles from "./routing.module.css";
+
+Use **Intent** when one alias handles different kinds of work. For example, the same app can favor low cost for translations and higher quality for debugging.
+
+A **decision model** classifies the task. The gateway uses that classification to [rank eligible models](./smart-routing/overview.mdx#how-scoring-works), then sends the conversation to the selected **answer model**.
+
+:::warning[What the decision provider receives]
+By default, the gateway sends the latest user message to the decision model. To keep messages out of classification, [require a task description or ID](#control-what-the-decision-model-receives). Both the decision call and the answer call count toward the caller’s budget.
+:::
+
+## Set up Intent routing
+
+1. Open **Aliases → research → Edit** or [create an alias](./model-aliases.mdx#create-an-alias).
+2. On **Routing**, set **Strategy** to **Intent**.
+3. Select the first chat account and model. Choose **Add target** for each additional answer model.
+
+<div className={styles.editor}>
+
+![Intent routing with Mistral Small and Mistral Large as possible answer models](./images/intent-targets.png)
+
+</div>
+
+Under **Task classification**, choose a **Decision provider account** and **Decision model**. This example uses [TypeSafe](../../providers/typesafe.mdx#route-chat-requests-with-jev) and `jev-latest`. You can also use a chat model that returns the requested classification as JSON.
+
+<div className={styles.editor}>
+
+![Task classification with TypeSafe and jev-latest selected, standard tie order and decision caching off](./images/intent-classification.png)
+
+</div>
+
+Choose **Save alias**. Check that the [API token](./model-aliases.mdx#control-access) allows the decision account and model, at least one answer account and model, and `research` if the token restricts aliases.
+
+## How the task changes the ranking
+
+<div className={styles.ranking}>
+
+| Task | What the gateway prioritizes |
+| --- | --- |
+| **Routine** | Cost (45%) and latency (30%) for translations, rewrites and short summaries. |
+| **Reasoning** | Quality (70%) for complex debugging, design and multi-step problems. |
+| **Research** | Quality (50%) and reliability (25%) for questions that need current facts or source verification. |
+| **Extraction** | Reliability (45%) for extracting fields or formatting structured data. |
+
+</div>
+
+The decision model scores all four tasks independently. The highest score wins if it’s at least 70% and untied, or if it leads the next score by at least 20 percentage points. Otherwise the gateway uses [Balanced](./smart-routing/balanced.mdx) weights.
+
+For example, 65% versus 40% gives the leading task a 25-point advantage. At 65% versus 60%, the gateway uses Balanced scoring.
+
+**Preferred model for tied routine tasks** breaks a tie between equally ranked answer models after the task is classified as routine. Leave **Use standard tie order** selected if you have no preference.
+
+## Control what the decision model receives
+
+In **Task classification**, enable **Require a task ID or routing task to keep messages out of classification** and save. Include a top-level `routing_task` or `task_id` in each chat request.
+
+[Send a chat request](../getting-started/api-request.mdx#send-a-chat-request) to `POST /v1/chat/completions` with this body.
+
+```json
+{
+  "model": "research",
+  "routing_task": "Translate a short sentence",
+  "messages": [
+    {"role": "user", "content": "Translate 'The meeting starts at noon' into French."}
+  ]
+}
+```
+
+The decision model receives “Translate a short sentence” with classification instructions. The answer model receives the original message. If you omit both fields while the setting is enabled, the gateway returns `400 routing_task_required`.
+
+## Reuse decisions and check results
+
+Set **Cache decisions (seconds)** to reuse classifications for matching requests. Use `0` to disable caching or enter up to `86400` seconds. This setting only caches the classification. The answer model still generates a reply.
+
+Open the request in **Logs**. Check **Request metadata → Decision** for the strategy and decision cache status. Under **Provider calls**, check which models handled the request.
+
+If you see `502 invalid_decision_response`, the decision model returned an invalid classification. Check that it can produce the required structured response. The gateway stops before calling an answer model.

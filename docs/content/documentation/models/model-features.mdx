@@ -1,0 +1,48 @@
+---
+title: Model Features
+sidebar_position: 6
+sidebar_class_name: doc-model-features
+slug: /models/model-features/
+description: Allow or block features for one model, check which permissions it inherits from the provider account and restore account defaults.
+---
+
+Use **Model features** to change what requests can ask a model to do on one provider account. For example, you can block web search for `dialog` on `main` while keeping streaming available and leaving other models unchanged.
+
+## Block web search for one model
+
+1. As a workspace owner or admin, open **Models → Workspace models**.
+2. Find `dialog` on the `main` account and select the pencil in its row.
+3. Under **Model features**, change **Web search** to **Block**. Leave the other settings unchanged and select **Save features**.
+
+![Model features with Web search set to Block and the other seven settings inherited from the provider account](./images/model-features.png)
+
+Open [Model Details](./model-details.mdx) and check **Workspace permissions**. **Web search** now shows **Blocked** with an **Override** label. **Streaming** shows **Allowed** without that label because it follows the account default.
+
+![Workspace permissions showing a web search override and inherited streaming permission](./images/workspace-permissions.png)
+
+## Restore the account default
+
+Edit the model again. Choose **Inherit** for **Web search** and select **Save features**. The dropdown shows the account’s current setting as **Inherit · Allowed** or **Inherit · Blocked**.
+
+If the account default changes later, inherited settings follow it. Choosing **Allow** or **Block** keeps an explicit override even when it matches today’s default.
+
+:::note[Permission and model support]
+**Allow** gives the model permission to use a feature. Check the [Model Catalog](./model-catalog.mdx) to confirm the model supports it. TypeSafe decision models show **Decision API** in place of these controls.
+:::
+
+## Choose which features to allow
+
+| Feature | What it controls |
+| --- | --- |
+| **Structured output (JSON)** | Request JSON or a response that follows a schema. |
+| **Web search** | Use [web search](../playground/web-search.mdx) to retrieve information. Queries may reach external services and incur charges. |
+| **Streaming** | Receive the response in chunks as the model generates it. |
+| **Reasoning effort** | Request a specific level of reasoning effort. |
+| **Image output** | Generate or edit images. |
+| **Source image editing** | Modify an existing image. |
+| **Reference images** | Supply images to guide the result. |
+| **Edit masks** | Specify which part of the source image to edit. |
+
+:::tip[An image feature still shows Blocked]
+Check **Image output** first. Blocking it also blocks source image editing, reference images and masks. For [masked edits](../playground/image-generation-and-editing.mdx), allow **Image output**, **Source image editing** and **Edit masks** together.
+:::

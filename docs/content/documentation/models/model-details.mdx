@@ -1,0 +1,45 @@
+---
+title: Model Details
+sidebar_position: 4
+sidebar_class_name: doc-model-details
+slug: /models/model-details/
+description: Copy a direct model ID, check limits and rates, and use workspace measurements to investigate slow requests or invalid structured output.
+---
+
+Open **Models → Workspace models** and select a model name. If the same model appears on several accounts, check **Provider account** before opening it. Each account has its own access settings and performance history.
+
+## Copy the direct model ID
+
+Under **Model IDs**, copy **Direct model ID** into your request’s `model` field. In this example, `main/dialog` sends the request to the `dialog` model on the `main` account.
+
+![Model IDs showing main/dialog and the copy button](./images/model-ids.png)
+
+To test the same target, select **Open Playground**. For models with image generation enabled, look for **Create image**.
+
+Under **Workspace permissions**, check which [Model Features](./model-features.mdx) the account allows and which settings this model overrides.
+
+If you plan to change access, check **Referenced by** first. Open any listed [model aliases](../routing/model-aliases.mdx) to see which routes could be affected.
+
+## Check limits and rates
+
+Under **Specifications**, check **Context tokens** and any separate input and output limits. For example, a model with a 128,000-token context and an 8,192-token output limit can generate at most 8,192 tokens in one response.
+
+Expand **Public rates** or **Private rates** when available to inspect pricing tiers. To enter negotiated prices, use [Metadata Overrides](./metadata-overrides.mdx). To verify what a past request cost, open its [pricing details](../budgets-and-costs/call-costs-and-pricing-details.mdx).
+
+## Read workspace performance
+
+**Workspace performance** opens on the last **24h**. Switch to **5m** or **1h** to investigate a recent slowdown, or **7d** or **30d** to compare against a longer period. The measurements exclude batch jobs.
+
+![Sample workspace performance showing 120 successful requests and 95% structured output validity](./images/workspace-performance.png)
+
+Expand **Latency and token usage** to see where time went.
+
+- **Mean time before dispatch** measures how long requests waited before the gateway sent them to the provider.
+- **First token** averages the time to the first token across requests that recorded it.
+- **Mean duration** includes the full request. **Output per second** divides total output tokens by total duration, including overhead.
+
+:::tip[Why can 100% success still mean invalid output?]
+In this example, all 120 requests succeeded. Of the 40 structured outputs checked against a schema, two failed validation. That leaves 38 valid outputs out of 40, or **95%**. The three unchecked outputs don’t count toward that percentage.
+:::
+
+Select **View requests** to open [Request Logs](../monitoring/request-logs.mdx) filtered by account and model. Check the time range in the logs separately.

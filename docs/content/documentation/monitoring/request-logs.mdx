@@ -1,0 +1,52 @@
+---
+title: Request Logs
+sidebar_position: 3
+sidebar_class_name: doc-request-logs
+slug: /monitoring/request-logs/
+description: Find requests by ID, filter slow or recovered requests, and check which provider attempts contributed to the final outcome.
+---
+
+Open **Logs → Requests** to see what your app requested, how long the gateway took and how each request ended. Each row represents one request, even when the gateway tried multiple models.
+
+## Find a specific request
+
+If you have the response headers, paste one of these values into **Trace or request ID** and select **Find**.
+
+- **`X-AI-Trace-ID`** opens the trace directly. Use all 32 characters. The **Trace** column shows only the first eight.
+- **`X-Request-ID`** searches the last 30 days for the 16-character ID. Select the matching row’s **Requested** name to open **Request details**.
+
+If you’re investigating a spike in the [Activity Dashboard](./activity.mdx#investigate-a-spike), choose **View logs** there to keep the same workspace and period.
+
+## Find requests that needed a retry
+
+Suppose you want to find requests to `research` that completed after an answer failed schema validation.
+
+1. Open **Filters**. Set **Requested target** to `research · Alias` and **Outcome** to **Recovered**.
+2. To focus on requests that used a particular model, select it under **Model**. This example uses `mistral-small-latest`.
+3. Expand **More filters**, set **Schema attempt** to **Invalid** and select **Apply filters**.
+
+![Request filters for the research alias, mistral-small-latest, a recovered outcome and an invalid schema attempt](./images/request-filters.png)
+
+:::tip[The final model can differ from your filter]
+**Model** matches any attempt, including a classifier or evaluator. **Schema attempt** checks the answer attempts. The two filters can match different calls within the same request. Open [**Request details → Provider calls**](./provider-calls.mdx#compare-calls-for-one-request) to see which answer failed validation.
+:::
+
+In the [recovered request example](./overview.mdx#why-one-request-can-have-two-provider-calls), the row shows `mistral-large-latest` because it returned the successful answer. The first model’s usage still counts toward **Tokens**.
+
+## Narrow the results
+
+| To find | Use |
+| --- | --- |
+| Slow requests | Set **Minimum duration (ms)** to `2000` for requests lasting at least two seconds. |
+| Interrupted streams | Set **Response** to **Streaming** and **Outcome** to **Interrupted**. |
+| An app’s traffic | Choose its **API token** by name under **More filters**. |
+| Calls on one account | Combine **Provider account** and **Model**. Both must match the same call. |
+| [Rejected answers](./application-feedback.mdx#find-rejected-answers) | Set **App feedback** to **Rejected**. A completed request can still receive negative feedback. |
+
+Use **Older requests** to continue through the results and **Newest** to return to the first page. **Clear filters** keeps the workspace and time period.
+
+## Compare matching requests
+
+Select the name under **Requested** or the short **Trace** ID. Use **Previous request** and **Next request** to compare entries on the current page. Select **Open full details** to [inspect the timeline](./request-traces.mdx#read-the-timeline) and individual calls on a separate page.
+
+If the list is empty, check the workspace and widen the period to **Last 30 days**. Logs cover requests the gateway admitted. For a rejected token, [check API access](../access-control/troubleshooting.mdx#check-the-apps-token).

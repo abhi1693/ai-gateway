@@ -1,0 +1,50 @@
+---
+title: Workspace Models
+sidebar_position: 3
+sidebar_class_name: doc-workspace-models
+slug: /models/workspace-models/
+description: Check model access on each provider account, set a workspace rule and restore automatic access.
+---
+
+Open **Models → Workspace models** to see which models your workspace can use on each provider account. To compare capabilities across providers, start with the [Model Catalog](./model-catalog.mdx).
+
+## Check access
+
+Choose an account under **All providers**, then enter a model ID in **Search models**. Check **Access** to see whether the model is enabled or disabled. **Rule** tells you who controls that setting.
+
+- **Automatic** follows the provider account’s default for this model.
+- **Workspace** applies a saved rule to this model on this account. The same model can have different rules on other accounts.
+
+Select the model name to open [Model Details](./model-details.mdx) and copy its direct ID. If a model is enabled but missing from Playground, check the [API token’s permissions](../access-control/manage-tokens.mdx#verify-the-first-request).
+
+## Set an access rule
+
+Workspace owners and admins can change access. For example, to disable `motion` on the `main` account while leaving other accounts unchanged, follow these steps.
+
+1. Select **Add rule**.
+2. Set **Provider** to **main** and **Model** to **motion**.
+3. Check that **Access** is **Disabled**, then select **Save rule**.
+
+![New access rule for motion on the main account with Disabled selected](./images/add-model-rule.png)
+
+Return to **Workspace models**. The row for `motion` should now show **Disabled** under **Access** and **Workspace** under **Rule**.
+
+:::tip[Model missing from Add rule]
+The picker lists only discovered models without a workspace rule on the selected account. To change an existing rule, select the pencil in the model’s row, change **Access** and select **Save rule**.
+:::
+
+## Restore automatic access
+
+Select the trash icon in the model’s row. Check the model and account in the confirmation, then select **Delete rule**.
+
+![Confirmation that deleting the rule for motion restores automatic access on main](./images/delete-model-rule.png)
+
+:::warning[Automatic access can still be disabled]
+Deleting the rule restores the account default. If you want the model enabled regardless of that default, edit the rule and choose **Enabled**.
+:::
+
+## Check a missing model
+
+Select **Refresh**. If the dashboard shows the last saved catalog, check the provider account’s credentials and endpoint, then refresh again.
+
+**Outside current catalog** means the account’s latest list doesn’t include the model. A saved rule can keep its row visible. Confirm that the account still offers the model before sending a request.

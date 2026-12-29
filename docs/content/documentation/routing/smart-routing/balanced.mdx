@@ -1,0 +1,67 @@
+---
+title: Balanced
+sidebar_position: 2
+sidebar_class_name: doc-balanced
+slug: /routing/smart-routing/balanced/
+description: Configure Balanced routing, see how five metrics contribute to the score and check how a latency limit changes which model wins.
+---
+
+import styles from "../routing.module.css";
+
+Choose **Balanced** when you want the gateway to weigh quality and cost against speed and reliability for each request.
+
+The same model can win every time. If you want to spread requests across accounts, use [Load Balancing](../load-balancing.mdx).
+
+## Set up Balanced routing
+
+1. Open **Aliases → research → Edit** or [create an alias](../model-aliases.mdx#create-an-alias).
+2. Set **Strategy** to **Balanced**. Under **Account or alias**, select a provider account.
+3. Choose **All eligible models** to compare models from that account. To compare only specific models, select one model per target and use **Add target** for each additional model.
+4. Choose **Save alias**.
+
+<div className={styles.editor}>
+
+![The published research alias using Balanced with all eligible models from the mistral account](../images/balanced.png)
+
+</div>
+
+If you enable **Prefer eligible subscriptions before comparing scores**, eligible subscription targets take priority over other targets even when another model scores higher.
+
+## Compare two models
+
+Balanced assigns up to 100 points across five metrics. The weights are fixed. Choose [**Custom score**](./custom-score.mdx) if you want to change them.
+
+Suppose two models qualify for the same request. The table shows the weight of each metric and the measured or estimated values for each model. Bold values earn full points.
+
+<div className={styles.scores}>
+
+| Metric and weight | Model A | Model B |
+| --- | ---: | ---: |
+| Quality · 30% | **88** | 65 |
+| Cost · 25% | **$0.0004** | $0.0008 |
+| Latency · 20% | 90 ms | **70 ms** |
+| Reliability · 15% | **97%** | **97%** |
+| Throughput · 10% | 10 tokens/s | **13 tokens/s** |
+| **Total points** | **70** | **45** |
+
+</div>
+
+**Model A wins.** Its higher intelligence index earns 30 points and its lower estimated request cost earns 25. Model B earns 20 for shorter mean request duration and 10 for more output tokens per second. Both earn 15 for the same success rate.
+
+With more than two models, [values between the best and worst earn partial points](./overview.mdx#how-scoring-works). A missing measurement earns zero for that metric. The gateway uses the last 24 hours of requests for latency, reliability and throughput.
+
+## Set a latency limit
+
+If an 80 ms average is essential, open **Limits → Model requirements**, set **Max mean latency (ms)** to `80` and save. The gateway applies the limit before scoring.
+
+In the example, Model A’s 90 ms average rules it out. Model B now earns all 100 points because it’s the only eligible model and has data for every metric. Its performance hasn’t changed.
+
+:::warning[Strict limits can leave no eligible model]
+A limit of `60` would exclude both models. A model with no latency data also fails this requirement. Clear the field to let Balanced consider those models again.
+:::
+
+## Verify the selection
+
+[Send a chat request](../../getting-started/api-request.mdx#send-a-chat-request) with `research`. In **Logs → Provider calls**, find `research` under **Requested** and check **Model**.
+
+If you expected another model, check that the [token allows it](../model-aliases.mdx#control-access), that it meets the [model requirements](./overview.mdx#set-model-requirements) and that subscription preference isn’t taking priority over the score.

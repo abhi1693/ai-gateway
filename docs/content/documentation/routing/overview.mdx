@@ -1,0 +1,70 @@
+---
+title: Routing
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-api-overview
+slug: /routing/
+description: Choose how a workspace alias routes requests to models, share traffic between local servers, and verify which provider answered.
+---
+
+import styles from "./routing.module.css";
+
+Use an [alias](./model-aliases.mdx) to change which model handles a request without changing your app.
+
+In [Send an API request](../getting-started/api-request.mdx), your app sends `research` as the model name. The gateway looks up that alias in your workspace and uses its routing strategy to choose a **target**. A target can be a model on a provider account or [another alias](./nested-aliases.mdx).
+
+## Choose a routing strategy
+
+<div className={styles.strategies}>
+
+| If you want to… | Choose |
+| --- | --- |
+| Send every request to one target | [**Direct**](./direct-routing.mdx) |
+| Take turns across available targets | [**Round-robin**](./load-balancing.mdx#round-robin) |
+| Give a faster server a larger share of requests | [**Weighted round-robin**](./load-balancing.mdx#weighted-round-robin) |
+| Keep a backup in reserve for the primary | [**Failover**](./failover.mdx) |
+| Try a new model on a percentage of traffic | [**Controlled rollout**](./controlled-rollout.mdx) |
+
+</div>
+
+Use [Smart Routing](./smart-routing/overview.mdx) to rank targets by cost, latency, quality or throughput. Choose **Balanced** to weigh several metrics together, or [**Intent**](./intent-routing.mdx) to account for the type of task.
+
+## Share local traffic with a cloud fallback
+
+Suppose you have two Ollama servers. You want both to handle everyday requests and a cloud model to take over when neither server is available.
+
+:::warning[Local-only workloads]
+A cloud fallback can receive the prompt and its attachments. If requests must stay local, use only local targets in every alias along the route.
+:::
+
+<figure className={styles.route} aria-label="The research alias prefers the local pool and falls back to OpenAI.">
+  <div className={styles.alias}><strong>research</strong> · Failover</div>
+  <div className={styles.branches}>
+    <div>
+      <strong>Primary</strong>
+      <div className={styles.pool}>
+        <strong>local-pool</strong>
+        <span>Round-robin</span>
+        <div className={styles.servers}><span>Ollama A</span><span>Ollama B</span></div>
+      </div>
+    </div>
+    <div>
+      <strong>Fallback</strong>
+      <div className={styles.cloud}>OpenAI</div>
+    </div>
+  </div>
+</figure>
+
+1. In **Aliases**, create `local-pool` with **Internal** access and **Round-robin** routing. Add one chat model from each Ollama account. Other aliases can use this pool, but clients can’t call it directly.
+2. Edit `research`. Keep **Published** access so clients with permission can call it. Choose **Failover**, set `local-pool` as the primary and add an OpenAI chat model as the fallback.
+3. Under **When the primary is unavailable**, choose **Try fallbacks in order** and save.
+
+If one local server is unavailable, the pool can still use the other. If a server accepts a request and then fails, the **Failover policy** and remaining attempts determine whether the gateway can retry. Once the client receives output, the gateway won’t switch models mid-response.
+
+## Check which model answered
+
+[Send the same request](../getting-started/api-request.mdx#send-a-chat-request) with `research`. The reply still shows `research` in the `model` field.
+
+Open **Logs → Provider calls**. Find `research` under **Requested**, then check **Provider account** and **Model** to see where the request went. If the gateway retried, you’ll see a row for each provider call.
+
+To inspect each attempt, [open the request trace](../monitoring/overview.mdx#find-a-request). If the request fails or reaches an unexpected model, [troubleshoot the route](./troubleshooting.mdx).

@@ -1,0 +1,81 @@
+---
+title: Message Batches
+sidebar_position: 4
+sidebar_class_name: doc-message-batches
+slug: /batch-processing/message-batches/
+description: Submit multiple Messages requests, check progress, read replies and errors in one JSONL response and cancel unfinished work.
+---
+
+Use **Message Batches** to send up to 100 independent Messages requests together. Each entry pairs a unique `custom_id` with the request’s `params`. Send the entries directly in the `requests` array. If you already have a Chat Completions file, follow [JSONL File Uploads](./jsonl-file-uploads.mdx) instead.
+
+## Submit two messages
+
+Open [Create message batch](../../operations/createMessageBatch.mdx) and select **Try it**. Enter your gateway API token and paste the following JSON into **Request body**. Replace `research` in both entries with a model alias your token can use.
+
+```json
+{
+  "requests": [
+    {
+      "custom_id": "ticket-41",
+      "params": {
+        "model": "research",
+        "max_tokens": 64,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Summarize in one line: My order is late."
+          }
+        ]
+      }
+    },
+    {
+      "custom_id": "ticket-42",
+      "params": {
+        "model": "research",
+        "max_tokens": 64,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Summarize in one line: I was charged twice."
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+Select **Send request** and copy the returned `id` beginning with `msgbatch_`. Use the same token to check progress and retrieve the replies.
+
+:::tip[Before submitting]
+Use 1–64 letters (A–Z or a–z), digits, hyphens or underscores for each `custom_id`. Set a positive integer for `max_tokens` in every entry and leave streaming off.
+:::
+
+## Check progress
+
+Open [Get message batch](../../operations/getMessageBatch.mdx), select **Try it**, enter the ID in **batch_id** and select **Send request**. While `processing_status` is `in_progress`, check `request_counts.processing` to see how many messages are still pending.
+
+When the status is `ended`, check the counts. In this example, both tickets succeeded and `results_url` points to the replies.
+
+![Completed message batch with two successful requests, zero errors and a results URL](./images/message-batch-status.png)
+
+## Read the results
+
+Open [Read message results](../../operations/readMessageResults.mdx) with the same batch ID. Each line of the JSONL response contains a `custom_id` and a `result`. Match the ID to the original ticket, then check `result.type`.
+
+| Result type | What to do |
+| --- | --- |
+| `succeeded` | Read the summary in `result.message.content[0].text`. |
+| `errored` | Check `result.error.error.message` and correct the request before retrying. |
+| `canceled` | Resubmit this ticket only if you still need the summary. |
+| `expired` | The result is unavailable. Check whether you already saved a copy before resubmitting. |
+
+:::note[409 batch_in_progress]
+Wait for `processing_status` to reach `ended`, then request the results again. You don’t need to submit another batch.
+:::
+
+## Cancel unfinished work
+
+Use [Cancel message batch](../../operations/cancelMessageBatch.mdx) with the batch ID. If the status is `canceling`, check again until it reaches `ended`. Read the results to see which messages finished before cancellation.
+
+Save any replies you need before you [delete the batch](../../operations/deleteMessageBatch.mdx). Deletion is available only after processing ends.

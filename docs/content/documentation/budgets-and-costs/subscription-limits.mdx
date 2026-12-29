@@ -1,0 +1,45 @@
+---
+title: Subscription Limits
+sidebar_position: 3
+sidebar_class_name: doc-subscription-limits
+slug: /budgets-and-costs/subscription-limits/
+description: Set a percentage limit for a ChatGPT subscription, track each usage window and check when the gateway will stop sending requests to the account.
+---
+
+Use a subscription limit to leave room for other work on a shared ChatGPT account. For example, stop sending requests through the account when its five-hour usage reaches 75%, while continuing to track weekly usage.
+
+The gateway checks the [account-wide usage](../../providers/openai.mdx#account-limits) reported by the provider. Activity outside this workspace can also move the meter.
+
+## Set a limit for each window
+
+1. In the workspace, open **Budgets → New budget**. Set **Applies to** to **Subscription** and choose a **Provider account**.
+2. Enter **75** in **5-hour limit (%)** and choose **Enforce**. Once reported usage reaches 75%, the gateway stops sending new requests to this account until usage falls below the limit.
+3. Enter **90** in **Weekly limit (%)** and leave **Policy** on **Track only**. Crossing this threshold changes the meter without blocking requests.
+4. Select **Create budget**. If this account already has limits, select **Save changes**.
+
+![Subscription editor for OpenAI · personal with a 75% enforced five-hour limit and a 90% weekly tracking limit](./images/subscription-editor.png)
+
+The provider determines which windows appear and when they reset. Enter a whole number from **1 to 100** for each window you want to limit. Leave a field blank to keep that window unlimited by the gateway.
+
+## Read the usage report
+
+Each window has its own row in **Budgets**. Check **Policy** alongside **Usage / limit** and **Next reset**.
+
+![Five-hour usage at 33% of the provider quota with a 75% limit, and weekly usage at 95% with a 90% tracking limit](./images/subscription-usage.png)
+
+- **5-hour** shows **33% / 75%**. The **42%** remaining is the gap between current usage and your limit, measured in percentage points.
+- **Weekly** shows **95% / 90%** and **At limit**. This row tracks usage only. The provider’s own quota still applies.
+
+## If requests stop
+
+When an enforced limit blocks a direct call, the gateway returns **HTTP 429** with `subscription_quota_limit`. Check **Retry-After** before trying again. An [alias](../routing/model-aliases.mdx) can use another eligible account if one is available.
+
+:::warning[Unknown usage can block requests]
+**Unknown** means the gateway lacks a current measurement. An enforced window needs a fresh usage report before the gateway can use the account. Check every enforced window, even if another row shows quota remaining.
+:::
+
+If **Subscription** is missing, check that you’re in the workspace’s **Budgets** page and have [connected a ChatGPT subscription](../../providers/openai.mdx#add-an-account). If you see **No usage windows available for this account**, check the account’s usage report for a measured window. For an API key connection, use a [spending limit in USD](./budget-scopes-and-policies.mdx#choose-a-scope).
+
+## Change or remove a limit
+
+Select the pencil beside a window, change the percentage or policy and select **Save changes**. To remove just that window, select its trash icon and confirm **Delete budget**. Other windows keep their settings.

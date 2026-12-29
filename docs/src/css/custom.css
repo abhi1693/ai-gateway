@@ -191,11 +191,65 @@ html:root[data-theme="dark"] {
 .doc-quickstart {
   --icon: url("lucide-static/icons/container.svg");
 }
+.doc-rate-limits {
+  --icon: url("lucide-static/icons/timer-reset.svg");
+}
+.doc-manage-tokens {
+  --icon: url("lucide-static/icons/key-square.svg");
+}
 .doc-authentication {
   --icon: url("lucide-static/icons/key-round.svg");
 }
+.doc-access-troubleshooting {
+  --icon: url("lucide-static/icons/shield-question-mark.svg");
+}
 .doc-workspaces {
   --icon: url("lucide-static/icons/users.svg");
+}
+.doc-routing-troubleshooting {
+  --icon: url("lucide-static/icons/wrench.svg");
+}
+.doc-nested-aliases {
+  --icon: url("lucide-static/icons/network.svg");
+}
+.doc-controlled-rollout {
+  --icon: url("lucide-static/icons/split.svg");
+}
+.doc-intent-routing {
+  --icon: url("lucide-static/icons/brain-circuit.svg");
+}
+.doc-custom-score {
+  --icon: url("lucide-static/icons/sliders-horizontal.svg");
+}
+.doc-highest-throughput {
+  --icon: url("lucide-static/icons/zap.svg");
+}
+.doc-highest-quality {
+  --icon: url("lucide-static/icons/award.svg");
+}
+.doc-fastest {
+  --icon: url("lucide-static/icons/timer.svg");
+}
+.doc-lowest-cost {
+  --icon: url("lucide-static/icons/badge-dollar-sign.svg");
+}
+.doc-balanced {
+  --icon: url("lucide-static/icons/proportions.svg");
+}
+.doc-smart-routing {
+  --icon: url("lucide-static/icons/chart-no-axes-combined.svg");
+}
+.doc-failover {
+  --icon: url("lucide-static/icons/git-branch.svg");
+}
+.doc-load-balancing {
+  --icon: url("lucide-static/icons/scale.svg");
+}
+.doc-direct-routing {
+  --icon: url("lucide-static/icons/arrow-right.svg");
+}
+.doc-model-aliases {
+  --icon: url("lucide-static/icons/tags.svg");
 }
 .doc-routing {
   --icon: url("lucide-static/icons/route.svg");
@@ -205,6 +259,150 @@ html:root[data-theme="dark"] {
 }
 .doc-operations {
   --icon: url("lucide-static/icons/server.svg");
+}
+.doc-monitoring-troubleshooting {
+  --icon: url("lucide-static/icons/file-search.svg");
+}
+.doc-application-feedback {
+  --icon: url("lucide-static/icons/message-square-check.svg");
+}
+.doc-request-traces {
+  --icon: url("lucide-static/icons/chart-gantt.svg");
+}
+.doc-provider-calls {
+  --icon: url("lucide-static/icons/arrow-right-left.svg");
+}
+.doc-request-logs {
+  --icon: url("lucide-static/icons/scroll-text.svg");
+}
+.doc-activity-dashboard {
+  --icon: url("lucide-static/icons/chart-line.svg");
+}
+.doc-jsonl-uploads {
+  --icon: url("lucide-static/icons/file-up.svg");
+}
+.doc-managing-files {
+  --icon: url("lucide-static/icons/files.svg");
+}
+.doc-multipart-uploads {
+  --icon: url("lucide-static/icons/file-stack.svg");
+}
+.doc-files-overview {
+  --icon: url("lucide-static/icons/folder-open.svg");
+}
+.doc-batch-troubleshooting {
+  --icon: url("lucide-static/icons/wrench.svg");
+}
+.doc-message-batches {
+  --icon: url("lucide-static/icons/message-square-text.svg");
+}
+.doc-chat-batches {
+  --icon: url("lucide-static/icons/messages-square.svg");
+}
+.doc-batch-overview {
+  --icon: url("lucide-static/icons/layers.svg");
+}
+.doc-model-troubleshooting {
+  --icon: url("lucide-static/icons/wrench.svg");
+}
+.doc-model-features {
+  --icon: url("lucide-static/icons/toggle-right.svg");
+}
+.doc-metadata-overrides {
+  --icon: url("lucide-static/icons/sliders-horizontal.svg");
+}
+.doc-model-details {
+  --icon: url("lucide-static/icons/file-chart-column.svg");
+}
+.doc-workspace-models {
+  --icon: url("lucide-static/icons/list-checks.svg");
+}
+.doc-model-catalog {
+  --icon: url("lucide-static/icons/library.svg");
+}
+.doc-model-overview {
+  --icon: url("lucide-static/icons/box.svg");
+}
+.doc-budget-troubleshooting {
+  --icon: url("lucide-static/icons/wrench.svg");
+}
+.doc-provider-statements {
+  --icon: url("lucide-static/icons/file-spreadsheet.svg");
+}
+.doc-cost-corrections {
+  --icon: url("lucide-static/icons/file-pen-line.svg");
+}
+.doc-call-costs {
+  --icon: url("lucide-static/icons/receipt-text.svg");
+}
+.doc-cost-reports {
+  --icon: url("lucide-static/icons/chart-pie.svg");
+}
+.doc-subscription-limits {
+  --icon: url("lucide-static/icons/gauge.svg");
+}
+.doc-budget-scopes {
+  --icon: url("lucide-static/icons/sliders-horizontal.svg");
+}
+.doc-budgets-overview {
+  --icon: url("lucide-static/icons/wallet-cards.svg");
+}
+.doc-playground-troubleshooting {
+  --icon: url("lucide-static/icons/wrench.svg");
+}
+.doc-playground-jobs {
+  --icon: url("lucide-static/icons/list-checks.svg");
+}
+.doc-playground-history {
+  --icon: url("lucide-static/icons/history.svg");
+}
+.doc-playground-dictation {
+  --icon: url("lucide-static/icons/mic.svg");
+}
+.doc-playground-audio {
+  --icon: url("lucide-static/icons/audio-lines.svg");
+}
+.doc-playground-video {
+  --icon: url("lucide-static/icons/video.svg");
+}
+.doc-playground-images {
+  --icon: url("lucide-static/icons/image-plus.svg");
+}
+.doc-playground-search {
+  --icon: url("lucide-static/icons/globe.svg");
+}
+.doc-playground-files {
+  --icon: url("lucide-static/icons/paperclip.svg");
+}
+.doc-request-inspector {
+  --icon: url("lucide-static/icons/braces.svg");
+}
+.doc-messages-context {
+  --icon: url("lucide-static/icons/message-square-text.svg");
+}
+.doc-generation-settings {
+  --icon: url("lucide-static/icons/sliders-vertical.svg");
+}
+.doc-playground {
+  --icon: url("lucide-static/icons/messages-square.svg");
+}
+.doc-cache-troubleshooting {
+  --icon: url("lucide-static/icons/search-x.svg");
+}
+.doc-inspect-responses {
+  --icon: url("lucide-static/icons/rows-3.svg");
+}
+.doc-cache-connections {
+  --icon: url("lucide-static/icons/memory-stick.svg");
+}
+.doc-prompt-caching {
+  --icon: url("lucide-static/icons/text-quote.svg");
+}
+.doc-response-caching {
+  --icon: url("lucide-static/icons/layers.svg");
+}
+.doc-caching {
+  --icon: url("lucide-static/icons/database.svg");
 }
 .doc-monitoring {
   --icon: url("lucide-static/icons/activity.svg");
@@ -262,6 +460,7 @@ html:root[data-theme="dark"] {
   --icon: url("@lobehub/icons-static-svg/icons/xai.svg");
 }
 .theme-doc-sidebar-item-link .menu__link::before,
+.doc-smart-routing > .menu__list-item-collapsible > .menu__link::before,
 :is(.nav-docs, .nav-providers, .nav-api-reference, .nav-github)::before {
   content: "";
   display: inline-block;
@@ -292,7 +491,11 @@ html:root[data-theme="dark"] {
   .theme-doc-sidebar-item-category + .theme-doc-sidebar-item-category {
     margin-top: 1.25rem;
   }
-  .menu__link--sublist {
+  .theme-doc-sidebar-item-category-level-2 > .menu__list {
+    padding-inline-start: 1.25rem;
+    margin-top: 0.125rem;
+  }
+  .theme-doc-sidebar-item-category-level-1 > .menu__list-item-collapsible > .menu__link--sublist {
     color: var(--ifm-heading-color);
     font-weight: 650;
     font-size: 0.83rem;

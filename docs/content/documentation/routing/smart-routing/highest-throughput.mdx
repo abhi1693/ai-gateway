@@ -1,0 +1,62 @@
+---
+title: Highest Throughput
+sidebar_position: 6
+sidebar_class_name: doc-highest-throughput
+slug: /routing/smart-routing/highest-throughput/
+description: Route requests by output tokens per second, compare throughput with latency and choose a fallback when token counts are missing.
+---
+
+import styles from "../routing.module.css";
+
+Choose **Highest throughput** when you want the model that has delivered the most output tokens per second in your workspace over the last 24 hours. This can be useful for long replies such as reports and code generation.
+
+## Compare throughput and latency
+
+The gateway divides total output tokens by the sum of full request durations for each model on each provider account. The time spent waiting for the first token counts toward that duration.
+
+Suppose each model handled two requests in the last 24 hours.
+
+<div className={styles.scores}>
+
+| Measurement | Model A | Model B |
+| --- | ---: | ---: |
+| Total output tokens | 200 | 600 |
+| Total duration | 4 s | 6 s |
+| Mean duration | **2 s** | 3 s |
+| Output per second | 50 | **100** |
+
+</div>
+
+**Highest throughput** picks Model B because it delivered 600 tokens in 6 seconds. [Fastest](./fastest.mdx) picks Model A because its requests finished a second sooner on average.
+
+## Check your measurements
+
+Open **Models**, select a model on the provider account you want to use and find **Workspace performance**. Choose **24h**, then expand **Latency and token usage** and look for **Output per second**.
+
+:::warning[Missing token counts]
+The gateway needs both input and output token counts for every recorded request in the window. If even one request lacks either count, the model can show a mean duration without a throughput measurement.
+:::
+
+## Set up Highest throughput
+
+1. Open **Aliases → research → Edit** or [create an alias](../model-aliases.mdx#create-an-alias).
+2. On **Routing**, set **Strategy** to **Highest throughput**.
+3. Select an account and model for **Target 1**. Choose **Add target** to compare another model, or select **All eligible models** to compare the account’s available models.
+4. Under **Fallback when no model has measurements**, select a model that can handle requests before you have usage data.
+5. Leave **Prefer eligible subscriptions before comparing scores** unchecked to compare all eligible accounts by throughput. Choose **Save alias**.
+
+<div className={styles.editor}>
+
+![Highest throughput routing for two Mistral models with mistral-small-latest as the fallback when measurements are missing](../images/highest-throughput.png)
+
+</div>
+
+## When does the fallback apply?
+
+If any eligible model has a throughput measurement, the gateway ranks only measured models. If none do, the selected fallback can serve the request as long as it meets the [model requirements](./overview.mdx#set-model-requirements). Choosing **None · require 24h measurements** leaves no route in that situation.
+
+A model with a recorded 0% success rate over the last 24 hours is excluded, even if you selected it as the fallback. To retry a failed provider call, configure the [failover policy](../failover.mdx#control-retries).
+
+## Verify the selection
+
+[Send a chat request](../../getting-started/api-request.mdx#send-a-chat-request) using `research`. In **Logs → Provider calls**, find `research` under **Requested** and check **Provider account** and **Model**. Compare the result with the 24-hour measurements for the models your [token can access](../model-aliases.mdx#control-access).

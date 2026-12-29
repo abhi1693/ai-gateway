@@ -1,0 +1,59 @@
+---
+title: Smart Routing
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-api-overview
+slug: /routing/smart-routing/
+description: Choose a strategy for ranking eligible models, compare scores and see how missing measurements affect routing.
+---
+
+import styles from "../routing.module.css";
+
+Use Smart Routing to choose a model for each request based on cost, quality or performance. If you want each target to receive a fixed share of requests, use [Load Balancing](../load-balancing.mdx).
+
+## Choose a strategy
+
+In the alias editor, open **Routing → Strategy** and look under **Rank available models**.
+
+<div className={styles.ranking}>
+
+| Strategy | Ranking rule |
+| --- | --- |
+| [**Balanced**](./balanced.mdx) | Combines quality, cost, latency, reliability and throughput. |
+| [**Lowest cost**](./lowest-cost.mdx) | Lowest estimated request cost. |
+| [**Fastest**](./fastest.mdx) | Lowest mean request duration over 24 hours. |
+| [**Highest quality**](./highest-quality.mdx) | Highest intelligence index. |
+| [**Highest throughput**](./highest-throughput.mdx) | Most output tokens per second over 24 hours. |
+| [**Custom score**](./custom-score.mdx) | Uses your own weights for the five Balanced metrics. They must total 100%. |
+
+</div>
+
+For example, a model that returns 100 tokens in two seconds finishes sooner than one that returns 300 tokens in three seconds. **Fastest** favors the first model. **Highest throughput** favors the second because it delivers 100 tokens per second versus 50.
+
+## How scoring works
+
+The gateway first removes models that the [API token](../model-aliases.mdx#control-access) can’t use or that can’t handle the request. It then compares the remaining models on each metric. For Balanced and Custom score, the best value earns the full weight, the worst earns zero, and values in between earn a proportional share. If all measured values are equal, each measured model gets full points for that metric.
+
+See [how Balanced compares two models](./balanced.mdx#compare-two-models) for a worked example.
+
+## Set model requirements
+
+Use **Limits → Model requirements** to rule out models before scoring. For example, set **Min context (tokens)** to `32000` if every request needs a model with at least that much context.
+
+<div className={styles.editor}>
+
+![Model requirements for estimated cost, mean latency, success rate, context and intelligence index](../images/model-requirements.png)
+
+</div>
+
+:::warning[Missing measurements can exclude every model]
+A model must have data for every requirement you set. For example, a minimum success rate excludes a new model with no requests in the last 24 hours. Leave a requirement blank if you want to allow models without that measurement.
+:::
+
+Without an explicit requirement, **Balanced** and **Custom score** give a missing metric zero points. A single-metric strategy normally excludes models missing its metric.
+
+For **Fastest** and **Highest throughput**, choose **Fallback when no model has measurements** to let an eligible model handle requests until measurements are available. The fallback still has to meet your requirements.
+
+## Check the result
+
+[Send a chat request](../../getting-started/api-request.mdx#send-a-chat-request) using `research`. In **Logs → Provider calls**, find `research` under **Requested** and check **Provider account** and **Model**. If the result surprises you, check the token’s permissions, model requirements and subscription preference before adjusting the weights.

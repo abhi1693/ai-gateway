@@ -1,0 +1,50 @@
+---
+title: Monitoring Troubleshooting
+sidebar_label: Troubleshooting
+sidebar_position: 7
+sidebar_class_name: doc-monitoring-troubleshooting
+slug: /monitoring/troubleshooting/
+description: Find missing requests and traces, recover stale logs and explain differences in request counts, token usage and spend.
+---
+
+If **Logs** is missing from the sidebar, [check your organization role](../access-control/roles.mdx#choose-a-role). If you can open Logs but can’t find a request, start with the workspace, filters and time period.
+
+## No matching requests
+
+1. Open **Logs → Requests** in the workspace that issued the app’s API token. In organization-wide Logs, check the workspace selector.
+2. If you see **Exit evaluations**, select it to return to live traffic.
+3. Open **Filters** and select **Clear filters**. This keeps your workspace and time period. Widen the period to **Last 30 days** if needed.
+
+![Requests showing no matches with Outcome set to Failed and the Clear filters link beside Apply filters](./images/no-matching-requests.png)
+
+:::tip[A failed call can belong to a successful request]
+In this example, **Outcome** is set to **Failed**. The first provider call failed, but a retry succeeded. Choose **Recovered** and select **Apply filters** to find the request. Open [Provider calls](./provider-calls.mdx#compare-calls-for-one-request) to inspect both attempts.
+:::
+
+Logs show requests the gateway admitted. If the app received `401 invalid_api_key`, [check the token](../access-control/troubleshooting.mdx#check-the-apps-token) and retry.
+
+## The trace is unavailable
+
+Select **Back to logs**. Paste the full 32-character `X-AI-Trace-ID` from the response headers into **Trace or request ID** and select **Find**. The eight characters shown in the **Trace** column are only a preview. You can click them to open the trace.
+
+If the trace still won’t open, confirm the workspace and check that the request is within the 30-day history. If it opens in the dashboard but the API returns `404 trace_not_found`, check the original token and workspace revision in [Request Traces](./request-traces.mdx#open-a-trace).
+
+## Activity and Logs show different counts
+
+Compare the same workspace and period. In **Activity → Overview**, select **View logs** to carry both selections into Logs.
+
+- **Fewer requests in Activity.** Activity counts finished requests. In Logs, filter by **Outcome → Pending** to check for requests still in progress.
+- **More provider calls than requests.** Retries, classifiers and evaluators can add calls. Compare rows with the same trace ID.
+- **A request has no provider call.** Check **Requested** for **Cached response** or **Shared generation**. Neither requires a new provider call for that request.
+
+## Token usage or spend is missing
+
+In **Activity → Overview**, choose **Tokens** and check how many calls reported usage. Under **Model activity**, look for a model with missing counts. Select its name to open matching logs, then check **Provider calls → Call details** in a request.
+
+**Partial usage** means only some calls reported token counts. A dash under **Known spend** means the estimate is unavailable. Don’t count it as zero when comparing [dashboard totals](./activity.mdx#read-the-summary).
+
+## Logs stopped updating
+
+Check the **Updated** time. Automatic refresh pauses in background tabs. Return to the tab and check whether the timestamp advances. If you’re browsing older requests, select **Newest** to return to the first page.
+
+If the dashboard says the filters or page expired, select **Latest requests** and reapply your filters. If it says **Session expired**, sign in again.

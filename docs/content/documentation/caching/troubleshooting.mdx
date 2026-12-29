@@ -1,0 +1,48 @@
+---
+title: Cache Troubleshooting
+sidebar_label: Troubleshooting
+sidebar_position: 6
+sidebar_class_name: doc-cache-troubleshooting
+slug: /caching/troubleshooting/
+description: Diagnose repeated cache misses, identify bypass reasons, check nested alias restrictions and find out why a provider reported no cached input.
+---
+
+Check the `X-AI-Cache-Status` response header. A `MISS` means the gateway looked for a saved answer and found no usable match. A `BYPASS` means it skipped reuse. If you don’t have the headers, open [Request Traces](../monitoring/request-traces.mdx#open-a-trace) and check **Request metadata → Decision**.
+
+## Every request returns MISS
+
+1. [Repeat a text request](./overview.mdx#verify-a-cache-hit) from the same app. Keep the API token, alias, session, messages and generation settings unchanged. Wait for the first response to finish before sending the second.
+2. Check the request headers. Adding or removing `X-AI-Cache-TTL` or `X-AI-Prompt-Cache: bypass` changes which requests match.
+3. [Find the saved response](./inspect-cached-responses.mdx#find-a-saved-response) using the first request’s trace ID. Compare **Expires** with the time of the second request. If the entry disappeared early, check **Evictions** under **Response activity** and review the [storage limits](./cache-connections.mdx#adjust-storage-limits).
+
+:::info[A miss doesn’t guarantee a saved answer]
+A response that exceeds **Maximum entry size**, stops at the output limit or ends in an interrupted stream can leave no reusable answer. Try a short request and check the same router again. Each router keeps its own entries in memory.
+:::
+
+## The gateway reports BYPASS
+
+Open **Caching → Response activity** and expand **Costs, bypasses and provider reuse**. Under **Bypass reasons**, look for the reason shown in the request trace.
+
+- **disabled**. Edit the alias and check **Effective settings**. If response caching is off, check the [workspace and account defaults](./overview.mdx#check-workspace-defaults).
+- **deduplicate only**. The first request starts a generation. An overlapping match can return `COALESCED`. To reuse the answer later, select [Exact responses](./response-caching.mdx#save-answers-for-an-hour).
+- **request**. Check whether the app sent `X-AI-Cache: bypass` or included `no-cache` or `no-store` in the request’s `Cache-Control` header.
+
+![Response activity showing one hit, one miss and three bypasses attributed to disabled, deduplicate only and request](./images/bypass-reasons.png)
+
+The **50% hit rate** comes from one hit and one miss. The three bypasses don’t enter that calculation. These counters cover this router since startup.
+
+## The same alias sometimes skips reuse
+
+If **Caching → Aliases** shows **Varies by target**, select **Edit** and check **Target restrictions**. Compare the path in the request trace with the paths listed here.
+
+![Target restrictions showing five minutes of exact response reuse through summarize and deduplication only through limited](./images/target-restrictions.png)
+
+Here, the route through `summarize` can save an answer for five minutes. The route through `limited` can only share a request in progress. Increasing the parent alias’s lifetime won’t change that restriction.
+
+If the bypass reason is **fallback or retry**, check the attempts in [Provider Calls](../monitoring/provider-calls.mdx#compare-calls-for-one-request). A successful retry can deliver an answer without saving it.
+
+## Provider prompt reads stay at zero
+
+A response `HIT` skips the provider call. To [check prompt reuse](./provider-prompt-caching.mdx#verify-a-cache-read), send two different questions with the same opening instructions. Use `X-AI-Cache: bypass` on both requests and leave out `X-AI-Prompt-Cache: bypass`.
+
+Check **Cached input** in the second call’s details. **Unknown** means the provider didn’t report a count. For direct Anthropic requests, also check [paid write permissions](./provider-prompt-caching.mdx#control-paid-writes).

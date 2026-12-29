@@ -1,0 +1,48 @@
+---
+title: Request Traces
+sidebar_position: 5
+sidebar_class_name: doc-request-traces
+slug: /monitoring/request-traces/
+description: Follow one request through routing, provider attempts and delivery. Use timeline timings and application feedback to explain a slow or rejected answer.
+---
+
+Use a trace to find where a request spent time, why the gateway retried and whether the app accepted the answer.
+
+## Open a trace
+
+In **Logs**, paste the full 32-character `X-AI-Trace-ID` response header value into **Trace or request ID** and select **Find**.
+
+If you only have a request ID or model name, find the request in [Request Logs](./request-logs.mdx#find-a-specific-request). Select the short **Trace** ID, then **Open full details**. You can copy both IDs from the top of the page.
+
+## Read the timeline
+
+**Start** measures time since the request arrived. **Duration** measures how long that step took. The numbered answer rows show when the gateway sent each attempt to a provider.
+
+![Timeline of a 725 ms request with the first answer starting at 193 ms and a retry starting at 433 ms](./images/request-timeline.png)
+
+In this example, the first answer took 121 ms. It failed validation, so the gateway tried a second model. The second answer took 241 ms. The gateway sent the first client output at 725 ms because this response was buffered.
+
+:::tip[Use the total at the top of the trace]
+Some steps overlap. For example, the authorization query runs during admission. Adding every duration would count that time twice.
+:::
+
+For a slow stream, compare **First client output** above the timeline with **First token** in [Provider Calls](./provider-calls.mdx#read-the-call-details). The first measures time from request arrival. The second measures time from the start of that provider call.
+
+## Check the result
+
+Under **Request metadata**, compare what the gateway did with what the app reported.
+
+- **Decision** shows the routing strategy, policy ID, workspace revision and cache results.
+- **Execution** identifies the API token, provider account and model, alongside reported usage and known spend.
+- **Delivery** shows the response mode, status, final gateway write and validation result.
+- **Application** shows feedback and the reason supplied by the caller.
+
+![Request metadata showing a successful gateway write and validation followed by rejected application feedback for incorrect facts](./images/request-metadata.png)
+
+Here, **Sent** and **Passed** mean the gateway wrote the response and the answer passed validation. The app still [reported feedback](./application-feedback.mdx) of **Rejected** with the reason `incorrect_facts`. Check the answer against the app’s requirements before changing the retry policy.
+
+## Inspect the diagnostic data
+
+Expand **View JSON** to copy the dashboard’s trace metadata. It excludes prompts, output, files and credentials. Review workspace and model identifiers before sharing it.
+
+For an API lookup, use [Get trace](../../operations/getTrace.mdx) with the original API token and full trace ID. If you receive `404 trace_not_found`, check the ID and whether the request is within the last 30 days. Token rotation, changed token permissions or a new workspace revision can also make an earlier trace unavailable through the API.

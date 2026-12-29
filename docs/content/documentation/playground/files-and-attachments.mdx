@@ -1,0 +1,47 @@
+---
+title: Files & Attachments
+sidebar_position: 5
+sidebar_class_name: doc-playground-files
+slug: /playground/files-and-attachments/
+description: Attach documents or media to a Playground message, download the answer as a file and control which attachments carry over to a follow-up.
+---
+
+Use the paperclip to give the model a file to read. Use **Output format** to choose how you want the answer back. For example, you can attach meeting notes and download a one-sentence summary as a text file.
+
+## Summarize a document
+
+1. Open **Playground → New chat** and choose a token and chat model. In [Generation Settings](./generation-settings.mdx), select **Chat Completions**.
+2. Select **Attach files** beside the message box and choose a text file. Check the filename above the paperclip. Select **×** to remove it before sending.
+3. Enter **Summarize the launch plan in one sentence.** Choose **Plain text (.txt)** under **Output format**.
+
+![Playground composer with launch-notes.txt attached and Plain text selected as the output format](./images/file-composer.png)
+
+Select **Send message**. When the answer is ready, select **Download TXT** to save `answer.txt`. The download stays available when you reopen the saved chat.
+
+![One-sentence launch summary with a Download TXT button for answer.txt](./images/file-download.png)
+
+Document output turns off streaming. For a reply in the chat without a download, select **Text only**.
+
+## Choose a supported file
+
+- **Documents** — PDF, DOCX, XLSX, CSV, TSV, TXT, Markdown (`.md`) and JSON. The gateway sends extracted text to the model. If a scanned PDF has no selectable text, extract its text first or attach the relevant page as an image to a model that accepts images.
+- **Images** — PNG, JPG, JPEG, GIF and WebP.
+- **Audio and video** — WAV, MP3 and MP4.
+
+The target must support the inputs and output together. If the Playground reports that the combination is unavailable, try **Text only** for the answer or choose a model that accepts the attached media.
+
+:::warning[Earlier attachments count toward the limit]
+A chat request can include up to **6 files totaling 5 MiB** across all its messages. The gateway also limits extracted document text to **512 KiB** in total. PDFs must be unencrypted and contain at most **100 pages** each.
+:::
+
+## Remove a file from a follow-up
+
+Open **Inspect request → Messages**. Find the earlier user message and select **×** beside the filename. This keeps the message text and the assistant’s reply in the conversation. To remove those too, use the trash icon on each message.
+
+![Conversation context showing the remove control beside launch-notes.txt under the original user message](./images/file-context.png)
+
+Open **Request → Next request** and check that the filename is gone. Edits apply to the next request. The saved turn keeps its original attachment. See [Messages & Context](./messages-and-context.mdx#edit-the-conversation) to restore the saved version.
+
+:::tip[Check before sharing copied JSON]
+The [Request & Response Inspector](./request-response-inspector.mdx#preview-the-next-request) shortens inline file data on screen. Copying the JSON includes the full file contents.
+:::

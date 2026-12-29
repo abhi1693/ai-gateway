@@ -1,0 +1,44 @@
+---
+title: Response Caching
+sidebar_position: 2
+sidebar_class_name: doc-response-caching
+slug: /caching/response-caching/
+description: Set how long an alias can reuse an answer, share simultaneous requests, and bypass or refresh a saved response for one request.
+---
+
+If your app summarizes an article for every reader, use **Exact responses** to generate the summary once and reuse it for up to an hour. If you only want to combine requests that overlap, choose [Deduplicate only](#share-only-requests-in-progress).
+
+## Save answers for an hour
+
+1. As an [Owner or Admin](../access-control/roles.mdx), open **Caching** in your workspace. Under **Aliases**, select **Edit** beside the alias that summarizes articles.
+2. Under **Response caching**, set **Use for this alias** to **On** and **Reuse mode** to **Exact responses**.
+3. Leave **Cache connection** on **Inherit** to use the workspace default, or select an existing [cache connection](./cache-connections.mdx#add-a-cache). This example uses a connection named **Articles**.
+4. Enter `3600` in **Time to live (seconds)**. Check the lifetime under **Effective settings**, then select **Save alias**.
+
+![Response caching enabled for exact responses with the Articles connection and a lifetime of 3600 seconds](./images/exact-responses.png)
+
+The lifetime starts when the gateway stores the answer. Enter a whole number from `1` to `86400` or clear the field to inherit the workspace lifetime. Set **Use for this alias** back to **Inherit** to follow the [workspace policy](./overview.mdx#check-workspace-defaults), or select **Off** to disable response reuse for this alias.
+
+:::tip[Check the request before changing the lifetime]
+Repeat the [same request](./overview.mdx#verify-a-cache-hit) with the same API token and session. Even a trailing space in the message or a change to `temperature` can cause a miss. On a `HIT`, the response header `X-AI-Cache-TTL` shows the seconds remaining.
+:::
+
+## Share only requests in progress
+
+Set **Reuse mode** to **Deduplicate only** and select **Save alias**. If a second matching request arrives while the first is running, both can receive the same answer. A request that arrives after the first finishes starts a new generation.
+
+![Two identical requests preview showing when the next request joins a running generation](./images/deduplicate-preview.png)
+
+Check `X-AI-Cache-Status` on both responses. The first request reports `BYPASS` because this mode skips storage. A request that joined it reports `COALESCED`. **Exact responses** also shares requests in progress, so you can see `COALESCED` in either mode.
+
+## Control one request
+
+With **Exact responses** enabled, add a header to your chat request to change how the gateway handles that call.
+
+- **Get a fresh answer once.** Send `X-AI-Cache: bypass`. The gateway skips the saved answer and leaves it available for the next matching request.
+- **Replace a saved answer.** Send `X-AI-Cache: refresh`. The gateway skips the lookup and stores the new answer if it qualifies. Look for `REFRESH` in the response.
+- **Limit reuse to one minute.** Send `X-AI-Cache-TTL: 60`. This can shorten the configured lifetime. Repeat the header on subsequent requests because the gateway matches requests with different lifetime limits separately.
+
+:::info[If every request returns BYPASS]
+Check **Decision** in [Request Traces](../monitoring/request-traces.mdx#check-the-result). Requests with tools, live search, a classifier or an evaluator skip response reuse. For a [nested alias](../routing/nested-aliases.mdx), check **Target restrictions** in the alias editor. A child alias can disable reuse or shorten the lifetime.
+:::

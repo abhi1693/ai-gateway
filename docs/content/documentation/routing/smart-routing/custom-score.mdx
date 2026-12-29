@@ -1,0 +1,69 @@
+---
+title: Custom Score
+sidebar_position: 7
+sidebar_class_name: doc-custom-score
+slug: /routing/smart-routing/custom-score/
+description: Set your own weights for quality, cost, latency, reliability and throughput, then compare the result with Balanced routing.
+---
+
+import styles from "../routing.module.css";
+
+Choose **Custom score** to decide how much each of five metrics matters when the gateway ranks eligible models. For example, you can favor shorter response times while still giving quality and reliability a say in the decision.
+
+## Choose the models
+
+1. Open **Aliases → research → Edit** or [create an alias](../model-aliases.mdx#create-an-alias).
+2. On **Routing**, set **Strategy** to **Custom score**.
+3. Choose a provider account and **All eligible models**. To compare a shortlist, select one model per target and use **Add target** for each additional model.
+4. Leave **Prefer eligible subscriptions before comparing scores** unchecked to rank all eligible targets together.
+
+<div className={styles.editor}>
+
+![Custom score selected for the research alias with all eligible models from the mistral account](../images/custom-score.png)
+
+</div>
+
+## Set the weights
+
+Scroll to **Score weights**. The initial values match [Balanced](./balanced.mdx). For an interactive app where users need quick replies, try the weights in the last column.
+
+<div className={styles.scores}>
+
+| Metric | Balanced | Custom |
+| --- | ---: | ---: |
+| Quality | 30% | 20% |
+| Cost | 25% | 10% |
+| Latency | 20% | 40% |
+| Reliability | 15% | 20% |
+| Throughput | 10% | 10% |
+
+</div>
+
+Enter whole numbers from `0` to `100`. Set a metric to `0` to remove its contribution to the score. Check that the total reads **100 / 100%**, then choose **Save alias**.
+
+<div className={styles.editor}>
+
+![Score weights totaling 100% with latency set to 40%, quality and reliability to 20% each, and cost and throughput to 10% each](../images/score-weights.png)
+
+</div>
+
+:::tip[Weights express preferences]
+A latency weight of 40% gives the model with the lowest mean request duration up to 40 points. To exclude models above a specific latency, set **Limits → Model requirements → Max mean latency (ms)**.
+:::
+
+## See why the winner changes
+
+Take the [two models from the Balanced example](./balanced.mdx#compare-two-models). Model A has a higher intelligence index and a lower estimated cost. Model B finishes requests sooner and produces more tokens per second. Both have the same success rate.
+
+- **Model A earns 50 points** from quality (20), cost (10) and reliability (20).
+- **Model B earns 70 points** from latency (40), throughput (10) and reliability (20).
+
+Balanced picked Model A, 70 to 45. With the custom weights, Model B wins because its speed now carries more weight.
+
+## Verify the selection
+
+[Send a chat request](../../getting-started/api-request.mdx#send-a-chat-request) using `research`. In **Logs → Provider calls**, find `research` under **Requested** and check **Provider account** and **Model**.
+
+If a model ranks lower than expected, check **Models → Specifications** for its intelligence index and **Workspace performance → 24h** for latency, success rate and throughput. A missing metric earns zero points. The gateway keeps the remaining weights unchanged.
+
+To restore the default weights, change **Strategy** back to **Balanced** and save.
