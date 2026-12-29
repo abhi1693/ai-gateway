@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -5,6 +6,21 @@ const root = path.resolve(__dirname, "../../content/operations");
 const contract = path.resolve(__dirname, "../../static/inference.openapi.json");
 
 const slug = (name) => name.toLowerCase().replaceAll(" ", "-");
+
+function publish(dest, content) {
+  try {
+    if (fs.readFileSync(dest, "utf8") === content) return;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const temp = dest + "." + randomUUID();
+  fs.writeFileSync(temp, content, { flag: "wx" });
+  try {
+    fs.renameSync(temp, dest);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
 
 function generate() {
   const spec = JSON.parse(fs.readFileSync(contract, "utf8"));
@@ -62,9 +78,7 @@ function generate() {
   files.set("groups.json", JSON.stringify(groups));
   fs.mkdirSync(root, { recursive: true });
   for (const [name, content] of files) {
-    const dest = path.join(root, name);
-    if (!fs.existsSync(dest) || fs.readFileSync(dest, "utf8") !== content)
-      fs.writeFileSync(dest, content);
+    publish(path.join(root, name), content);
   }
   // Remove operations dropped from the export on the next build.
   for (const name of fs.readdirSync(root)) {

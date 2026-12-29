@@ -203,7 +203,7 @@ for (const [provider, slug, keyLabel, keyUrl] of [
     await page.goto("./providers/");
     const article = page.getByRole("article");
     await article.getByRole("link", { name: provider }).click();
-    await expect(page).toHaveURL(new RegExp(`/providers/${slug}/?$`));
+    await expect(page).toHaveURL((url) => url.pathname.replace(/\/$/, "").endsWith("/providers/" + slug));
     await expect(article.getByRole("heading", { level: 1 })).toHaveText(provider);
     await expect(article.getByRole("link", { name: keyLabel })).toHaveAttribute(
       "href",

@@ -222,7 +222,7 @@ function go({ method, url, headers, query, body, form }) {
     "package main",
     "",
     "import (",
-    ...imports.sort().map((name) => "    " + quote(name)),
+    ...imports.sort((a, b) => a.localeCompare(b)).map((name) => "    " + quote(name)),
     ")",
     "",
     "func check(err error) {",

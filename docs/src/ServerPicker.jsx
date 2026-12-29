@@ -84,7 +84,7 @@ export default function ServerPicker({ mobile }) {
               or query parameters.
             </div>
           )}
-          <button className="button button--primary">Apply</button>
+          <button type="submit" className="button button--primary">Apply</button>
         </form>
       </div>
     </div>

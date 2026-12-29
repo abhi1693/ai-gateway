@@ -30,8 +30,14 @@ test("a fresh checkout gets private credentials and ZITADEL sign-in settings", (
   const file = info.outputPath(".env");
   const result = setup(info.outputDir);
   expect(result.status, result.stderr).toBe(0);
-  expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-  const env = fs.readFileSync(file, "utf8");
+  const fd = fs.openSync(file, "r");
+  let env;
+  try {
+    expect(fs.fstatSync(fd).mode & 0o777).toBe(0o600);
+    env = fs.readFileSync(fd, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
   expect(env).toContain("OIDC_ISSUER=https://login.example.org");
   expect(env).toContain("DOCS_GATEWAY_URL=http://localhost:4501");
   expect(env).toContain("OIDC_CLIENT_ID=demo-client");
