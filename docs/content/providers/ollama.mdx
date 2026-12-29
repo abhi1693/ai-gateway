@@ -1,0 +1,109 @@
+---
+title: Ollama
+slug: /providers/ollama/
+sidebar_position: 14
+sidebar_class_name: doc-providers-ollama
+description: Connect Ollama to AI Gateway with or without an API key, choose a reachable server URL, and manage model access and concurrency.
+---
+
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Connect a running Ollama server in **Provider accounts → Ollama**. Workspace owners and admins can add accounts and change their settings.
+
+## Add an account
+
+1. Select **Add account**. Enter a unique **Account name**, such as `ollama`.
+2. Enter the OpenAI-compatible **API base URL** that the gateway can reach. Include `/v1` and use the port your server listens on. For a service named `ollama` on the same Docker network as the gateway, use `http://ollama:11434/v1`.
+
+   :::tip[Running Ollama on the Docker host?]
+
+   With the gateway’s Compose setup, use `http://host.docker.internal:11434/v1`. The gateway blocks `localhost` and `127.0.0.1`. Check [private server access](#approve-a-private-server) if the connection fails.
+
+   :::
+
+3. Leave **API key (optional)** blank for a local server that accepts keyless requests. If a reverse proxy requires a bearer token, enter its HTTPS base URL and paste the token into **API key**.
+4. Select **Test connection**. Look for **Connected** and a model count. This lists models without saving the account or sending a prompt.
+5. Select **Connect Ollama**. Check **Supported models** on the saved account.
+
+![Keyless Ollama account with Test connection reporting two models on the shared Docker network](./images/ollama-connect.png)
+
+## Approve a private server
+
+Ollama listens on `127.0.0.1:11434` by default. If the gateway runs in a container or on another machine, configure [`OLLAMA_HOST`](https://docs.ollama.com/faq) so Ollama listens on an interface the gateway can reach. Restart Ollama after changing this setting.
+
+:::info[Limit access to the server]
+
+The local API accepts requests without a key by default. Restrict network access to trusted clients. The gateway allows plain HTTP only for keyless connections on approved private networks. See [Ollama authentication](https://docs.ollama.com/api/authentication) for how local and cloud access differ.
+
+:::
+
+Ask the gateway operator to check `PROVIDER_PRIVATE_HOSTS` in `.env`. Approval applies to every workspace. Add only the required host and port to the existing list.
+
+- **Shared Docker network** — The example in `.env.example` includes `ollama:11434`. The Compose setup doesn’t start an Ollama server for you.
+- **Docker host** — Approve `host.docker.internal:11434` if Ollama runs on the host at the default port.
+- **Another machine** — For a server at `192.168.1.50`, approve `192.168.1.50:11434` and enter `http://192.168.1.50:11434/v1` in the account.
+
+To prefill and approve an exact URL, set the `ollama` entry in `LOCAL_PROVIDER_URLS`. For example, use `{"ollama":"http://ollama:11434/v1"}` if you have no other defaults. Users can still edit the URL.
+
+After changing `.env`, recreate the router and restart Compose Watch if you use it. Select **Test connection** again.
+
+## Verify model access
+
+[Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows the account and a chat model. Send a short message to verify that the server can run the model.
+
+:::tip[Keep the model tag]
+
+If the account named `ollama` lists `qwen3:8b`, use `ollama/qwen3:8b`. The `:8b` tag selects the model variant. Copy the complete ID from `GET /v1/models` to avoid selecting a different variant.
+
+:::
+
+To [send an API request](../documentation/getting-started/api-request.mdx), use that ID or a workspace alias. Authenticate with a gateway token even when Ollama accepts keyless requests.
+
+For text embeddings, select a model from `GET /v1/models?purpose=embedding` and send text to `POST /v1/embeddings`. The gateway disables automatic truncation. If the input exceeds the model’s context window, split the text into shorter passages.
+
+## Edit an account
+
+Open the saved account and select **Edit**. After making changes, select **Test connection** and **Save changes**.
+
+- **Account name** — Renaming updates alias targets and project references. Update clients that use the old name in `X-AI-Provider` or at the start of a direct model ID.
+- **API base URL** — Change the server address or port. If the account has a saved key, enter a key for the new URL. The gateway won’t forward the stored key to a different endpoint.
+- **API key (optional)** — With the same URL, leave the field blank to keep the saved key. To rotate it, paste a replacement and verify the saved connection before revoking the old token at the proxy.
+- **Concurrent requests** — Set the maximum number of simultaneous calls from 1 to 256. The default is 8. If your machine slows down under load, lower the limit. At a limit of 4, four active streams occupy all slots until one finishes.
+
+:::tip[Switch to keyless access]
+
+Select **Remove saved API key** if the server accepts requests without authentication. Clearing the text field alone keeps the saved key.
+
+:::
+
+![Edit Ollama over HTTPS with a blank field to keep the saved key and a separate Remove saved API key checkbox](./images/ollama-edit.png)
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request machine-readable JSON.
+- **Web search** permits search requests when a compatible service is available. Queries may go to external services.
+- **Streaming** lets clients read parts of the reply as the model generates them.
+- **Reasoning effort** lets clients choose a supported effort level on a reasoning model.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** control generation and editing. A model that can read images in chat may only return text.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Troubleshooting
+
+- **Use a public HTTPS or approved private URL** — Check the [private server approval](#approve-a-private-server) and enter the API root ending in `/v1`. The gateway appends `/models` or `/chat/completions` itself.
+- **API keys require HTTPS** — Use an HTTPS endpoint before entering a token. Keep authentication enabled at the proxy.
+- **Connection refused or timed out** — Check that the Ollama server is running, the port matches and the firewall allows the gateway to reach it.
+- **Chat works but embeddings are missing or fail** — Check that your proxy forwards `POST /api/show` for model capabilities and `POST /api/embed` for embeddings, alongside the `/v1` routes.
+- **A model is missing** — Open **Models → Workspace models** and select **Refresh**. Check the account’s **Supported models** and the gateway token’s **Provider accounts** and **Models** permissions.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. Ollama keeps running. If you used a proxy token, revoke it separately at the proxy when you no longer need it.

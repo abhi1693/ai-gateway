@@ -1,0 +1,96 @@
+---
+title: LM Studio
+slug: /providers/lmstudio/
+sidebar_position: 13
+sidebar_class_name: doc-providers-lmstudio
+description: Connect LM Studio to AI Gateway with or without an API token, choose a reachable server URL, and manage model access and concurrency.
+---
+
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Connect a running LM Studio server in **Provider accounts → LM Studio**. Workspace owners and admins can add accounts and change their settings.
+
+## Add an account
+
+1. Select **Add account**. Enter a unique **Account name**, such as `lmstudio`.
+2. Enter the server’s OpenAI-compatible **API base URL**, including `/v1`. If you used the gateway’s Docker Compose setup and LM Studio runs on the Docker host at port 1234, use `http://host.docker.internal:1234/v1` for keyless access.
+
+   :::tip[Use an address the gateway can reach]
+
+   The gateway blocks `localhost` and `127.0.0.1`. For a separate machine, use its LAN address and port. If LM Studio listens only on loopback, check **Serve on Local Network** in [Server Settings](https://lmstudio.ai/docs/developer/core/server/settings). Restrict access to trusted clients.
+
+   :::
+
+3. Leave **API key (optional)** blank if the server allows keyless access. If **Require Authentication** is on, use an HTTPS URL and paste an [LM Studio API token](https://lmstudio.ai/docs/developer/core/authentication) with permission to list and use the models you need.
+4. Select **Test connection**. Look for **Connected** and a model count. This lists models without saving the account or sending a prompt.
+5. Select **Connect LM Studio**. Check **Supported models** on the saved account.
+
+![Keyless LM Studio connection using the Docker host address with Test connection reporting one model](./images/lmstudio-connect.png)
+
+## Approve a private server
+
+If the gateway rejects a private address, ask the gateway operator to approve the server’s host and port. The Compose example in `.env.example` includes `host.docker.internal:1234`.
+
+:::info[Approval applies to every workspace]
+
+Approve only the servers all workspaces may use. Plain HTTP is available only for keyless connections on approved private networks. For authenticated access, use an HTTPS endpoint, such as a reverse proxy in front of LM Studio.
+
+:::
+
+For a server at `192.168.1.50` on port `1234`, add `192.168.1.50:1234` to the existing `PROVIDER_PRIVATE_HOSTS` list in `.env`. Recreate the router and restart Compose Watch if you use it. Then enter `http://192.168.1.50:1234/v1` for a keyless connection and select **Test connection** again.
+
+To prefill the URL as well as approve that exact endpoint, set the `lmstudio` entry in `LOCAL_PROVIDER_URLS`. For example, use `{"lmstudio":"http://host.docker.internal:1234/v1"}` if you have no other defaults. Users can still edit the URL.
+
+## Verify model access
+
+[Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows this account and a chat model. Send a short message to verify that LM Studio can run the model.
+
+To [send an API request](../documentation/getting-started/api-request.mdx), authenticate with your gateway token and use a workspace alias or a complete ID from `GET /v1/models`. For example, if the account named `lmstudio` lists `qwen3-8b`, use `lmstudio/qwen3-8b`.
+
+For text embeddings, choose a model from `GET /v1/models?purpose=embedding` and send text to `POST /v1/embeddings`. If you use a reverse proxy, forward both `/v1/models` and `/api/v1/models`. The gateway uses LM Studio’s native model metadata to identify embedding models.
+
+## Edit an account
+
+Open the saved account and select **Edit**. After making changes, select **Test connection** and **Save changes**.
+
+- **Account name** — Renaming updates alias targets and project references. Update clients that use the old name in `X-AI-Provider` or at the start of a direct model ID.
+- **API base URL** — Change the server address or port. If the account has a saved key, enter a key for the new URL. The gateway won’t forward the stored key to a different endpoint.
+- **API key (optional)** — With the same URL, leave the field blank to keep the saved key. To rotate it, paste a replacement and verify the saved connection before revoking the old token in LM Studio.
+- **Concurrent requests** — Set the maximum number of simultaneous calls from 1 to 256. The default is 8. If your machine slows down under load, lower the limit. At a limit of 4, four active streams occupy all slots until one finishes.
+
+:::tip[Switch to keyless access]
+
+Select **Remove saved API key** if the server accepts requests without authentication. Clearing the text field alone keeps the saved key.
+
+:::
+
+![Edit LM Studio over HTTPS with a blank field to keep the saved key and a separate Remove saved API key checkbox](./images/lmstudio-edit.png)
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request machine-readable JSON.
+- **Web search** permits search requests when a compatible service is available. Queries may go to external services.
+- **Streaming** lets clients read parts of the reply as the model generates them.
+- **Reasoning effort** lets clients choose a supported effort level on a reasoning model.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** control generation and editing. A model that can read images in chat may only return text.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Troubleshooting
+
+- **Use a public HTTPS or approved private URL** — Check the [private server approval](#approve-a-private-server) and enter the API root ending in `/v1`. The gateway appends `/models` or `/chat/completions` itself.
+- **API keys require HTTPS** — Use an HTTPS endpoint before entering a token. If LM Studio requires authentication, keep it enabled.
+- **Connection refused or timed out** — Check that the LM Studio server is running, the port matches and the firewall allows the gateway to reach it.
+- **A model is missing** — Open **Models → Workspace models** and select **Refresh**. Check the account’s **Supported models** and the gateway token’s **Provider accounts** and **Models** permissions.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. LM Studio keeps running. Revoke the token separately in LM Studio if it’s no longer needed.

@@ -1,0 +1,51 @@
+---
+title: Quick Start
+slug: /
+sidebar_position: 1
+sidebar_class_name: doc-quickstart
+---
+
+import { GatewayLink, ServerUrl } from "@site/src/server";
+
+<p className="intro">Connect a provider and send your first message in the Playground.</p>
+
+## Install with Docker
+
+For a local installation, select **Local** in the server menu. If your gateway is already running, [connect a provider](#connect-a-provider).
+
+You’ll need Git, Bash, OpenSSL and Docker Compose v2. For sign-in, register a public ZITADEL client with PKCE (S256) and set its redirect URL to <ServerUrl path="/auth/callback" />.
+
+Run this in Bash. Enter your ZITADEL HTTPS issuer URL and client ID when prompted.
+
+```bash title="Terminal"
+git clone --depth 1 https://github.com/abhi1693/ai-gateway.git &&
+cd ai-gateway &&
+bash docs/quickstart.sh &&
+docker compose up --build --wait router worker
+```
+
+The script generates your database password and encryption key. Back up `.env` securely.
+
+## Connect a provider
+
+Open <GatewayLink>AI Gateway</GatewayLink> and sign in. Enter an organization name and choose **Create organization**.
+
+![Organization name set to Acme Studio above the Create organization button](./images/organization.png)
+
+Search for your provider, select it and follow the prompts to connect an account with a chat model.
+
+![Search providers showing Mistral AI as a match with API key sign-in](./images/provider.png)
+
+## Try the Playground
+
+In **API tokens → Add token**, name your token. Clear **Include all current and future provider accounts** and **Allow all enabled models**. Select your account and one chat model, then choose **Create token**.
+
+![Provider accounts and Models with only the mistral account and mistral-small-latest selected](./images/token.png)
+
+Open **Playground** and select the token and model you just configured.
+
+![Playground with the mistral-small-latest model and Studio token selected](./images/playground.png)
+
+Send **Say hello in French.** You should see a reply such as **Bonjour !** Your provider may charge for this request.
+
+[Send an API request](./api-request.mdx) with cURL, Python or TypeScript.

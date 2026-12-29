@@ -61,7 +61,7 @@ cd ai-gateway
 install -m 600 .env.example .env
 ```
 
-Choose [ZITADEL, Clerk or Better Auth](docs/authentication.md). For Gateway forms with Clerk set `AUTH_PROVIDER=clerk`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` on the router. Leave the OIDC issuer and client credentials empty. For hosted sign-in, register an OIDC client for the authorization code flow with PKCE S256 and allow `http://localhost:4501/auth/callback` for local use. If your provider requires HTTPS for web clients, set `OIDC_ORIGIN` to your HTTPS origin and register its `/auth/callback` URL instead.
+Choose ZITADEL, Clerk or Better Auth. For Gateway forms with Clerk set `AUTH_PROVIDER=clerk`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` on the router. Leave the OIDC issuer and client credentials empty. For hosted sign-in, register an OIDC client for the authorization code flow with PKCE S256 and allow `http://localhost:4501/auth/callback` for local use. If your provider requires HTTPS for web clients, set `OIDC_ORIGIN` to your HTTPS origin and register its `/auth/callback` URL instead.
 
 Fill in these values in `.env`.
 
@@ -162,7 +162,7 @@ For a new installation, follow the [quick start](#quick-start). To update the re
 
 **Upgrading an existing installation**
 
-Keep your existing `.env`, including `PGUSER`, `PGDATABASE`, database password and encryption key. Before moving the checkout, find the project name in `docker compose ls` and set `COMPOSE_PROJECT_NAME` to that name in `.env`. Compose uses it to find the existing PostgreSQL and account volumes. Volumes created with PostgreSQL 18 need a [dump and restore](docs/reliability.md#moving-compose-data-from-postgresql-18-to-19). Set `AI_GATEWAY_IMAGE` if you use a custom image. The default local tag is `ai-gateway:local`.
+Keep your existing `.env`, including `PGUSER`, `PGDATABASE`, database password and encryption key. Before moving the checkout, find the project name in `docker compose ls` and set `COMPOSE_PROJECT_NAME` to that name in `.env`. Compose uses it to find the existing PostgreSQL and account volumes. Volumes created with PostgreSQL 18 need a dump and restore. Set `AI_GATEWAY_IMAGE` if you use a custom image. The default local tag is `ai-gateway:local`.
 
 **Deployment settings**
 
@@ -184,7 +184,7 @@ Run one watcher at a time. Use Ctrl+C to stop the attached stack. For a deployme
 
 ## Sign in and issue a token
 
-[Configure one identity provider](docs/authentication.md) for the installation. Open [AI Gateway](http://localhost:4501/) and choose **Sign in** for an existing account or **Create account** to register. The provider supplies the current sign-in methods, required fields and verification steps. Enable self-registration there if you want people to create new identities.
+[Configure one identity provider](#1-start-the-gateway) for the installation. Open [AI Gateway](http://localhost:4501/) and choose **Sign in** for an existing account or **Create account** to register. The provider supplies the current sign-in methods, required fields and verification steps. Enable self-registration there if you want people to create new identities.
 
 Sign-in alone cannot register a new gateway account. The router records the choice and any public invitation ID in a single-use login flow. A new member can join an invited organization directly or create their own before opening a workspace.
 
@@ -248,7 +248,7 @@ After sign-in, **Workspaces** at `/o/<org-id>/workspaces` lists the workspaces i
 * Choose **New workspace** and enter a name (1–80 characters) and optional description (up to 500 characters). Names are unique within your account, ignoring case. A new workspace starts empty with its own provider credentials, tokens and aliases.
 * Select a name to open **Overview**. The spend column opens the workspace’s current UTC month in Costs. Use the sidebar selector to change workspaces or return to the account. Switching keeps the section and clears record IDs and filters. Tabs can stay in different workspaces at the same time.
 * Choose **Edit** in Workspaces to update the name or description and copy the workspace ID. Use the star to set the default and place it first. Changing the default leaves open tabs and API tokens in their original workspace.
-* To **Delete** a workspace, make a different workspace the default, finish active requests, finish or cancel queued jobs, cancel device sign-ins and disconnect ChatGPT subscriptions. Type the current name to confirm. Deletion permanently removes tokens, Playground chats and attachments, job results and individual call records. The account keeps [cost summaries](docs/costs.md#retention-and-scope) and audit history. Revoke provider-side credentials separately if needed.
+* To **Delete** a workspace, make a different workspace the default, finish active requests, finish or cancel queued jobs, cancel device sign-ins and disconnect ChatGPT subscriptions. Type the current name to confirm. Deletion permanently removes tokens, Playground chats and attachments, job results and individual call records. The account keeps [cost summaries](#costs-and-budgets) and audit history. Revoke provider-side credentials separately if needed.
 * **Profile** shows usage and the API token inventory across your workspaces. Your name and verified email appear when supplied by your sign-in provider. Open a token to manage it in its own workspace. The inventory never exposes provider secrets or token values.
 
 The browser derives `X-Workspace-ID` from the page URL for every `/api/workspace` request. The server checks it against the signed-in identity. Provider sign-in callbacks use the workspace recorded when authorization began. `/api/account` is session-only. Applications keep using `/v1` with their existing workspace-bound bearer token.
@@ -295,7 +295,7 @@ The picker lists every built-in provider. Adding an account requires credentials
 
 For OpenAI API keys, the gateway lists models through `GET /v1/models`. It sends ordinary [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) with `max_completion_tokens`. [GPT-5.5 Pro](https://developers.openai.com/api/docs/models/gpt-5.5-pro) uses `POST /v1/responses` with `max_output_tokens` and `store: false`. Use non-streaming requests and choose medium, high or xhigh reasoning effort. The gateway’s batch adapter currently handles Chat Completions only.
 
-In **Provider accounts → Anthropic (Claude) → Add API key**, enter a [workspace-scoped Developer API key](https://platform.claude.com/docs/en/manage-claude/api-keys). Organization-scoped keys require a workspace header that this adapter does not send. [Claude Pro and Max subscriptions](https://code.claude.com/docs/en/legal-and-compliance) do not authorize gateway inference. Anthropic bills API usage separately.
+In **Provider accounts → Anthropic (Claude) → Add account**, enter a [workspace-scoped Developer API key](https://platform.claude.com/docs/en/manage-claude/api-keys). Organization-scoped keys require a workspace header that this adapter does not send. [Claude Pro and Max subscriptions](https://code.claude.com/docs/en/legal-and-compliance) do not authorize gateway inference. Anthropic bills API usage separately.
 
 Choose an ID from the gateway’s `GET /v1/models` and send it to `POST /v1/chat/completions`. The gateway translates the request to [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create) at `POST https://api.anthropic.com/v1/messages` and translates replies and streams back to Chat Completions.
 
@@ -614,6 +614,8 @@ Set the classification cache duration to 1–86400 seconds to reuse decisions fo
 
 ### Validate answers before delivery
 
+The [Python classification example](examples/classify.py) checks the response schema and routing trace before accepting a result.
+
 In **Responses**, **Check completion and structured output before delivery** requires a completed, nonempty answer and checks requested JSON objects or JSON schemas. **Require a completed web search** requires a completed search reported by Codex or OpenAI Responses, or usable results from SearXNG. It cannot establish whether a cited source supports a claim.
 
 On any alias, add a top-level `validation_schema` to check JSON locally, independently of the provider's generation schema. This field never leaves the router. For example, use a provider-compatible schema in `response_format` and add this stricter local constraint.
@@ -832,6 +834,8 @@ Use the same IDs for jobs and Playground. `X-AI-Provider` filters model discover
 
 ### Monitoring
 
+See the [operator runbook](deploy/monitoring/RUNBOOK.md) for alert investigations.
+
 Open **Activity** at `/o/<org-id>/activity` to compare usage across your workspaces. In **Logs** at `/o/<org-id>/logs`, search for the response's `X-AI-Trace-ID` to inspect the decision, calls, validation, retries and delivery. Open a workspace for its own **Overview** and **Logs**. The newest requests update every five seconds. The charts update every ten seconds for the last hour or day and every thirty seconds for longer periods. Updates pause in hidden tabs and resume when you return.
 
 ### Costs and budgets
@@ -981,6 +985,44 @@ docker compose up --build --watch
 * `backend/` keeps router, metadata worker and operator entrypoints at its root. Domain modules live in `api/`, `inference/`, `identity/`, `storage/`, `media/`, `jobs/`, `observability/`, `catalog_sync/`, `costs/`, `providers/` and `protocols/`. Alembic migrations are in `backend/migrations/`, and backend tests are in `backend/tests/`.
 * `frontend/` contains Next.js App Router, TypeScript, TanStack Table and React Query hooks generated by Orval from `frontend/openapi.json`. Update FastAPI response models and regenerate the client when editing the API.
 * The Docker build exports separate Next.js documents. FastAPI serves organization pages under `/o/<org-id>/` and workspace pages under `/o/<org-id>/w/<workspace-id>/`. It verifies the session and ownership independently for each protected page and API request. Pages and APIs share port 4501. Use Compose Watch for integrated development.
+
+## Documentation server
+
+Set `DOCS_GATEWAY_URL` in the root `.env` to the public gateway origin, including its port if needed.
+For local Compose, use `DOCS_GATEWAY_URL=http://localhost:4501`. Run `docker compose up --build docs`
+and open [the docs](http://localhost:3000/ai-gateway/). Readers can override the server in the top bar.
+The selection stays in their browser.
+
+**Try it** sends live requests directly from the browser to the selected gateway. The tab remembers
+the API token for each gateway origin across page changes and reloads using `sessionStorage`.
+Choose **Clear token** in the dialog to forget the selected server’s token before closing the tab.
+
+For cross-origin requests, set `DOCS_ORIGIN` on the router to the exact
+origin serving the docs, including the port and excluding the path. Restart the router after changing
+it. This allows bearer-token requests under `/v1/` without cookies. Local Compose defaults to
+`http://localhost:3000`. Set `DOCS_ORIGIN=` to disable it. Outside Compose, access is off by default.
+
+For a static site, export `DOCS_GATEWAY_URL` before running `npm --prefix docs run build` and
+`npm --prefix docs test`. Rebuild after changing the default. The URL is public and must contain no credentials.
+
+For LAN access, publish the router on your LAN address as described in Networking and secrets.
+Set `DOCS_GATEWAY_URL=http://192.168.1.101:4501` and
+`DOCS_ADDITIONAL_ORIGINS=["http://192.168.1.101:3000"]` in `.env`, substituting your address.
+This keeps localhost available and allows the specified LAN origin. Recreate the docs and router
+services after changing these settings. Use HTTPS on untrusted networks.
+
+The API Reference uses [the inference OpenAPI document](docs/static/inference.openapi.json).
+It covers workspace API token requests to the gateway’s HTTP endpoints under `/v1`.
+The browser client uses a separate contract in `frontend/openapi.json`.
+
+After changing inference routes, update the examples and tags in `docs/scripts/export_inference.py`.
+Regenerate the document from the registered routes and restart the docs server or rebuild the site.
+
+```sh
+(cd backend && PYTHONPATH=. uv run --locked python ../docs/scripts/export_inference.py)
+```
+
+Add `--check` to verify the committed schema. Generated pages in `docs/content/operations/` are ignored by Git.
 
 ## Deployment and tests
 

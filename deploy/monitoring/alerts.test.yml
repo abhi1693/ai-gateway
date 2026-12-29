@@ -16,7 +16,7 @@ tests:
           - exp_labels: {job: ai-gateway, instance: test, severity: critical}
             exp_annotations:
               summary: AI Gateway readiness or the private scrape has failed for two minutes
-              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#readiness
+              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#readiness
   - interval: 30s
     input_series:
       - series: 'ai_gateway_http_requests_total{job="ai-gateway",instance="busy",operation="chat",status_class="5xx"}'
@@ -36,7 +36,7 @@ tests:
           - exp_labels: {job: ai-gateway, instance: busy, severity: critical}
             exp_annotations:
               summary: More than 5% server errors over at least 100 inference requests in ten minutes
-              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#inference-errors
+              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#inference-errors
   - interval: 30s
     input_series:
       - series: 'ai_gateway_feed_age_ratio{job="ai-gateway",feed="openrouter"}'
@@ -53,14 +53,14 @@ tests:
           - exp_labels: {job: ai-gateway,feed: openrouter,severity: warning}
             exp_annotations:
               summary: A public feed missed two configured refresh cycles
-              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#public-catalogs
+              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#public-catalogs
       - eval_time: 3m
         alertname: AIGatewayLeaseOverdue
         exp_alerts:
           - exp_labels: {job: ai-gateway,state: overdue,severity: warning}
             exp_annotations:
               summary: Expired request leases are waiting for cleanup
-              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#worker-and-leases
+              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#worker-and-leases
   - interval: 30s
     input_series:
       - series: 'ai_gateway_worker_timestamp_seconds{job="ai-gateway",task="heartbeat"}'
@@ -84,7 +84,7 @@ tests:
           - exp_labels: {job: ai-gateway, severity: critical}
             exp_annotations:
               summary: AI Gateway readiness or the private scrape has failed for two minutes
-              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#readiness
+              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#readiness
       - eval_time: 4m
         alertname: AIGatewayWorkerStalled
         exp_alerts: []
@@ -94,7 +94,7 @@ tests:
           - exp_labels: {job: ai-gateway, task: heartbeat, severity: warning}
             exp_annotations:
               summary: Check the metadata worker and journal cleanup
-              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#worker-and-leases
+              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#worker-and-leases
       - eval_time: 4m
         alertname: AIGatewayPoolSaturation
         exp_alerts: []
@@ -104,22 +104,22 @@ tests:
           - exp_labels: {job: ai-gateway, severity: warning}
             exp_annotations:
               summary: PostgreSQL pool usage has reached 90% for five minutes
-              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#database-connections
+              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#database-connections
       - eval_time: 3m
         alertname: AIGatewayMonitoringLoss
         exp_alerts:
           - exp_labels: {job: ai-gateway, sink: delivery, severity: warning}
             exp_annotations:
               summary: Monitoring writes or exported traces were lost
-              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#missing-observations
+              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#missing-observations
           - exp_labels: {job: ai-gateway, severity: warning}
             exp_annotations:
               summary: Monitoring writes or exported traces were lost
-              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#missing-observations
+              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#missing-observations
       - eval_time: 3m
         alertname: AIGatewayResetFailed
         exp_alerts:
           - exp_labels: {job: ai-gateway, outcome: unknown, severity: warning}
             exp_annotations:
               summary: A reset failed or its result is unknown
-              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#reset-decisions
+              runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#reset-decisions

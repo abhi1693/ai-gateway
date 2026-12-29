@@ -1,0 +1,123 @@
+---
+title: OpenRouter
+slug: /providers/openrouter/
+sidebar_position: 9
+sidebar_class_name: doc-providers-openrouter
+description: Connect an existing OpenRouter API key or authorize a new one with OAuth, manage model access and video settings, and renew credentials.
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Choose **API key** to use an existing OpenRouter key. Choose **OAuth** to approve a new key on OpenRouter and set its credit limit and expiration. Both methods use your OpenRouter balance.
+
+## Add an account
+
+1. As a workspace owner or admin, open **Provider accounts → OpenRouter → Add account**.
+2. Choose a connection method and enter a unique **Account name**, such as `openrouter` or `studio`.
+
+<Tabs groupId="openrouter-auth">
+<TabItem value="key" label="API key">
+
+Paste a key from [OpenRouter Keys](https://openrouter.ai/settings/keys) into **API key**. The gateway sets **API base URL** to `https://openrouter.ai/api/v1`.
+
+Select **Test connection**. Look for **Connected** and a model count. This lists models without saving the key or sending a prompt. Select **Connect OpenRouter** to save.
+
+![OpenRouter API key form with Test connection reporting two models](./images/openrouter-connect.png)
+
+</TabItem>
+<TabItem value="oauth" label="OAuth">
+
+Select **Continue with OpenRouter**. How you approve the key depends on the address you use to open AI Gateway.
+
+- **HTTPS, `http://localhost` or `http://127.0.0.1`** — Approve the key on OpenRouter. Your browser returns to the saved account automatically.
+- **Other HTTP addresses** — Select **Authorize on OpenRouter**. Approve the key in the new tab, then paste the one-time code into **Authorization code** in the original tab. Select **Connect account** within 10 minutes.
+
+:::danger[Protect the authorization code]
+
+Use HTTPS on shared networks. Only enter the one-time code in the gateway tab where you started. Starting another approval invalidates the previous code.
+
+:::
+
+![OpenRouter authorization code field and Connect account button on an HTTP connection](./images/openrouter-code.png)
+
+</TabItem>
+</Tabs>
+
+## Choose a model
+
+Check **Supported models** on the saved account. OpenRouter [filters the chat model list](https://openrouter.ai/docs/api/api-reference/models/list-models-filtered-by-user-provider-preferences-privacy-settings-and-guardrails) using your provider preferences, privacy settings and guardrails.
+
+[Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows the account and model. Send a short message to verify a reply. OpenRouter may charge for the request.
+
+:::tip[Keep the model’s full name]
+
+If the account named `openrouter` lists `openai/gpt-4.1`, the direct target is `openrouter/openai/gpt-4.1`. The first part selects your account. The remaining `openai/gpt-4.1` is the OpenRouter model ID.
+
+:::
+
+To [send an API request](../documentation/getting-started/api-request.mdx), use a workspace alias or copy the complete ID from `GET /v1/models`. For other tasks, filter the list by purpose. For example, use `GET /v1/models?purpose=embedding` for embeddings or `GET /v1/models?purpose=rerank` to find models that rank documents against a query.
+
+## Edit an account
+
+Open the saved account and select **Edit**. To rename it, change **Account name** and select **Save changes**. The gateway updates aliases and project references. Update clients that use the old name in a direct model ID or the `X-AI-Provider` header.
+
+<Tabs groupId="openrouter-auth">
+<TabItem value="key" label="API key">
+
+- **API key** — Leave it blank to keep the saved key. To rotate it, paste the replacement, select **Test connection**, then **Save changes**. Verify the account before revoking the old key on OpenRouter.
+- **Concurrent requests** — Choose how many requests can run at once, from 1 to 256. The default is 8. At a limit of 4, four active streams fill all slots until one ends. This setting doesn’t change your OpenRouter credit limit.
+
+![Edit OpenRouter with the API key blank to keep the saved key and a limit of four concurrent requests](./images/openrouter-edit.png)
+
+</TabItem>
+<TabItem value="oauth" label="OAuth">
+
+Select **Save changes** to update settings without requesting a new key. If you renamed the account, save the new name and reopen **Edit** before renewing access.
+
+To replace an expired or revoked key, select **Continue with OpenRouter** and approve a new key. After you return, open **Edit** and select **Test connection**. Revoke the old key on OpenRouter once the new connection works.
+
+![Edit an OpenRouter OAuth account with the video setting and Continue with OpenRouter button](./images/openrouter-reauthorize.png)
+
+</TabItem>
+</Tabs>
+
+## Text-to-video models
+
+**Enable text-to-video models** is on by default for new accounts. Clear it to disable video generation on this connection. Select **Save changes** and reopen the Playground to refresh the available models.
+
+:::info[Video costs and token budgets]
+
+OpenRouter charges separately for video generation. Choose a model with video output and a gateway token without a token usage budget. The gateway can’t enforce a token budget because these video requests don’t report token counts.
+
+:::
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request machine-readable JSON.
+- **Web search** permits search requests when a compatible service is available. Queries may go to external services.
+- **Streaming** lets clients read parts of the reply as the model generates them.
+- **Reasoning effort** lets clients choose a supported effort level on a reasoning model.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** control generation and editing. A model that can read images in chat may only return text.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Troubleshooting
+
+- **Provider returned HTTP 401 or 403** — Check whether the key is active on OpenRouter. Replace it or renew OAuth access, then select **Test connection**.
+- **Paste only the one-time authorization code from OpenRouter** — Copy just the code from the approval page. An API key or the full URL won’t work.
+- **Connection interrupted** — Check **Provider accounts** before starting another approval. The gateway may already have saved the connection.
+- **A chat model is missing** — Check **Supported models** first. If the model appears there, check the gateway token’s **Provider accounts** and **Models** permissions. Otherwise, review your OpenRouter preferences and guardrails.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. Both connection methods leave the key on OpenRouter. Revoke it there if you no longer need it.

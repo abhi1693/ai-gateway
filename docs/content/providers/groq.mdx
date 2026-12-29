@@ -1,0 +1,85 @@
+---
+title: Groq
+slug: /providers/groq/
+sidebar_position: 6
+sidebar_class_name: doc-providers-groq
+description: Connect a Groq API key, choose chat or speech models, and manage account limits, permissions and recovery in AI Gateway.
+---
+
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Manage Groq connections in **Provider accounts → Groq**. Workspace owners and admins can add accounts and change their settings.
+
+## Add an account
+
+1. Create an API key in the [Groq Console](https://console.groq.com/keys).
+2. In AI Gateway, select **Add account**. Choose a unique **Account name**, such as `groq`.
+3. Paste the key into **API key**. The gateway sets **API base URL** to `https://api.groq.com/openai/v1`.
+4. Select **Test connection**. Look for **Connected** and a model count. This lists models without saving the key or sending a prompt.
+5. Select **Connect Groq** to save. Check **Supported models** on the account.
+
+![Groq account with the fixed API URL and Test connection reporting two models](./images/groq-connect.png)
+
+## Choose a chat model
+
+[Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows the Groq account and a chat model. Select the model and send a short message to verify a reply. Groq may charge for the request.
+
+:::tip[Keep the complete model ID]
+
+If you named the account `groq` and it lists `openai/gpt-oss-120b`, the direct target is `groq/openai/gpt-oss-120b`. The first segment selects your Groq account. The rest is the model ID, including `openai/`.
+
+:::
+
+For an application, choose a direct target from `GET /v1/models`, or [send an API request](../documentation/getting-started/api-request.mdx) using a workspace alias that points to the Groq model. Authenticate with your gateway token. The Groq API key stays on the provider account.
+
+## Choose a speech model
+
+Use the gateway’s model list for the task you want to perform. The returned IDs reflect your token’s access.
+
+- **Transcribe audio** in the original language. Choose a model from `GET /v1/models?purpose=transcription` and send the recording to `POST /v1/audio/transcriptions`.
+- **Translate audio into English**. Choose a model from `GET /v1/models?purpose=translation` and send the recording to `POST /v1/audio/translations`.
+- **Generate speech** from text. Choose an available Orpheus model from `GET /v1/models?purpose=speech` and use `POST /v1/audio/speech` with a supported voice and WAV output.
+
+:::info[Whisper model choice]
+
+Both `whisper-large-v3` and `whisper-large-v3-turbo` can transcribe audio. For translation into English, choose `whisper-large-v3`. [Groq’s speech recognition guide](https://console.groq.com/docs/speech-to-text) compares the two models.
+
+:::
+
+## Edit an account
+
+Open the saved account and select **Edit**. Select **Save changes** after updating the settings.
+
+- **API key** — Leave the field blank to keep the saved key. To rotate it, paste the replacement and select **Test connection**. Save and verify the account before revoking the previous key in Groq.
+- **Account name** — Renaming updates alias targets and project references. Update clients that use the old name in `X-AI-Provider` or at the start of a direct model ID.
+- **Concurrent requests** — Choose how many requests can use this connection at once, from 1 to 256. The default is 8. With a limit of 4, four active streams occupy all slots until one ends. Raising the limit won’t increase your Groq quota.
+
+![Edit Groq with a blank API key field to keep the saved key and a limit of four concurrent requests](./images/groq-edit.png)
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request machine-readable JSON.
+- **Web search** permits search requests when a compatible service is available. Queries may go to external services.
+- **Streaming** lets clients read parts of the reply as the model generates them.
+- **Reasoning effort** lets clients choose a supported effort level on a reasoning model.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** control generation and editing. A model that can read images in chat may only return text.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Troubleshooting
+
+- **Provider returned HTTP 401 or 403** — Check that the Groq key is active and can list models. Replace the key if needed and select **Test connection** again.
+- **A model is missing from the Playground** — Check **Supported models** and the token’s **Provider accounts** and **Models** permissions. For Whisper or Orpheus, check the [speech model lists](#choose-a-speech-model) instead of the chat list.
+- **Groq reports a rate limit (429)** — Wait for the retry interval before sending another request. If bursts keep reaching the limit, reduce simultaneous requests and check your [Groq rate limits](https://console.groq.com/docs/rate-limits).
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. Revoke the key separately in Groq if you no longer need it.

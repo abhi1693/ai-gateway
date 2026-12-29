@@ -43,7 +43,7 @@ Start a new job with one approved user message and the approved `video` settings
 
 1. Check the exact body with `POST /v1/chat/completions/validate`. Require `valid: true` and an eligible candidate. Preflight performs no inference.
 2. Save an `Idempotency-Key` for this approved version and submit the same body to `POST /v1/jobs`. Reuse the key and unchanged body if the response is lost. A deliberate new render needs a new key.
-3. Follow the [job status and result](../../docs/api-v1.md#background-inference). Save the MP4 from `choices[0].message.videos[0].video_url.url` before expiry.
+3. Follow the [job status and result](../../README.md#background-inference). Save the MP4 from `choices[0].message.videos[0].video_url.url` before expiry.
 
 ## Install in another workspace
 

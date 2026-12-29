@@ -1,0 +1,4 @@
+interface:
+  display_name: "AI Gateway Documentation"
+  short_description: "Write and verify AI Gateway guides and API examples"
+  default_prompt: "Use $ai-gateway-documentation to update and verify the public docs for this change."

@@ -1,0 +1,212 @@
+:global(body):has(.dialog[open]) {
+  overflow: hidden;
+}
+.dialog {
+  color: var(--ifm-font-color-base);
+  background: var(--ifm-background-color);
+  padding: 0;
+  width: min(40rem, 100vw - 1.5rem);
+  max-width: none;
+  max-height: none;
+  border: 1px solid var(--ifm-toc-border-color);
+  border-radius: 1rem;
+  box-shadow: 0 20px 64px #0003;
+  font-size: 0.9rem;
+}
+.dialog::backdrop {
+  background: rgb(9 18 32 / 54%);
+}
+.dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: min(90dvh, 56rem);
+}
+.dialog header,
+.dialog footer,
+.endpoint,
+.token > div,
+.dialog label > span,
+.output > div {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  justify-content: space-between;
+}
+.dialog header,
+.dialog footer {
+  padding: 1rem 1.35rem;
+}
+.dialog header {
+  border-bottom: 1px solid var(--ifm-toc-border-color);
+}
+.dialog h2 {
+  font-size: 1.12rem;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.close {
+  background: none;
+  border: none;
+  padding: 0.4rem;
+  color: var(--gateway-muted);
+  cursor: pointer;
+  border-radius: 0.4rem;
+}
+.close::before {
+  content: "";
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+  background: currentColor;
+  mask: url("lucide-static/icons/x.svg") center / contain no-repeat;
+}
+.close:hover {
+  background: var(--gateway-bg);
+  color: var(--ifm-color-primary);
+}
+.scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 1.25rem 1.35rem;
+}
+.endpoint {
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+  margin-bottom: 1.25rem;
+}
+.endpoint code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 0.84rem;
+}
+.dialog fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 1rem;
+}
+.token,
+.dialog label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.token > div,
+.dialog label > span {
+  font-size: 0.855rem;
+  color: var(--ifm-heading-color);
+  font-weight: 600;
+}
+.dialog small,
+.output > div {
+  font-size: 0.78rem;
+  font-weight: 450;
+  color: var(--gateway-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.dialog input:not([type="checkbox"]),
+.dialog textarea,
+.output pre {
+  border: 1px solid var(--ifm-toc-border-color);
+  padding: 0.6rem 0.75rem;
+  width: 100%;
+  min-width: 0;
+  border-radius: 0.55rem;
+  color: inherit;
+  background: var(--ifm-background-color);
+  font: inherit;
+}
+.dialog textarea,
+.output pre {
+  font: 0.835rem/1.6 var(--ifm-font-family-monospace);
+  background: var(--gateway-bg);
+  margin: 0;
+}
+.dialog textarea {
+  resize: vertical;
+  min-height: 5rem;
+}
+.dialog :is(input, textarea):focus {
+  outline: 2px solid var(--ifm-color-primary);
+  outline-offset: 1px;
+}
+.dialog footer {
+  border-top: 1px solid var(--ifm-toc-border-color);
+}
+.dialog footer button {
+  font-size: 0.875rem;
+  flex: none;
+  padding: 0.65rem 0.9rem;
+}
+.dialog .confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.output {
+  margin-top: 1.25rem;
+  display: grid;
+  gap: 0.55rem;
+}
+.output strong {
+  font-size: 0.9rem;
+  color: var(--ifm-heading-color);
+}
+.output pre {
+  max-height: 32dvh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.output p {
+  margin: 0;
+  color: var(--ifm-color-danger);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .dialog header,
+  .dialog footer,
+  .scroll {
+    padding: 0.9rem;
+  }
+  .dialog form {
+    max-height: calc(100dvh - 1.5rem);
+  }
+  .dialog input:not([type="checkbox"]),
+  .dialog textarea {
+    font-size: 1rem;
+  }
+}
+.enum {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+  color: var(--ifm-heading-color);
+  font-size: 0.855rem;
+  font-weight: 600;
+}
+.enum > button {
+  min-width: 9.5rem;
+  min-height: 2.25rem;
+}
+.enum :global(.api-options) {
+  min-width: 9.5rem;
+  max-height: min(16rem, 35dvh);
+}
+
+.token button {
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--ifm-color-primary);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+.token button:hover {
+  text-decoration: underline;
+}

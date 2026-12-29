@@ -1,0 +1,29 @@
+{
+  "name": "ai-gateway-docs",
+  "private": true,
+  "scripts": {
+    "start": "docusaurus start",
+    "build": "docusaurus build",
+    "serve": "docusaurus serve",
+    "ci:test": "npm run build && npm test",
+    "test": "playwright test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@docusaurus/core": "3.10.2",
+    "@docusaurus/preset-classic": "3.10.2",
+    "@easyops-cn/docusaurus-search-local": "0.55.3",
+    "@fontsource-variable/inter": "6.0.1",
+    "@lobehub/icons-static-svg": "1.107.0",
+    "@mdx-js/react": "^3.1.0",
+    "lucide-static": "1.96.0",
+    "prism-react-renderer": "^2.4.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

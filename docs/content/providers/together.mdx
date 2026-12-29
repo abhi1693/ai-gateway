@@ -1,0 +1,88 @@
+---
+title: Together AI
+slug: /providers/together/
+sidebar_position: 10
+sidebar_class_name: doc-providers-together
+description: Connect a Together AI project key, choose models for chat, embeddings, reranking or audio, and manage account limits, permissions and recovery in AI Gateway.
+---
+
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Manage Together AI connections in **Provider accounts → Together AI**. Workspace owners and admins can add accounts and change their settings.
+
+## Add an account
+
+1. Open [Together AI project keys](https://api.together.ai/settings/projects/~current/api-keys) for the project you want to use. Select **Create key**, name it and optionally set an expiration date. Select **Create key** again and copy the key.
+
+   :::info[Creating a project key]
+
+   Your Together AI organization must purchase credits before you can create a key. Project admins and editors can [manage project keys](https://docs.together.ai/docs/administration/api-keys). Together AI shows the full key only once, so save it before closing the dialog.
+
+   :::
+
+2. In AI Gateway, select **Add account**. Choose a unique **Account name**, such as `together`.
+3. Paste the key into **API key**. The gateway sets **API base URL** to `https://api.together.ai/v1`.
+4. Select **Test connection**. Look for **Connected** and a model count. This lists models without saving the key or sending a prompt.
+5. Select **Connect Together AI** to save. Check **Supported models** on the account.
+
+![Together AI account with the fixed API URL and Test connection reporting two models](./images/together-connect.png)
+
+## Choose a chat model
+
+[Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows the Together AI account and a chat model. Select the model and send a short message to verify a reply. Together AI may charge for the request.
+
+:::tip[Keep the publisher in the model ID]
+
+If your account is named `together` and lists `MiniMaxAI/MiniMax-M3.1-Flash`, use `together/MiniMaxAI/MiniMax-M3.1-Flash`. The first part selects your account. The publisher prefix `MiniMaxAI/` belongs to the model ID.
+
+:::
+
+To [send an API request](../documentation/getting-started/api-request.mdx), copy the complete model ID from `GET /v1/models` or use a workspace alias that points to the model. Authenticate with your gateway token. The Together AI key stays on the provider account.
+
+## Find models for other tasks
+
+The chat picker leaves out models dedicated to other tasks. Use the gateway’s `purpose` filter to see which models your token can access for each task.
+
+- **Embeddings** — Choose a model from `GET /v1/models?purpose=embedding` and send text to `POST /v1/embeddings` to create vectors for similarity search.
+- **Reranking** — Look for `mixedbread-ai/mxbai-rerank-large-v2` in `GET /v1/models?purpose=rerank`. Send a query and candidate documents to `POST /v1/rerank` to sort them by relevance.
+- **Transcription** — Choose a model from `GET /v1/models?purpose=transcription` and send a recording to `POST /v1/audio/transcriptions` for a transcript in the original language.
+- **Translation** — Look for `openai/whisper-large-v3` in `GET /v1/models?purpose=translation`. Send the recording to `POST /v1/audio/translations` for an English transcript.
+- **Speech** — Choose a model from `GET /v1/models?purpose=speech` and send text to `POST /v1/audio/speech`. If `hexgrad/Kokoro-82M` is available, try `af_heart` for the `voice` setting.
+
+## Edit an account
+
+Open the saved account and select **Edit**. Select **Save changes** after updating the settings.
+
+- **API key** — Leave the field blank to keep the saved key. To rotate it, paste the replacement and select **Test connection**. Save and verify the account before revoking the previous key in Together AI.
+- **Account name** — Renaming updates alias targets and project references. Update clients that use the old name in `X-AI-Provider` or at the start of a direct model ID.
+- **Concurrent requests** — Choose how many requests can use this connection at once, from 1 to 256. The default is 8. With a limit of 4, four active streams occupy all slots until one ends. Raising the limit won’t increase your Together AI quota.
+
+![Edit Together AI with a blank API key field to keep the saved key and a limit of four concurrent requests](./images/together-edit.png)
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request machine-readable JSON.
+- **Web search** permits search requests when a compatible service is available. Queries may go to external services.
+- **Streaming** lets clients read parts of the reply as the model generates them.
+- **Reasoning effort** lets clients choose a supported effort level on a reasoning model.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** control generation and editing. A model that can read images in chat may only return text.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Troubleshooting
+
+- **Provider returned HTTP 401 or 403** — Check that the Together AI project key is active and can list models. Replace the key if needed and select **Test connection** again.
+- **A model is missing from the Playground** — Check **Supported models** and the token’s **Provider accounts** and **Models** permissions. For other tasks, check the [model list for that task](#find-models-for-other-tasks).
+- **Together AI returns HTTP 429** — Wait for the retry interval before sending another request. If bursts keep reaching the limit, lower **Concurrent requests**.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. Revoke the key separately in the Together AI project if you no longer need it.

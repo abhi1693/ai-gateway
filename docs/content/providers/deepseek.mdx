@@ -1,0 +1,77 @@
+---
+title: DeepSeek
+slug: /providers/deepseek/
+sidebar_position: 3
+sidebar_class_name: doc-providers-deepseek
+description: Connect a DeepSeek API key, choose Flash or V4 Pro, and manage account limits, permissions and recovery in AI Gateway.
+---
+
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Manage DeepSeek connections in **Provider accounts → DeepSeek**. Workspace owners and admins can add accounts and change their settings.
+
+## Add an account
+
+1. Sign in to [DeepSeek API keys](https://platform.deepseek.com/api_keys) and create a key. See [DeepSeek’s API guide](https://api-docs.deepseek.com/) for help getting access.
+2. In AI Gateway, select **Add account**. Choose a unique **Account name**, such as `deepseek`.
+3. Paste the key into **API key**. The gateway sets **API base URL** to `https://api.deepseek.com`.
+4. Select **Test connection**. Look for **Connected** and a model count. This lists models without sending a prompt or saving the key.
+5. Select **Connect DeepSeek** to save. Open **Supported models** on the account to see which models are enabled.
+
+![DeepSeek account with the fixed API URL and Test connection reporting two models](./images/deepseek-connect.png)
+
+## Choose a model
+
+Use the exact model ID shown on your account. For example, if you named the account `deepseek`, the following targets may appear in the Playground.
+
+- Choose `deepseek/deepseek-flash` for fast replies or questions about an image. The underlying Flash model can change.
+- Choose `deepseek/deepseek-v4-pro` for text tasks that involve complex reasoning or coding.
+
+Check [DeepSeek pricing](https://api-docs.deepseek.com/quick_start/pricing) before sending requests. [Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows the account and model. Send a short message to confirm that the model replies.
+
+For an application, [send an API request](../documentation/getting-started/api-request.mdx) with your chosen DeepSeek model as the alias target. Use the gateway token in your application. The DeepSeek key stays on the provider account.
+
+## Edit an account
+
+Select the saved account, choose **Edit**, then select **Save changes** after updating the settings.
+
+- **API key** — Leave it blank to keep the saved key. To rotate it, paste a replacement and select **Test connection**. Save and verify the account before revoking the previous key in DeepSeek.
+- **Account name** — Renaming updates alias targets and project references. Update any clients that use the old name in `X-AI-Provider` or a direct target such as `deepseek/deepseek-flash`.
+- **Concurrent requests** — The gateway allows 8 simultaneous requests by default. Choose a value from 1 to 256. With a limit of 4, four active streams occupy every slot until one ends. Lower this limit if your clients regularly exceed DeepSeek’s capacity.
+
+![Edit form showing a blank API key field to keep the saved key and a limit of four concurrent requests](./images/deepseek-edit.png)
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** permits requests for a machine-readable JSON response.
+- **Web search** permits search requests when a compatible search service is available. Queries may go to external services.
+- **Streaming** lets clients read the reply as the model generates it.
+- **Reasoning effort** lets clients choose among effort levels available for the selected model. Check the model’s available controls before requesting a level.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** apply to image generation and editing. To ask Flash about a picture, choose a model that accepts image input in chat. You can leave image generation blocked.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+:::tip[Long reasoning tasks]
+
+Leave **Slow call threshold (ms)** blank until you know how long successful replies normally take. A low threshold can pause a healthy model.
+
+:::
+
+## Troubleshooting
+
+- **Provider returned HTTP 401** — Check that you pasted an active DeepSeek key in the account form. Select **Test connection** again after replacing it.
+- **DeepSeek reports insufficient balance (402)** — Check the balance on the DeepSeek account that issued the key. Once funds are available, retry a short message.
+- **DeepSeek reports a rate limit (429)** — Wait before retrying. If bursts trigger the error, reduce simultaneous calls from your application. See [DeepSeek error codes](https://api-docs.deepseek.com/quick_start/error_codes/).
+- **A model is missing from the Playground** — Check **Supported models** on the saved account, then check **Provider accounts** and **Models** on the selected gateway token.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. Revoke the key separately in DeepSeek if you no longer need it.

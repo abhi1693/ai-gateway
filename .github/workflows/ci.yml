@@ -126,6 +126,18 @@ jobs:
       test-command: |
         uv run --locked --no-build mypy
         uv run --locked --no-build mypy --python-version 3.12
+        PYTHONPATH=. uv run --locked --no-build python ../docs/scripts/export_inference.py --check
+
+  documentation:
+    uses: abhi1693/actions/.github/workflows/node-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
+    with:
+      enable-cache: true
+      node-version: '26.15.1'
+      working-directory: docs
+      cache-dependency-path: docs/package-lock.json
+      project-env: '{"DOCS_GATEWAY_URL":"http://localhost:4501"}'
+      timeout-minutes: 15
+      checks: '["test"]'
 
   frontend:
     uses: abhi1693/actions/.github/workflows/node-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
@@ -354,7 +366,7 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
 
   validation:
-    needs: [backend, backend-reports, smoke-coverage, typing, frontend, workspace, codex, infrastructure, browser, security, sonarqube]
+    needs: [backend, backend-reports, smoke-coverage, typing, documentation, frontend, workspace, codex, infrastructure, browser, security, sonarqube]
     if: always()
     runs-on: ubuntu-24.04
     steps:

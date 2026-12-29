@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from pydantic import (
     AfterValidator,
+    AnyHttpUrl,
     BaseModel,
     ConfigDict,
     Field,
@@ -763,7 +764,29 @@ class EncryptionSettings(Environment):
         return self
 
 
+def _docs_origin(value: str) -> str:
+    if not value:
+        return ""
+    url = AnyHttpUrl(value)
+    if (
+        url.username
+        or url.password
+        or url.path != "/"
+        or url.query is not None
+        or url.fragment is not None
+        or "*" in value
+        or "@" in value
+    ):
+        raise ValueError("DOCS_ORIGIN must be a single HTTP or HTTPS origin")
+    return str(url).removesuffix("/")
+
+
+DocsOrigin = Annotated[str, AfterValidator(_docs_origin)]
+
+
 class RuntimeSettings(Environment):
+    docs_origin: DocsOrigin = ""
+    docs_additional_origins: list[DocsOrigin] = Field(default_factory=list)
     log_level: Literal["INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["text", "json"] = "text"
     codex_home: str = "/var/lib/codex"

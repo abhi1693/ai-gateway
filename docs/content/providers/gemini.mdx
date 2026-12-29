@@ -1,0 +1,130 @@
+---
+title: Google Gemini
+slug: /providers/gemini/
+sidebar_position: 5
+sidebar_class_name: doc-providers-gemini
+description: Connect Gemini with an AI Studio API key or Google OAuth, change the billing project, and troubleshoot model access.
+---
+
+import { ServerUrl } from "@site/src/server";
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Connect to the Gemini Developer API with a key from [Google AI Studio](https://aistudio.google.com/apikey) or authorize a Google Cloud project through OAuth.
+
+## Add an account
+
+1. As a workspace owner or admin, open **Provider accounts → Google Gemini → Add account**.
+2. Choose **API key** or **OAuth**. If the key form opens directly, your gateway offers API keys only. An operator can [enable Google OAuth](#enable-google-oauth).
+3. Enter a unique **Account name**, such as `gemini`.
+
+<Tabs groupId="gemini-auth">
+<TabItem value="key" label="API key">
+
+Create a [Gemini API key](https://ai.google.dev/gemini-api/docs/api-key) in the project you want to use. Paste it into **API key**. The gateway sets **API base URL** to `https://generativelanguage.googleapis.com/v1beta/openai`.
+
+Select **Test connection**. Look for **Connected** and a model count. This lists models without sending a prompt or saving the key. Select **Connect Google Gemini** to save.
+
+![Gemini API key form with Test connection reporting two models](./images/gemini-connect.png)
+
+</TabItem>
+<TabItem value="oauth" label="Google OAuth">
+
+Enter the **Google Cloud project ID** for Gemini quota and billing. Enable the **Generative Language API** in that project and use a Google account with permission to consume its quota.
+
+![Gemini OAuth form showing a gateway account name and a separate Google Cloud project ID](./images/gemini-oauth.png)
+
+:::info[Google permissions]
+
+The gateway requests offline access and the broad `cloud-platform` scope. It sends the selected project ID in `X-Goog-User-Project`. Usage can incur charges on that project.
+
+:::
+
+Select **Continue with Google**, choose your Google account and review the consent request. After Google redirects you back, open **Connection settings** and select **Test connection**.
+
+</TabItem>
+</Tabs>
+
+## Verify model access
+
+Check **Supported models** on the saved account. [Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows the account and a chat model. A short reply confirms the token can use the model. Google may charge for the request.
+
+:::tip[Use the complete model ID]
+
+Copy the ID returned by the gateway, including `models/` when present. For example, a Gemini embedding model on an account named `gemini` might appear as `gemini/models/gemini-embedding-001`.
+
+:::
+
+For chat, [send an API request](../documentation/getting-started/api-request.mdx) with your Gemini model as the alias target. For other tasks, use the corresponding model list.
+
+- **Text embeddings** — Choose a model from `GET /v1/models?purpose=embedding` for `POST /v1/embeddings`.
+- **Speech** — Choose a model from `GET /v1/models?purpose=speech` for `POST /v1/audio/speech`. Gemini speech output uses WAV.
+- **Transcription** — Choose a model from `GET /v1/models?purpose=transcription` for `POST /v1/audio/transcriptions`.
+
+## Edit an account
+
+Open the saved account and select **Edit**. Renaming the account updates alias targets and project references. Update clients that use the old name in `X-AI-Provider` or a direct model ID.
+
+<Tabs groupId="gemini-auth">
+<TabItem value="key" label="API key">
+
+- **API key** — Leave it blank to keep the saved key. To rotate it, paste the replacement, select **Test connection** and **Save changes**. Verify the saved account before revoking the old key in Google AI Studio.
+- **Concurrent requests** — Set the number of simultaneous calls this connection can handle, from 1 to 256. The default is 8. Four active streams fill a limit of 4 until one ends. This setting doesn’t increase Google’s quota.
+
+![Edit Gemini with a blank API key field to keep the saved key and a concurrency limit of four](./images/gemini-edit.png)
+
+</TabItem>
+<TabItem value="oauth" label="Google OAuth">
+
+Select **Save changes** for account names, permissions and recovery settings. To renew authorization or switch billing projects, enter the **Google Cloud project ID** and select **Continue with Google**. Approve access, then test the saved connection again.
+
+:::info[Changing projects]
+
+**Save changes** alone won’t switch the Google Cloud project. If you’re also renaming the account, save the new name first, then reopen **Edit** to authorize the project.
+
+:::
+
+![Edit Gemini OAuth with a new Cloud project ID and the Continue with Google button](./images/gemini-reauthorize.png)
+
+</TabItem>
+</Tabs>
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request machine-readable JSON.
+- **Web search** permits search when a compatible search service is available. Queries may go to external services.
+- **Streaming** lets clients read parts of a response as Gemini generates them.
+- **Reasoning effort** lets clients select an effort level supported by the model.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** control image generation and editing. A model that accepts an image in chat may only return text.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Enable Google OAuth
+
+The gateway operator configures this once per installation. API key connections work without these settings.
+
+1. Configure the [Google consent screen](https://ai.google.dev/gemini-api/docs/oauth) and create a [Web application OAuth client](https://developers.google.com/identity/protocols/oauth2/web-server).
+2. Register <ServerUrl path="/auth/providers/gemini/callback" /> as an authorized redirect URI.
+3. Set `GEMINI_OAUTH_CLIENT_ID` and `GEMINI_OAUTH_CLIENT_SECRET` in the repository’s root `.env`. Recreate the router and restart Compose Watch if it’s running.
+4. Open **Google Gemini → Add account** and confirm that **OAuth** appears alongside **API key**.
+
+## Troubleshooting
+
+- **Google rejected this API key** — Replace it with an active key from Google AI Studio and select **Test connection** again.
+- **API_KEY_SERVICE_BLOCKED** — Check that the key’s API restrictions allow the Generative Language API, then repeat the test.
+- **Enable the Generative Language API** — Enable it in the project that owns the key or the project selected during OAuth. Refresh and test again.
+- **Google authorization failed or was cancelled** — Check the project ID, quota permissions and registered redirect URI. Retry **Continue with Google**.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. If you no longer need the credential, revoke the key in Google AI Studio or remove the OAuth grant in your Google account.

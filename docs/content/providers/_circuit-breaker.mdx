@@ -1,0 +1,16 @@
+The circuit breaker temporarily pauses requests after repeated provider failures. Under **Recovery policy**, choose **Automatic** for the defaults, **Custom** to tune them or **Off** to disable these pauses.
+
+**Automatic** pauses the affected model after 3 consecutive failures, such as timeouts or provider server errors. After 30 seconds, one incoming request can try again. Success restores normal traffic. Each failed recovery doubles the pause up to 5 minutes.
+
+![Circuit breaker with Custom selected and the default recovery values](./images/account-circuit.png)
+
+Under **Custom**, adjust the following settings.
+
+- **Pause requests to** defaults to **Affected model only**. Choose **Entire connection** if failures should pause all models on this account.
+- **Failures before cooldown** sets how many consecutive failures trigger a pause (1–100).
+- **Initial cooldown (seconds)** sets the first pause (1–3,600 seconds).
+- **Maximum cooldown (seconds)** caps later pauses (1–86,400 seconds). It must be at least as long as the initial cooldown.
+- **Concurrent recovery probes** limits how many incoming requests can test recovery at once (1–10).
+- **Slow call threshold (ms)** counts a completed call that exceeds the threshold as a failure, even if it returned an answer. It doesn’t cancel the call. Leave it blank to disable this check or enter 100–3,600,000 milliseconds.
+
+Select **Save changes**, then check **Connection settings** for the concurrency limit and circuit breaker scope. To restore the default recovery settings, select **Automatic** and save again.

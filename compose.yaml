@@ -16,6 +16,33 @@ x-application: &application
   security_opt: [no-new-privileges:true]
 
 services:
+  docs:
+    build: ./docs
+    environment:
+      - DOCS_GATEWAY_URL
+    init: true
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./docs/content/api-reference:/home/node/content/api-reference:ro
+      - ./docs/content/documentation:/home/node/content/documentation:ro
+      - ./docs/content/providers:/home/node/content/providers:ro
+      - ./docs/src:/home/node/src:ro
+      - ./docs/static:/home/node/static:ro
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./docs/sidebars.js
+          target: /home/node/sidebars.js
+        - action: sync+restart
+          path: ./docs/docusaurus.config.js
+          target: /home/node/docusaurus.config.js
+        - action: rebuild
+          path: ./docs/package.json
+        - action: rebuild
+          path: ./docs/package-lock.json
+        - action: rebuild
+          path: ./docs/Dockerfile
   searxng:
     image: searxng/searxng@sha256:ebb29dbd750961f44a12c465d132daee7ede630b7bd0de535c4f6a76cac1d544
     profiles: [searxng]
@@ -114,6 +141,8 @@ services:
       CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      DOCS_ADDITIONAL_ORIGINS: ${DOCS_ADDITIONAL_ORIGINS:-[]}
+      DOCS_ORIGIN: ${DOCS_ORIGIN-http://localhost:3000}
       OIDC_ORIGIN: ${OIDC_ORIGIN:-http://localhost:4501}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_EXTRA_SCOPES: ${OIDC_EXTRA_SCOPES:-[]}

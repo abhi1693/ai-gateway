@@ -1,0 +1,115 @@
+---
+title: vLLM
+slug: /providers/vllm/
+sidebar_position: 15
+sidebar_class_name: doc-providers-vllm
+description: Connect vLLM to AI Gateway with or without an API key, choose a reachable server URL, and manage model access and concurrency.
+---
+
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Connect a running vLLM server in **Provider accounts → vLLM**. Workspace owners and admins can add accounts and change their settings.
+
+## Add an account
+
+1. Select **Add account**. Enter a unique **Account name**, such as `vllm`.
+2. Enter the OpenAI-compatible **API base URL** that the gateway can reach. Include `/v1` and use the port your server listens on. For a service named `vllm` on the same Docker network as the gateway, use `http://vllm:8000/v1`.
+
+   :::tip[Running vLLM on the Docker host?]
+
+   With the gateway’s Compose setup, use `http://host.docker.internal:8000/v1`. The gateway blocks `localhost` and `127.0.0.1`. Check [private server access](#approve-a-private-server) if the connection fails.
+
+   :::
+
+3. Leave **API key (optional)** blank for a keyless server. If the operator configured `--api-key` in the [vLLM server settings](https://docs.vllm.ai/en/stable/cli/serve/) or the proxy requires a bearer token, use an HTTPS base URL and enter the key.
+4. Select **Test connection**. Look for **Connected** and a model count. This lists models without saving the account or sending a prompt.
+5. Select **Connect vLLM**. Check **Supported models** on the saved account.
+
+![Keyless vLLM account with Test connection reporting one model on the shared Docker network](./images/vllm-connect.png)
+
+## Approve a private server
+
+Ask the gateway operator to check `PROVIDER_PRIVATE_HOSTS` in `.env`. Add only the required host and port to the existing list.
+
+:::info[Approval applies to every workspace]
+
+Approve only servers that all workspaces may use. Plain HTTP requires a keyless connection on an approved private network. Restrict network access to trusted clients even when vLLM requires a key, since `--api-key` protects only some routes.
+
+:::
+
+- **Shared Docker network** — The example in `.env.example` includes `vllm:8000`. The Compose setup doesn’t start a vLLM server for you.
+- **Docker host** — Approve `host.docker.internal:8000` if vLLM runs on the host at the default port.
+- **Another machine** — For a server at `192.168.1.50`, approve `192.168.1.50:8000` and enter `http://192.168.1.50:8000/v1` in the account.
+
+To prefill and approve an exact URL, set the `vllm` entry in `LOCAL_PROVIDER_URLS`. For example, use `{"vllm":"http://vllm:8000/v1"}` if you have no other defaults. Users can still edit the URL.
+
+After changing `.env`, recreate the router and restart Compose Watch if you use it. Select **Test connection** again.
+
+## Verify model access
+
+[Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) on a chat deployment with a gateway token that allows the account and model. Send a short message to verify that vLLM can generate a reply.
+
+:::tip[Use the name vLLM serves]
+
+The operator can set `--served-model-name` to give a model a shorter name. If your account is named `vllm` and the server lists `support-chat`, the direct model ID is `vllm/support-chat`. Copy the full ID from `GET /v1/models` to include the account and any publisher prefix.
+
+:::
+
+To [send an API request](../documentation/getting-started/api-request.mdx), use the direct ID or a workspace alias. Authenticate with a gateway token even when the vLLM server accepts keyless requests.
+
+## Find models for other tasks
+
+If your deployment serves a different task, check the corresponding model list with the same gateway token. Use a returned model ID for the request.
+
+- **Embeddings** — Choose a model from `GET /v1/models?purpose=embedding` and send text to `POST /v1/embeddings` to create vectors.
+- **Reranking** — Choose a model from `GET /v1/models?purpose=rerank` and send a query and documents to `POST /v1/rerank` to rank them by relevance.
+- **Transcription** — Choose a model from `GET /v1/models?purpose=transcription` and send a recording to `POST /v1/audio/transcriptions`.
+- **Translation** — Choose a model from `GET /v1/models?purpose=translation` and send a recording to `POST /v1/audio/translations`.
+- **Speech** — Choose a model from `GET /v1/models?purpose=speech` and send text to `POST /v1/audio/speech`.
+
+## Edit an account
+
+Open the saved account and select **Edit**. After making changes, select **Test connection** and **Save changes**.
+
+- **Account name** — Renaming updates alias targets and project references. Update clients that use the old name in `X-AI-Provider` or at the start of a direct model ID.
+- **API base URL** — Change the server address or port. If the account has a saved key, enter a key for the new URL. The gateway won’t forward the stored key to a different endpoint.
+- **API key (optional)** — With the same URL, leave the field blank to keep the saved key. To rotate it, paste a replacement and verify the saved connection before revoking the old key on the server or proxy.
+- **Concurrent requests** — Set the maximum number of simultaneous calls from 1 to 256. The default is 8. If your machine slows down under load, lower the limit. At a limit of 4, four active streams occupy all slots until one finishes.
+
+:::tip[Switch to keyless access]
+
+Select **Remove saved API key** if the server accepts requests without authentication. Clearing the text field alone keeps the saved key.
+
+:::
+
+![Edit vLLM over HTTPS with a blank field to keep the saved key and a separate Remove saved API key checkbox](./images/vllm-edit.png)
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request machine-readable JSON.
+- **Web search** permits search requests when a compatible service is available. Queries may go to external services.
+- **Streaming** lets clients read parts of the reply as the model generates them.
+- **Reasoning effort** lets clients choose a supported effort level on a reasoning model.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** control generation and editing. A model that can read images in chat may only return text.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Troubleshooting
+
+- **Use a public HTTPS or approved private URL** — Check the [private server approval](#approve-a-private-server) and enter the API root ending in `/v1`. The gateway appends `/models` or `/chat/completions` itself.
+- **API keys require HTTPS** — Use an HTTPS endpoint before entering a token. Keep authentication enabled at the proxy.
+- **Connection refused or timed out** — Check that the vLLM server is running, the port matches and the firewall allows the gateway to reach it.
+- **A dedicated model is missing from its task list** — Check that the gateway can read `/v1/models`. If the model metadata omits capabilities, the gateway can also check `/openapi.json` on a dedicated server. This works when the schema advertises the task’s POST endpoint and omits `/v1/chat/completions`. If you use a proxy, check whether it forwards the schema to the gateway.
+- **A newly deployed model is missing** — Open **Models → Workspace models** and select **Refresh**. Check the account’s **Supported models** and the gateway token’s **Provider accounts** and **Models** permissions.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. vLLM keeps running. Revoke any unused key separately on the server or proxy.

@@ -7,7 +7,7 @@ description: Audit, propose, implement, or review AI Gateway interface changes a
 
 Use this skill for public and signed-in pages, shared controls, responsive behavior, accessibility, and
 user-facing copy. Start with the current checkout and rendered UI. Read `frontend/src/ui/README.md` and
-`ACCESSIBILITY.md` when they apply. Historical `docs/ux/` baselines explain past decisions but may describe
+`ACCESSIBILITY.md` when they apply. Local `artifacts/engineering/ux/` baselines explain past decisions but may describe
 old routes or account models.
 
 ## Match the work to the deliverable

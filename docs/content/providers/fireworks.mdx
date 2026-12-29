@@ -1,0 +1,81 @@
+---
+title: Fireworks AI
+slug: /providers/fireworks/
+sidebar_position: 4
+sidebar_class_name: doc-providers-fireworks
+description: Connect Fireworks AI, choose the right model ID for chat, embeddings or reranking, and manage account permissions and recovery.
+---
+
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Manage Fireworks AI connections in **Provider accounts → Fireworks AI**. Workspace owners and admins can add accounts and change their settings.
+
+## Add an account
+
+1. Open [Fireworks API keys](https://app.fireworks.ai/settings/users/api-keys) and select **Create API key**. Use a key from the Fireworks account that has access to the models you need.
+2. In AI Gateway, select **Add account**. Choose a unique **Account name**, such as `fireworks`.
+3. Paste the key into **API key**. The gateway sets **API base URL** to `https://api.fireworks.ai/inference/v1`.
+4. Select **Test connection**. Look for **Connected** and a model count. This lists models without sending a prompt or saving the key.
+5. Select **Connect Fireworks AI**. Check **Supported models** on the saved account.
+
+![Fireworks AI connection with the fixed inference URL and Test connection reporting two models](./images/fireworks-connect.png)
+
+## Choose a model
+
+Use the model ID returned by AI Gateway for the operation you want to run. The list depends on the provider account and the permissions of your gateway token.
+
+:::tip[Keep the full Fireworks model ID]
+
+For example, Fireworks lists GLM 5.3 Flash as `accounts/fireworks/models/glm-5p3-flash`. If your gateway account is named `fireworks`, the direct target is `fireworks/accounts/fireworks/models/glm-5p3-flash`. Only the first segment is your gateway account name.
+
+:::
+
+- **Chat** — Choose a model from `GET /v1/models` for `POST /v1/chat/completions`. [Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with the same gateway token to verify a reply. Fireworks may charge for the request.
+- **Embeddings** — Choose a model from `GET /v1/models?purpose=embedding` for `POST /v1/embeddings`. Use the same model and dimensions when indexing documents and querying them.
+- **Reranking** — Choose a model from `GET /v1/models?purpose=rerank` for `POST /v1/rerank` to sort candidate documents by relevance to a query.
+
+For an application, [send an API request](../documentation/getting-started/api-request.mdx) with your Fireworks chat model as the alias target. Your application uses a gateway token. The Fireworks key stays on the provider account.
+
+## Edit an account
+
+Open the saved account and select **Edit**. Choose **Save changes** after updating the settings.
+
+- **API key** — Leave it blank to keep the saved key. To rotate keys, paste the replacement and select **Test connection**. Save and verify the account before revoking the previous key in Fireworks.
+- **Account name** — Renaming updates alias targets and project references. Update clients that use `X-AI-Provider` or the old account name at the start of a direct target. Keep the Fireworks model ID unchanged.
+- **Concurrent requests** — Set the maximum number of simultaneous requests on this connection, from 1 to 256. The default is 8. With a limit of 4, four active streams occupy every slot until one finishes. This setting doesn’t increase your Fireworks quota.
+
+![Fireworks AI edit form showing how to keep the saved key and limit concurrent requests to four](./images/fireworks-edit.png)
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request machine-readable JSON.
+- **Web search** permits search when a compatible service is available. Queries may go to external services.
+- **Streaming** lets clients read a reply as the model generates it.
+- **Reasoning effort** lets clients choose an effort level supported by the selected model.
+- **Image output** permits image generation. **Source image editing** allows changes to an existing image, **Reference images** lets clients guide generation with examples, and **Edit masks** limits edits to selected areas. These controls don’t turn a chat model into an image generator.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+:::tip[Isolate model failures]
+
+If one Fireworks model times out while others still respond, keep **Affected model only** selected. **Entire connection** would pause the other models on that account too.
+
+:::
+
+## Troubleshooting
+
+- **Provider returned HTTP 401 or 403** — Verify that the key is active and can list models in the intended Fireworks account. Replace the key if needed and select **Test connection** again.
+- **A model is missing from the Playground** — Check **Supported models** and the token’s **Provider accounts** and **Models** permissions. Embedding and reranking models have separate discovery lists.
+- **A direct request can’t find the model** — Copy the ID from the gateway’s model list. If you followed the [Fireworks serverless quickstart](https://docs.fireworks.ai/getting-started/quickstart), check that your gateway target also includes the account name.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. Revoke the key separately in Fireworks if you no longer need it.
