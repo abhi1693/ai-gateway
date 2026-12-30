@@ -1,0 +1,49 @@
+---
+title: Gateway benchmark
+sidebar_label: Gateway benchmark
+sidebar_position: 11
+sidebar_class_name: doc-benchmark
+slug: /compare/benchmark/
+description: Inspect latency, throughput, time to first text and raw samples for the in-process Responses benchmark.
+---
+
+How long does AI Gateway take to process a request when the model replies immediately? The December 30, 2026 run measured the Responses route with authentication, a local PostgreSQL database and a mock provider.
+
+:::info[Measurement boundary]
+The client calls the application in process. HTTP sockets, TLS and model generation are outside the measurement. These results describe router behavior on one machine. They cannot establish production capacity or a speed ranking.
+:::
+
+## Results
+
+Each row summarizes three runs of 200 requests. All 4,800 measured requests passed. The table shows the median of each run’s p50, p99 and completed requests per second (RPS). The alias has two targets and the primary succeeds every time.
+
+| Route | Concurrent | p50 (ms) | p99 (ms) | RPS |
+| --- | ---: | ---: | ---: | ---: |
+| Direct JSON | 1 | 13.78 | 21.08 | 71.26 |
+| Alias JSON | 1 | 16.70 | 24.92 | 58.65 |
+| Direct stream | 1 | 12.99 | 23.09 | 74.19 |
+| Alias stream | 1 | 17.33 | 26.88 | 55.67 |
+| Direct JSON | 4 | 23.78 | 137.45 | 127.96 |
+| Alias JSON | 4 | 31.00 | 46.42 | 112.24 |
+| Direct stream | 4 | 25.08 | 38.31 | 136.02 |
+| Alias stream | 4 | 35.38 | 49.42 | 100.24 |
+
+Streaming times in the table cover the whole response. With one request at a time, the first text appeared after a median of **8.62 ms** for direct routing and **12.54 ms** for the alias.
+
+## Why the direct p99 stands out
+
+At concurrency four the direct JSON p99 ranged from 127 to 147 ms. All requests over 100 ms in that case occurred within the first 24 measured requests. This was the first concurrent case after sequential warm-up. The measurements do not isolate the cause. With only 200 requests per run, the third slowest request sets p99.
+
+## Reproduce the run
+
+Use the [test environment and commands](https://github.com/abhi1693/ai-gateway/tree/464dfe81aeec566c20acce35e3415830d70abf5b/benchmarks) to repeat the run with Docker and uv. [Raw timings](https://github.com/abhi1693/ai-gateway/tree/464dfe81aeec566c20acce35e3415830d70abf5b/benchmarks/2026-12-30) include individual request times and elapsed time per case. The linked revision pins the dataset and test harness.
+
+## Compare two HTTP gateways
+
+Run each gateway separately against the same mock backend. Keep the measurement boundaries identical.
+
+1. Pin the images, resource limits and mock response. Match authentication, logging, database use, caching and retry policies, and disclose any differences.
+2. Run the same HTTP client against the mock directly and through each gateway. Warm up at the concurrency being measured and rotate the order of runs.
+3. Record client-observed first text, complete latency, errors, throughput and memory use. Publish all runs, including failures and outliers.
+
+The in-process results above cannot substitute for this HTTP test.

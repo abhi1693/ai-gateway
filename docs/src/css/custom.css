@@ -139,7 +139,7 @@ html:root[data-theme="dark"] {
     height: 2.25rem;
   }
 }
-@media (min-width: 997px) and (max-width: 1299px) {
+@media (min-width: 997px) and (max-width: 1499px) {
   .navbar__items--right {
     gap: 0.65rem;
   }
@@ -155,6 +155,12 @@ html:root[data-theme="dark"] {
   }
 }
 @media (min-width: 997px) and (max-width: 1120px) {
+  .navbar__brand {
+    width: auto;
+  }
+  .navbar__items:not(.navbar__items--right) .navbar__link::before {
+    display: none;
+  }
   .navbar__search .navbar__search-input {
     width: 11rem;
   }
@@ -204,6 +210,12 @@ html:root[data-theme="dark"] {
 }
 .nav-api-reference {
   --icon: url("lucide-static/icons/code-xml.svg");
+}
+.nav-compare, .doc-compare {
+  --icon: url("lucide-static/icons/git-compare-arrows.svg");
+}
+.doc-benchmark {
+  --icon: url("lucide-static/icons/gauge.svg");
 }
 .doc-api-overview {
   --icon: url("lucide-static/icons/list-tree.svg");
@@ -487,7 +499,7 @@ html:root[data-theme="dark"] {
 }
 .theme-doc-sidebar-item-link .menu__link::before,
 .doc-smart-routing > .menu__list-item-collapsible > .menu__link::before,
-:is(.nav-docs, .nav-providers, .nav-api-reference, .nav-github)::before {
+:is(.nav-docs, .nav-providers, .nav-api-reference, .nav-compare, .nav-github)::before {
   content: "";
   display: inline-block;
   flex: none;
@@ -869,6 +881,44 @@ html[data-theme="light"] {
     td:first-child svg {
       display: block;
       margin-bottom: 0.35rem;
+    }
+  }
+}
+
+/* Keep the two products side by side when the decision label needs its own row. */
+.theme-doc-markdown .product-comparison {
+  table {
+    display: table;
+    table-layout: fixed;
+    width: 100%;
+  }
+  :is(th, td):first-child {
+    width: 24%;
+    font-weight: 600;
+  }
+  th:nth-child(2) {
+    color: var(--ifm-color-primary);
+  }
+  @media (max-width: 640px) {
+    table, thead, tbody {
+      display: block;
+    }
+    tr {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+    :is(th, td) {
+      padding: 0.6rem;
+    }
+    :is(th, td):first-child {
+      width: auto;
+      grid-column: 1 / -1;
+    }
+    th:first-child {
+      display: none;
+    }
+    td:first-child {
+      background: var(--ifm-table-head-background);
     }
   }
 }

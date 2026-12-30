@@ -1,0 +1,36 @@
+---
+title: AI Gateway vs Agentgateway
+sidebar_label: Agentgateway
+sidebar_position: 6
+sidebar_class_name: doc-compare
+slug: /compare/agentgateway/
+description: Compare infrastructure policies for agent and tool traffic with workspace controls for inference requests.
+---
+
+**Give a team control over model access without asking it to edit cluster routes.** AI Gateway lets a workspace administrator publish one model alias, limit which applications can use it and change the provider behind it. The platform team can keep its existing tool and network policies.
+
+<div className="product-comparison">
+
+| Decision | AI Gateway | Agentgateway |
+| --- | --- | --- |
+| Policy owner | Workspace admins grant model access through tokens and aliases | Platform operators can configure routes through Kubernetes Gateway API |
+| Scope | Inference requests, provider accounts and application budgets | LLM traffic, MCP tools and agent communication |
+| Deployment | Shared self-hosted service with a dashboard | Standalone binary or Kubernetes controller |
+
+</div>
+
+See [Agentgateway deployments](https://agentgateway.dev/docs/) and [MCP authorization](https://agentgateway.dev/docs/standalone/latest/).
+
+## When to choose each
+
+**Choose AI Gateway** when an application team needs to change models and enforce a [per-token budget](/budgets-and-costs/budget-scopes-and-policies/) without distributing provider keys.
+
+**Choose Agentgateway** for cluster-managed tool access and agent traffic. If you use both, enforce tool permissions at the tool boundary. A model’s suggestion to call a tool grants no authority to execute it.
+
+## Prove an agent cannot bypass its route
+
+![An application token restricted to the research alias, one account and one model](../documentation/access-control/images/token-access.png)
+
+Issue a [scoped token](/access-control/manage-tokens/) for one agent. Allow only its published alias and required upstream accounts and models. Send one allowed request and try a model outside the grant. Verify that the denied request never reaches the provider. If a second proxy also retries requests, check the total attempt count on both layers.
+
+[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](./benchmark.mdx)
