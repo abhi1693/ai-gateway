@@ -333,3 +333,21 @@ for (const width of [390, 1330]) {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Balanced");
   });
 }
+
+test("Tag Manager initializes once across docs navigation", async ({ page }) => {
+  const url = "https://www.googletagmanager.com/gtm.js?id=GTM-MK5W8C29";
+  const requests = [];
+  page.on("request", (request) => {
+    if (request.url() === url) requests.push(request.url());
+  });
+  await page.goto("./");
+  expect(requests).toEqual([url]);
+  await expect(page.locator(`head script[async][src="${url}"]`)).toHaveCount(1);
+  await page.getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Providers", exact: true }).click();
+  await expect(page).toHaveURL(/\/providers\/?$/);
+  expect(requests).toEqual([url]);
+  expect(await page.evaluate(() => window.dataLayer.map(
+    ([event, time]) => [event, time instanceof Date],
+  ))).toEqual([["js", true]]);
+});
