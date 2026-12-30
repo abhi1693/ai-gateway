@@ -42,8 +42,8 @@ class RequestFields(ABC):
         self.select(params)
         if caps.protocol == "messages":
             params -= claude_messages.UNSUPPORTED
-            if not alias:
-                params.update(claude_messages.TOOL_FIELDS)
+        if not alias and (caps.protocol == "messages" or caps.chat_tools):
+            params.update(claude_messages.TOOL_FIELDS)
         if caps.protocol == "responses":
             params -= grok_responses.UNSUPPORTED
         if not alias:

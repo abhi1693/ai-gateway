@@ -116,6 +116,8 @@ class Capabilities:
     web_search: bool | None = None
     responses_search: bool = False
     search_only: bool = False
+    chat_tools: bool = False
+    automatic_stream_usage: bool = False
     forced_tools: bool | None = None
     structured: bool | None = None
     usage: bool | None = None

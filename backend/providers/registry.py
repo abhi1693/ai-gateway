@@ -12,6 +12,7 @@ from pydantic_settings import SettingsConfigDict
 
 from .anthropic import Anthropic
 from .base import Definition, ProviderChoice
+from .cerebras import Cerebras
 from .deepseek import DeepSeek
 from .fireworks import Fireworks
 from .gemini import Gemini
@@ -37,6 +38,7 @@ class LocalEndpoints(Environment):
 BUILTINS = (
     OpenAI(),
     Anthropic(),
+    Cerebras(),
     Gemini(),
     XAI(),
     DeepSeek(),

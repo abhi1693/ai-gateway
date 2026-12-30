@@ -186,6 +186,7 @@ test("provider connection options fit on a narrow screen", async ({ page }) => {
 
 for (const [provider, slug, keyLabel, keyUrl] of [
   ["Anthropic (Claude)", "anthropic", "Developer API key", "https://platform.claude.com/docs/en/manage-claude/api-keys"],
+  ["Cerebras", "cerebras", "Cerebras console", "https://cloud.cerebras.ai/"],
   ["DeepSeek", "deepseek", "DeepSeek API keys", "https://platform.deepseek.com/api_keys"],
   ["Fireworks AI", "fireworks", "Fireworks API keys", "https://app.fireworks.ai/settings/users/api-keys"],
   ["Google Gemini", "gemini", "Google AI Studio", "https://aistudio.google.com/apikey"],

@@ -321,7 +321,10 @@ class ProviderCall:
     ) -> Response:
         meter = self.meter
         hide_usage = False
-        if (
+        if support.automatic_stream_usage and data.get("stream"):
+            # Cerebras includes usage in the final event without stream_options.
+            hide_usage = data.pop("stream_options", None) != {"include_usage": True}
+        elif (
             support.protocol not in ("responses", "messages")
             and meter
             and data.get("stream")
@@ -721,7 +724,8 @@ class ProviderCall:
                 meter,
                 hide_usage,
                 alias=self.public_model if self.run and self.run.alias else None,
-                translated=bool(self.native and self.native.translated),
+                translated=bool(self.native and self.native.translated)
+                or bool(data.get("tools")),
             ),
             stack,
         )
@@ -832,7 +836,8 @@ class ProviderCall:
                     body,
                     model,
                     usage=usage,
-                    translated=bool(self.native and self.native.translated),
+                    translated=bool(self.native and self.native.translated)
+                    or bool(data.get("tools")),
                 )
             )
         return await self.result(result, len(raw))

@@ -1,0 +1,74 @@
+---
+title: Cerebras
+slug: /providers/cerebras/
+sidebar_position: 2.5
+sidebar_class_name: doc-providers-cerebras
+description: Connect a Cerebras project, choose a chat model, set reasoning effort and rotate API keys in AI Gateway.
+---
+
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Open **Provider accounts → Cerebras** to manage connections. Workspace owners and admins can connect multiple Cerebras projects. Give each account a distinct name so clients can choose which key and model list to use.
+
+## Add an account
+
+1. Create an API key for the project in the [Cerebras console](https://cloud.cerebras.ai/).
+2. Select **Add account** and enter an **Account name**, such as `fast`.
+3. Paste the key into **API key**. The gateway sets **API base URL** to `https://api.cerebras.ai/v1`.
+4. Select **Test connection**. Check for **Connected** and a model count. This lists models without saving the key or sending a prompt.
+5. Select **Connect Cerebras**. Check **Supported models** on the saved account.
+
+![Test connection shows two models available to the fast account](./images/cerebras-connect.png)
+
+[Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows the account and model. Choose **Chat Completions** and select a target such as `fast/gpt-oss-120b`. Send a short prompt. Cerebras may charge for this request.
+
+## Choose model settings
+
+Use the exact model ID returned for your project after the account name. All discovered chat targets support basic text requests through the gateway. For these two IDs, you can also request JSON output or call functions on a direct target.
+
+| Model ID | Reasoning effort |
+| --- | --- |
+| [gpt-oss-120b](https://inference-docs.cerebras.ai/models/openai-oss) | `low`, `medium`, `high` |
+| [qwen-3.8-27b](https://inference-docs.cerebras.ai/models/qwen-3.8-27b) | `none`, `low`, `medium`, `high` |
+
+:::note[Output limits include reasoning]
+
+Both models allow up to 40,960 output tokens on paid tiers. Free Trial limits can be lower. The connection test does not identify your tier. Set a smaller output limit if the project or your gateway token has a lower cap.
+
+:::
+
+Use function calls and structured output in separate requests. The gateway does not accept a service tier override. For streaming requests, set `stream_options.include_usage` to `true` to receive reported usage in the stream.
+
+## Edit an account
+
+Open the account, select **Edit**, then **Save changes** when finished.
+
+- **API key** — Leave this blank to keep the saved key. To rotate it, enter the replacement and select **Test connection**. Save and verify a request before revoking the old key.
+- **Account name** — Update clients that use the old name in a direct target or the `X-AI-Provider` header.
+- **Concurrent requests** — Set the number of active requests from 1 to 256. The default is 8. Each open stream occupies a slot until it ends. Increasing this limit does not increase the project's quota.
+
+![Edit fast with the key field blank to keep the saved key and concurrency set to four](./images/cerebras-edit.png)
+
+## Default permissions
+
+<DefaultPermissions />
+
+**Structured output (JSON)** controls requests for a JSON response. **Reasoning effort** controls whether callers can select an effort level. Blocking it still allows a model to use its default reasoning behavior.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Troubleshooting
+
+- **401 or 403** — Verify the project and key in the [authentication guide](https://inference-docs.cerebras.ai/api-reference/authentication), then test the connection again.
+- **Missing target** — Check the account's model list and the gateway token's provider and model restrictions. A model listed for one key may be unavailable to another.
+- **429** — Check the project's request and token limits. Reduce concurrency for bursts. A [failover alias](../documentation/routing/failover.mdx) can try another eligible target before output reaches the client.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. Revoke the key separately in the Cerebras console.

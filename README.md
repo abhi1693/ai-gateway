@@ -57,7 +57,7 @@ The [inference API](https://docs.wardnai.dev/api-gateway/api-reference/) support
 
 ## Providers
 
-Mix [14 built-in providers](https://docs.wardnai.dev/api-gateway/providers/) in one workspace. Connect multiple accounts per provider and route traffic across them.
+Mix [15 built-in providers](https://docs.wardnai.dev/api-gateway/providers/) in one workspace. Connect multiple accounts per provider and route traffic across them.
 
 | Hosted provider | Connection options |
 | :--- | :--- |
@@ -66,6 +66,7 @@ Mix [14 built-in providers](https://docs.wardnai.dev/api-gateway/providers/) in 
 | [Google Gemini](https://docs.wardnai.dev/api-gateway/providers/gemini/) | Gemini API key or Google OAuth with a Cloud project |
 | [xAI](https://docs.wardnai.dev/api-gateway/providers/xai/) | API key or Grok subscription via device sign-in |
 | [OpenRouter](https://docs.wardnai.dev/api-gateway/providers/openrouter/) | Existing API key or OAuth to authorize a new key |
+| [Cerebras](https://docs.wardnai.dev/api-gateway/providers/cerebras/) | API key for streaming chat, reasoning and function calls |
 | [DeepSeek](https://docs.wardnai.dev/api-gateway/providers/deepseek/) | API key for chat and reasoning models |
 | [Fireworks AI](https://docs.wardnai.dev/api-gateway/providers/fireworks/) | API key for serverless models or dedicated deployments |
 | [Groq](https://docs.wardnai.dev/api-gateway/providers/groq/) | API key for language and speech models |

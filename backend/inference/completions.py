@@ -233,13 +233,17 @@ class _Inference:
         self, request: Request, data: dict[str, Any], routed: bool
     ) -> None:
         try:
-            target = None if routed else chat_target(data.copy(), request.headers)
+            payload = data.copy()
+            target = None if routed else chat_target(payload, request.headers)
         except ValueError:
             target = None
         if (
             target is None
             or target not in self.catalog.services
-            or self.catalog.services[target].id != "anthropic"
+            or not (
+                self.catalog.services[target].id == "anthropic"
+                or self.catalog.support_for(target, payload["model"]).chat_tools
+            )
         ):
             raise HTTPException(400, "unsupported_tools")
 
