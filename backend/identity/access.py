@@ -47,6 +47,7 @@ MEMBER_READS = BILLING_READS | frozenset(
         "/api/workspace/jobs/{job_id}",
         "/api/workspace/models",
         "/api/workspace/monitoring",
+        "/api/workspace/usage",
         "/api/workspace/playground/capabilities",
         "/api/workspace/playground/chats",
         _CHATS,

@@ -1,0 +1,105 @@
+.usage-content,
+.usage-panel,
+.usage-fields,
+.usage-totals,
+.usage-bars {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.usage-content[aria-busy="true"] {
+  opacity: 0.65;
+}
+.usage-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  align-items: end;
+  gap: 12px;
+}
+.usage-fields .field small:empty {
+  display: none;
+}
+.usage-fields .field {
+  min-width: 0;
+}
+.usage-totals {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin: 0;
+}
+.usage-totals dd {
+  font-size: clamp(1.05rem, 2cqi, 1.5rem);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+.usage-totals dt,
+.usage-key,
+.usage-bars {
+  font-size: var(--support);
+}
+.usage-bars {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.usage-bars li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  overflow-wrap: anywhere;
+}
+.usage-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--muted);
+}
+.usage-track {
+  grid-column: 1/-1;
+  height: 9px;
+  background: var(--rail);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.usage-track > div {
+  display: flex;
+  height: 100%;
+  background: var(--series-0);
+}
+.usage-key span:before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 5px;
+  background: var(--series-0);
+}
+.usage-key span:nth-child(2):before,
+.usage-track i:nth-child(2) {
+  background: var(--series-4);
+}
+.usage-key span:nth-child(3):before,
+.usage-track i:nth-child(3) {
+  background: var(--series-2);
+}
+@container report (max-width:950px) {
+  .usage-totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container report (max-width:580px) {
+  .usage-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .usage-report .section-tabs button {
+    padding-inline: 6px;
+  }
+  .usage-report .report-filters .ui-button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+}

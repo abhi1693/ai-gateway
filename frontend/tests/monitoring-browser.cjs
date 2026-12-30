@@ -173,6 +173,20 @@ async function run({
         name: new RegExp(String.raw`^Notebook ${previous + 1}\b`),
       })
       .waitFor();
+    await page.goto(site + "/overview?view=usage&period=30d");
+    const totals = page.locator(".usage-totals");
+    await totals.getByText("20", { exact: true }).waitFor();
+    assert.equal(await totals.locator("dd").first().innerText(), "1");
+    assert.equal(await totals.locator("dd").nth(1).innerText(), "2");
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await select("Model", "m");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await totals.getByText("10", { exact: true }).waitFor();
+    await page.locator('a[href*="/logs/' + trace + '"]').click();
+    assert.equal(
+      await page.getByLabel("Trace ID", { exact: true }).inputValue(),
+      trace,
+    );
     assert.deepEqual(errors, []);
     await coverage?.finish();
   } finally {

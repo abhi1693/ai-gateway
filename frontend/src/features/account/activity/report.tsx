@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { CostView } from "@/features/costs/report/cost-view";
 import { params as costParams } from "@/features/costs/shared";
 import { useState } from "react";
@@ -35,6 +36,11 @@ import { ModelBreakdown } from "./model-breakdown";
 import { Metrics } from "./metrics";
 import { Trends } from "./trends";
 
+const Dashboard = dynamic(
+  () => import("@/features/usage/dashboard").then((module) => module.Dashboard),
+  { loading: () => <p role="status">Loading usage…</p> },
+);
+
 function initialFilters(ctx: Scope, profile: boolean): Filters {
   const search = new URLSearchParams(location.search);
   const period = search.get("period") as GetAccountActivityPeriod;
@@ -55,7 +61,12 @@ function initialFilters(ctx: Scope, profile: boolean): Filters {
 
 const accountViews = { summary: "Overview", trends: "Trends", costs: "Costs" };
 
-const workspaceViews = { ...accountViews, summary: "Summary" };
+const workspaceViews = {
+  summary: "Summary",
+  usage: "Usage",
+  trends: "Trends",
+  costs: "Costs",
+};
 
 function isWorkspace(ctx: Scope): ctx is Context {
   return "owner" in ctx.data;
@@ -88,7 +99,7 @@ export function Report({
   const query = useActivity(
     scoped,
     { ...filters, measure: metric },
-    view !== "costs",
+    view !== "costs" && view !== "usage",
   );
   const data = query.data;
   function update(patch: Filters, measure = metric, nextView = view) {
@@ -119,6 +130,18 @@ export function Report({
       }}
     />
   );
+  if (view === "usage" && scoped)
+    return (
+      <div className="usage-report">
+        {navigation}
+        <Dashboard
+          key={ctx.data.owner}
+          period={filters.period}
+          mode={filters.mode}
+          change={(patch) => update(patch)}
+        />
+      </div>
+    );
   if (view === "costs")
     return (
       <div className="usage-report">
