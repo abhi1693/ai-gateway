@@ -78,15 +78,94 @@
   border-color: var(--warning);
   background: color-mix(in srgb, var(--warning) 12%, var(--paper));
 }
-.monitor :is(.monitor-groups, .monitor-ids) {
+.monitor .monitor-groups {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   gap: var(--space-4) var(--space-6);
   margin-block: var(--space-3);
 }
-.monitor .monitor-ids {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
-  max-width: 65rem;
+.request-trace {
+  gap: var(--space-3);
+}
+.monitor-ids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+}
+.monitor-ids [role="group"] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  color: var(--muted);
+  font-size: var(--support);
+}
+.monitor-ids span {
+  flex-shrink: 0;
+}
+.monitor-ids .copy-line {
+  min-width: 0;
+  background: transparent;
+  padding: 0;
+}
+.monitor-ids .copy-line code {
+  font-size: 0.8125rem;
+}
+@container monitor (width < 420px) {
+  .monitor-ids .copy-line code {
+    font-size: 0.75rem;
+  }
+  .monitor-ids [role="group"] {
+    gap: var(--space-1);
+  }
+}
+.request-trace .monitor-help {
+  margin-block: var(--space-1);
+}
+.trace-facts .monitor-values > div {
+  padding-block: var(--space-1);
+}
+.trace-facts dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.trace-metadata {
+  border-top: 1px solid var(--line);
+}
+.trace-metadata textarea {
+  height: 10rem;
+  resize: vertical;
+}
+.trace-timeline .data-table {
+  --row-height: 32px;
+  container: results / inline-size;
+}
+.trace-timeline table {
+  font-size: var(--support);
+}
+.trace-timeline small {
+  color: var(--muted);
+}
+@container results (width < 1000px) {
+  .trace-timeline .grid-frame tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-block: var(--space-1);
+    row-gap: 2px;
+  }
+  .trace-timeline .grid-frame tbody tr td:is(:nth-child(2), :nth-child(3)) {
+    grid-column: auto;
+  }
+  .trace-timeline .grid-frame tbody tr td:last-child::before {
+    content: none;
+  }
+}
+@container results (540px <= width < 1000px) {
+  .trace-timeline .grid-frame tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .trace-timeline .grid-frame tbody tr td:first-child {
+    grid-column: 1;
+  }
 }
 .monitor .secret {
   margin: 0;
@@ -147,7 +226,7 @@
 }
 .timeline-track {
   position: relative;
-  height: 10px;
+  height: 6px;
   background: var(--rail);
   border-radius: 2px;
   overflow: hidden;

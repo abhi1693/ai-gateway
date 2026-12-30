@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/ui/organisms/page-header";
 import { Disclosure } from "@/ui/molecules/disclosure";
 import { ExecutionCost } from "@/features/costs/execution-cost";
 import { nextPoll, poll } from "@/lib/api/polling";
@@ -51,28 +52,38 @@ export function TraceBody({
         state.data?.job.outcome === "pending" ? 5000 : 30_000,
       ),
   });
+  const updated = valid && (
+    <Updated time={q.dataUpdatedAt / 1000 || undefined} />
+  );
   return (
-    <div className="monitor">
-      <div className="monitor-bar">
-        {selected ? (
-          <Link href={traceLink(id, params)}>Open full details</Link>
-        ) : (
-          <Link href={requestLink(params)}>Back to logs</Link>
-        )}
-        {valid && <Updated time={q.dataUpdatedAt / 1000 || undefined} />}
-      </div>
-      {!valid && <p role="alert">Invalid trace ID.</p>}
-      {valid && q.isPending && (
-        <output className="status-block">Loading request…</output>
+    <>
+      {!selected && (
+        <PageHeader
+          title="Request details"
+          parent={["Back to logs", requestLink(params)]}
+          action={updated}
+        />
       )}
-      {valid && !q.isPending && <Problem error={q.error} />}
-      {q.data && <TraceDetails ctx={ctx} data={q.data} />}
-    </div>
+      <div className="monitor request-trace">
+        {selected && (
+          <div className="monitor-bar">
+            <Link href={traceLink(id, params)}>Open full details</Link>
+            {updated}
+          </div>
+        )}
+        {!valid && <p role="alert">Invalid trace ID.</p>}
+        {valid && q.isPending && (
+          <output className="status-block">Loading request…</output>
+        )}
+        {valid && !q.isPending && <Problem error={q.error} />}
+        {q.data && <TraceDetails ctx={ctx} data={q.data} />}
+      </div>
+    </>
   );
 }
 
 function cacheStatus(job: Job) {
-  if (!job.cache_status) return "—";
+  if (!job.cache_status) return null;
   return (
     job.cache_status + (job.cache_reason ? " · " + label(job.cache_reason) : "")
   );
@@ -104,7 +115,7 @@ function deliveryItems(job: Job): DetailItem[] {
   items.push(
     ["Final gateway write", deliveryStatus(job)],
     ["Final validation", job.validation ? label(job.validation) : "Unchecked"],
-    ["Error", job.error ?? "—"],
+    ["Error", job.error],
   );
   if (job.provider_error?.code)
     items.push(["Provider error", job.provider_error.code]);
@@ -147,6 +158,18 @@ function ProviderCalls({
   );
 }
 
+function Identifier({
+  label,
+  value,
+}: Readonly<{ label: string; value: string }>) {
+  return (
+    <div role="group" aria-label={label}>
+      <span>{label}</span>
+      <CopyField inline label={label} value={value} />
+    </div>
+  );
+}
+
 function RequestSummary({ job: j }: Readonly<{ job: Job }>) {
   return (
     <>
@@ -173,10 +196,10 @@ function RequestSummary({ job: j }: Readonly<{ job: Job }>) {
         <ExecutionCost trace={j.trace_id} />
       )}
       <div className="monitor-ids">
-        <CopyField label="Trace ID" value={j.trace_id} />
-        {j.request_id && <CopyField label="Request ID" value={j.request_id} />}
+        <Identifier label="Trace ID" value={j.trace_id} />
+        {j.request_id && <Identifier label="Request ID" value={j.request_id} />}
         {j.provider_error?.request_id && (
-          <CopyField
+          <Identifier
             label="Provider request ID"
             value={j.provider_error.request_id}
           />
@@ -196,6 +219,7 @@ function Decision({
       <h3>Decision</h3>
       <DetailList
         className="monitor-values"
+        omitEmpty
         fallback="Unknown"
         items={[
           ["Strategy", data.strategy ?? (j.policy_id ? "Unknown" : "Direct")],
@@ -212,20 +236,18 @@ function Decision({
               >
                 {j.policy_id}
               </Link>
-            ) : (
-              "—"
-            ),
+            ) : null,
           ],
-          ["Workspace revision", j.revision ?? "—"],
-          ["Variant", j.variant ?? "—"],
-          ["Task rule", data.task_rule ? "Matched" : "—"],
+          ["Workspace revision", j.revision],
+          ["Variant", j.variant],
+          ["Task rule", data.task_rule ? "Matched" : null],
           ["Response cache", cacheStatus(j)],
-          ["Decision cache", data.decision_cache ?? "—"],
+          ["Decision cache", data.decision_cache],
           [
             "Reset decisions",
             data.reset_decisions?.length
               ? data.reset_decisions.map(label).join(", ")
-              : "—",
+              : null,
           ],
         ]}
       />
@@ -275,8 +297,13 @@ function TraceDetails({
             </>
           )}
           {date(j.created)} · {ms(j.duration_ms)} · {number(j.attempts)}{" "}
-          {j.attempts === 1 ? "answer attempt" : "answer attempts"} ·{" "}
-          {number(j.retries)} {j.retries === 1 ? "retry" : "retries"}
+          {j.attempts === 1 ? "answer attempt" : "answer attempts"}
+          {j.retries > 0 && (
+            <>
+              {" "}
+              · {number(j.retries)} {j.retries === 1 ? "retry" : "retries"}
+            </>
+          )}
         </p>
         <RequestSummary job={j} />
       </section>
@@ -285,7 +312,7 @@ function TraceDetails({
         <h2>Provider calls</h2>
         <ProviderCalls ctx={ctx} data={data} />
       </section>
-      <section>
+      <section className="trace-facts">
         <h2>Request metadata</h2>
         <div className="monitor-groups">
           <Decision data={data} workspace={!!workspace} />
@@ -293,6 +320,7 @@ function TraceDetails({
             <h3>Execution</h3>
             <DetailList
               className="monitor-values"
+              omitEmpty
               fallback="Unknown"
               items={[
                 [
@@ -316,7 +344,7 @@ function TraceDetails({
                   ),
                 ],
                 ["Model", j.model],
-                ["Effort", j.effort ?? "—"],
+                ["Effort", j.effort],
                 ["Reported tokens", number(j.tokens)],
                 ["Known spend", usd(j.estimated_usd)],
               ]}
@@ -326,6 +354,7 @@ function TraceDetails({
             <h3>Delivery</h3>
             <DetailList
               className="monitor-values"
+              omitEmpty
               fallback="Unknown"
               items={deliveryItems(j)}
             />
@@ -334,19 +363,16 @@ function TraceDetails({
             <h3>Application</h3>
             <DetailList
               className="monitor-values"
+              omitEmpty
               fallback="Unknown"
               items={[
                 ["Feedback", rating(j)],
-                ["Reason", j.reason ?? "—"],
+                ["Reason", j.reason],
               ]}
             />
-            <p className="monitor-help">
-              A final gateway write can be confirmed before a caller validates
-              or accepts an answer.
-            </p>
           </section>
         </div>
-        <p className="monitor-note">{data.recommendation}</p>
+        <p className="monitor-help">{data.recommendation}</p>
       </section>
       <Disclosure className="trace-metadata" summary="View JSON">
         <small>

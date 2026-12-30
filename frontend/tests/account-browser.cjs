@@ -592,14 +592,16 @@ async function run({ origin, organization, cookies, first }) {
     await timeline.waitFor();
     assert.equal(await timeline.locator("thead button").count(), 0);
     assert.equal(await modal.locator(".pager").count(), 0);
-    const trace = modal.getByLabel("Trace ID", { exact: true });
-    const id = await trace.inputValue();
+    const trace = modal
+      .getByRole("group", { name: "Trace ID" })
+      .locator("code");
+    const id = await trace.innerText();
     await button("Next request").click();
     await modal.getByText("Provider calls", { exact: true }).first().waitFor();
-    assert.notEqual(await trace.inputValue(), id);
+    assert.notEqual(await trace.innerText(), id);
     await button("Previous request").click();
     await modal.getByText("Provider calls", { exact: true }).first().waitFor();
-    assert.equal(await trace.inputValue(), id);
+    assert.equal(await trace.innerText(), id);
     await modal.getByText("View JSON").click();
     const raw = modal.locator("details").filter({ hasText: "View JSON" });
     const metadata = raw.getByRole("textbox", {

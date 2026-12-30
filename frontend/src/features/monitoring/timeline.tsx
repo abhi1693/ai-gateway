@@ -26,12 +26,13 @@ export function Timeline({ data }: Readonly<{ data: Detail }>) {
     ...steps.map((s) => s.start_ms + s.duration_ms),
   );
   return (
-    <section>
-      <h2>Timeline</h2>
+    <section className="trace-timeline">
+      <div className="monitor-title">
+        <h2>Timeline</h2>
+        <small>First client output {ms(data.first_output_ms)}</small>
+      </div>
       <p className="monitor-help">
-        Start times are relative to arrival. Provider calls sit inside gateway
-        phases, so durations can overlap. First client output{" "}
-        {ms(data.first_output_ms)}.
+        Times start at request arrival. Steps can overlap.
       </p>
       <Table
         label="Request timeline"

@@ -141,8 +141,9 @@ async function run({
     assert.equal(
       await page
         .getByRole("dialog")
-        .getByLabel("Trace ID", { exact: true })
-        .inputValue(),
+        .getByRole("group", { name: "Trace ID" })
+        .locator("code")
+        .innerText(),
       trace,
     );
     await page

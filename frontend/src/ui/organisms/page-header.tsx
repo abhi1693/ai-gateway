@@ -13,7 +13,7 @@ export function PageHeader({
 }: Readonly<{
   title: string;
   icon?: ReactNode;
-  parent?: Destination;
+  parent?: Destination | readonly [name: string, url: string];
   action?: ReactNode;
 }>) {
   return (
