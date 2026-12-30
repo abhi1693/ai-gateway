@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./coverage.cjs");
 const origin = "https://gateway.example.org:9443";
 async function open(page, path = "") {
   await page.goto("./api-reference/" + path);

@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./coverage.cjs");
 const defaultOrigin = new URL(process.env.DOCS_GATEWAY_URL).origin;
 const defaultLabel =
   defaultOrigin === "http://localhost:4501" ? "Local" : "Hosted";

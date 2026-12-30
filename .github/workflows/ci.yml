@@ -91,6 +91,13 @@ jobs:
             --source=backend/concurrency,backend/protocols \
             -m pytest -q backend/tests/test_async_work.py
           test -s .coverage.json-worker
+      - name: Check the inference reference export with coverage
+        env:
+          COVERAGE_FILE: .coverage.docs
+          PYTHONPATH: backend
+        run: |
+          uv run --project backend --locked --no-build coverage run \
+            --source=docs/scripts docs/scripts/export_inference.py --check
       - name: Combine backend coverage
         run: |
           set -euo pipefail
@@ -135,6 +142,9 @@ jobs:
       node-version: '26.15.1'
       working-directory: docs
       cache-dependency-path: docs/package-lock.json
+      scripts: '{"test":"ci:coverage"}'
+      test-results-path: reports/docs.info
+      test-results-name: docs-coverage-${{ github.run_attempt }}
       project-env: '{"DOCS_GATEWAY_URL":"http://localhost:4501"}'
       timeout-minutes: 15
       checks: '["test"]'
@@ -287,7 +297,7 @@ jobs:
 
   sonarqube:
     name: SonarQube
-    needs: [backend-reports, frontend, workspace, browser]
+    needs: [backend-reports, frontend, workspace, browser, documentation]
     # GitHub does not issue OIDC tokens for fork pull requests.
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
@@ -316,6 +326,11 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: backend-coverage-${{ github.run_attempt }}
+          path: reports
+      - name: Download documentation coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: docs-coverage-${{ github.run_attempt }}
           path: reports
       - name: Download frontend coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333

@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./coverage.cjs");
 
 test("navigation tabs open their landing pages", async ({ page }) => {
   await page.goto("./");

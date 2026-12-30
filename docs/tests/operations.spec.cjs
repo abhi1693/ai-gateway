@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./coverage.cjs");
 
 test("the overview covers inference and the sidebar links to every exported operation", async ({
   page,

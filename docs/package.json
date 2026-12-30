@@ -5,6 +5,7 @@
     "start": "docusaurus start",
     "build": "docusaurus build",
     "serve": "docusaurus serve",
+    "ci:coverage": "DOCS_COVERAGE=1 DOCUSAURUS_NO_PERSISTENT_CACHE=1 npm run ci:test && node tests/report.cjs",
     "ci:test": "npm run build && npm test",
     "test": "playwright test"
   },
@@ -24,6 +25,10 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.1"
+    "@playwright/test": "1.66.1",
+    "babel-plugin-istanbul": "7.0.1",
+    "istanbul-lib-coverage": "3.2.2",
+    "istanbul-lib-report": "3.0.1",
+    "istanbul-reports": "3.2.0"
   }
 }
