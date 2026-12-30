@@ -15,6 +15,77 @@ const path = "/logs/" + trace;
 const logs = "**/api/workspace" + path;
 const text = (page, value) => page.getByText(value, { exact: true });
 
+test("a trace explains billed components and missing spend per call", async ({
+  app,
+  page,
+}) => {
+  const { charge, charges, components } = require("./cost-data.ts");
+  await page.route(logs, (r) =>
+    r.fulfill({ json: detail({ outcome: "completed", sent: true }, [call()]) }),
+  );
+  await page.route("**/api/workspace/costs/calls?*", (r) => {
+    expect(new URL(r.request().url()).searchParams.get("trace_id")).toBe(trace);
+    return r.fulfill({
+      json: charges([
+        charge({
+          trace_id: trace,
+          usd: "0.12",
+          lines: [
+            components[0],
+            { ...components[0], item: "output", usd: "0.02", quantity: "2000" },
+          ],
+        }),
+        charge({
+          trace_id: trace,
+          id: "b",
+          state: "unknown",
+          usd: null,
+          reason: "Missing text output rate",
+        }),
+        charge({ trace_id: trace, id: "c", state: "reported", usd: "0.04" }),
+        charge({ trace_id: trace, id: "d", state: "free", usd: "0" }),
+      ]),
+    });
+  });
+  await app.open(path);
+  await text(page, "Cost breakdown").click({ timeout: 4000 });
+  for (const name of [
+    "Estimated · $0.12",
+    "Reported · $0.04",
+    "Free · $0.00",
+    "Unknown",
+    "Missing text output rate",
+    "Input · $0.10",
+    "Output · $0.02",
+  ])
+    await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+});
+
+test("account charges are requested only when opened and explain missing records", async ({
+  app,
+  page,
+}) => {
+  const { charges } = require("./cost-data.ts");
+  await page.route("**/api/account" + path + "**", (r) =>
+    r.fulfill({ json: detail({ outcome: "completed", sent: true }, [call()]) }),
+  );
+  let reads = 0;
+  await page.route("**/api/account/costs/calls?*", (r) => {
+    reads++;
+    expect(r.request().headers()["x-workspace-id"]).toBeUndefined();
+    expect(new URL(r.request().url()).searchParams.get("trace_id")).toBe(trace);
+    return r.fulfill({ json: charges([]) });
+  });
+  await app.account("logs/" + trace + "?workspace_id=" + app.data.owner);
+  await expect(text(page, "Cost breakdown")).toBeVisible();
+  expect(reads).toBe(0);
+  await text(page, "Cost breakdown").click();
+  await expect(
+    text(page, "No charge records available for this trace."),
+  ).toBeVisible();
+  expect(reads).toBe(1);
+});
+
 test("a new earlier call on refresh keeps expanded details with their provider attempt", async ({
   app,
   page,
@@ -587,75 +658,4 @@ test("a failed filter lookup leaves the requested model and log rows usable", as
     page.getByRole("combobox", { name: "Model", exact: true }),
   ).toHaveValue("astra");
   await expect(link(page, "personal/astra")).toBeVisible();
-});
-
-test("a trace explains billed components and missing spend per call", async ({
-  app,
-  page,
-}) => {
-  const { charge, charges, components } = require("./cost-data.ts");
-  await page.route(logs, (r) =>
-    r.fulfill({ json: detail({ outcome: "completed", sent: true }, [call()]) }),
-  );
-  await page.route("**/api/workspace/costs/calls?*", (r) => {
-    expect(new URL(r.request().url()).searchParams.get("trace_id")).toBe(trace);
-    return r.fulfill({
-      json: charges([
-        charge({
-          trace_id: trace,
-          usd: "0.12",
-          lines: [
-            components[0],
-            { ...components[0], item: "output", usd: "0.02", quantity: "2000" },
-          ],
-        }),
-        charge({
-          trace_id: trace,
-          id: "b",
-          state: "unknown",
-          usd: null,
-          reason: "Missing text output rate",
-        }),
-        charge({ trace_id: trace, id: "c", state: "reported", usd: "0.04" }),
-        charge({ trace_id: trace, id: "d", state: "free", usd: "0" }),
-      ]),
-    });
-  });
-  await app.open(path);
-  await text(page, "Cost breakdown").click({ timeout: 4000 });
-  for (const name of [
-    "Estimated · $0.12",
-    "Reported · $0.04",
-    "Free · $0.00",
-    "Unknown",
-    "Missing text output rate",
-    "Input · $0.10",
-    "Output · $0.02",
-  ])
-    await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
-});
-
-test("account charges are requested only when opened and explain missing records", async ({
-  app,
-  page,
-}) => {
-  const { charges } = require("./cost-data.ts");
-  await page.route("**/api/account" + path + "**", (r) =>
-    r.fulfill({ json: detail({ outcome: "completed", sent: true }, [call()]) }),
-  );
-  let reads = 0;
-  await page.route("**/api/account/costs/calls?*", (r) => {
-    reads++;
-    expect(r.request().headers()["x-workspace-id"]).toBeUndefined();
-    expect(new URL(r.request().url()).searchParams.get("trace_id")).toBe(trace);
-    return r.fulfill({ json: charges([]) });
-  });
-  await app.account("logs/" + trace + "?workspace_id=" + app.data.owner);
-  await expect(text(page, "Cost breakdown")).toBeVisible();
-  expect(reads).toBe(0);
-  await text(page, "Cost breakdown").click();
-  await expect(
-    text(page, "No charge records available for this trace."),
-  ).toBeVisible();
-  expect(reads).toBe(1);
 });

@@ -537,6 +537,29 @@ test("provider rates distinguish flat, missing and conditional token prices", as
   await expect(page.getByText(/Registry · Reviewed/)).toBeVisible();
 });
 
+test("a stale input price is not offered as a current rate", async ({
+  page,
+  app,
+}) => {
+  app.data.providers.main = {
+    ...oauthAccount("openai"),
+    has_key: true,
+    oauth: null,
+  };
+  const data = models();
+  const chat = data[0].insights["vendor/chat"];
+  chat.values.input_usd = 5;
+  chat.sources.input_usd = "Registry";
+  chat.stale = ["Registry"];
+  await page.route("**/api/workspace/models?*", (route) =>
+    route.fulfill({ json: data }),
+  );
+  await app.open("/providers/connections/provider-main");
+  const row = page.getByRole("row").filter({ hasText: "vendor/chat" });
+  await expect(row).toContainText("Stale");
+  await expect(row).not.toContainText("$5");
+});
+
 test("a catalog refresh failure identifies stale models and a later success restores the list", async ({
   page,
   app,
@@ -581,27 +604,4 @@ test("provider sorting puts connected accounts first and treats disabled provide
   await header.getByRole("button").click();
   await expect(header).toHaveAttribute("aria-sort", "ascending");
   await expect(table.getByRole("row").last()).toContainText("OpenAI");
-});
-
-test("a stale input price is not offered as a current rate", async ({
-  page,
-  app,
-}) => {
-  app.data.providers.main = {
-    ...oauthAccount("openai"),
-    has_key: true,
-    oauth: null,
-  };
-  const data = models();
-  const chat = data[0].insights["vendor/chat"];
-  chat.values.input_usd = 5;
-  chat.sources.input_usd = "Registry";
-  chat.stale = ["Registry"];
-  await page.route("**/api/workspace/models?*", (route) =>
-    route.fulfill({ json: data }),
-  );
-  await app.open("/providers/connections/provider-main");
-  const row = page.getByRole("row").filter({ hasText: "vendor/chat" });
-  await expect(row).toContainText("Stale");
-  await expect(row).not.toContainText("$5");
 });
