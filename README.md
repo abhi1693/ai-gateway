@@ -9,6 +9,8 @@
   An OpenAI-compatible gateway for apps and agents by <a href="https://wardnai.dev">Wardn AI</a>
 </p>
 
+<p align="center"><a href="benchmarks/">Gateway benchmarks and raw results</a></p>
+
 <p align="center">
   <a href="https://github.com/abhi1693/ai-gateway/actions/workflows/ci.yml"><img src="https://github.com/abhi1693/ai-gateway/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
   <a href="https://sonarcloud.io/dashboard?id=abhi1693_ai-gateway"><img src="https://sonarcloud.io/api/project_badges/measure?project=abhi1693_ai-gateway&amp;metric=alert_status" alt="Sonar Quality Gate"></a>
