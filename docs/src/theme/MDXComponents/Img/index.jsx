@@ -7,6 +7,7 @@ function Preview({ src, alt, onClose }) {
   const dialog = useRef(null);
   useEffect(() => {
     const node = dialog.current;
+    node.closedBy = "any";
     node.showModal();
     return () => node.close();
   }, []);
@@ -16,7 +17,6 @@ function Preview({ src, alt, onClose }) {
       ref={dialog}
       aria-label="Enlarged screenshot"
       className={styles.preview}
-      closedby="any"
       onClose={onClose}
     >
       <form method="dialog">
