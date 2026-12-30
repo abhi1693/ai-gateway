@@ -12,6 +12,7 @@
 <p align="center">
   <a href="#features">Features</a> ·
   <a href="#providers">Providers</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="https://docs.wardnai.dev/api-gateway/">Documentation</a> ·
   <a href="https://docs.wardnai.dev/api-gateway/api-reference/">API reference</a>
@@ -76,6 +77,31 @@ Mix [14 built-in providers](https://docs.wardnai.dev/api-gateway/providers/) in 
 | [Ollama](https://docs.wardnai.dev/api-gateway/providers/ollama/) | An Ollama server running your local models |
 | [LM Studio](https://docs.wardnai.dev/api-gateway/providers/lmstudio/) | The local API server in LM Studio |
 | [vLLM](https://docs.wardnai.dev/api-gateway/providers/vllm/) | Your deployment’s OpenAI-compatible endpoint |
+
+### Planned native integrations
+
+These ten providers are proposed additions. Follow the linked issues for implementation details and progress.
+
+| Deployment | Open feature requests |
+| :--- | :--- |
+| Hosted APIs | [Cerebras](https://github.com/abhi1693/ai-gateway/issues/40), [SambaNova](https://github.com/abhi1693/ai-gateway/issues/41), [Kimi](https://github.com/abhi1693/ai-gateway/issues/42), [Z.AI](https://github.com/abhi1693/ai-gateway/issues/43), [Nebius Token Factory](https://github.com/abhi1693/ai-gateway/issues/44), [Cloudflare Workers AI](https://github.com/abhi1693/ai-gateway/issues/47), [Perplexity](https://github.com/abhi1693/ai-gateway/issues/49) |
+| Dedicated deployments | [Hugging Face Inference Endpoints](https://github.com/abhi1693/ai-gateway/issues/48) |
+| Self-hosted servers | [LocalAI](https://github.com/abhi1693/ai-gateway/issues/45), [NVIDIA NIM](https://github.com/abhi1693/ai-gateway/issues/46) |
+
+## Benchmarks
+
+How much time does routing add when the model replies immediately? With one request at a time, median latency was **13.78 ms** for a direct JSON response and **16.70 ms** through a two-target failover alias with a healthy primary.
+
+| Route | Concurrent requests | p50 | p99 | Requests/sec |
+| :--- | ---: | ---: | ---: | ---: |
+| Direct | 1 | 13.78 ms | 21.08 ms | 71.26 |
+| Alias | 1 | 16.70 ms | 24.92 ms | 58.65 |
+| Direct | 4 | 23.78 ms | 137.45 ms | 127.96 |
+| Alias | 4 | 31.00 ms | 46.42 ms | 112.24 |
+
+All 4,800 requests across JSON and streaming passed in three runs. The test measures the Responses route in process with authentication, PostgreSQL and a mock provider. It excludes network transport and model generation. The direct route’s p99 spike at concurrency four appeared in every run.
+
+[Full results and raw timings](https://github.com/abhi1693/ai-gateway/tree/464dfe81aeec566c20acce35e3415830d70abf5b/benchmarks) · [Reproduce the benchmark](https://github.com/abhi1693/ai-gateway/blob/464dfe81aeec566c20acce35e3415830d70abf5b/benchmarks/README.md#how-to-reproduce)
 
 ## Quick start
 
