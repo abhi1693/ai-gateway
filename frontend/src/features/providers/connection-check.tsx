@@ -29,9 +29,7 @@ export function ConnectionCheck({
         </>
       );
     }
-    return pending
-      ? "Requesting models…"
-      : "Lists models without saving or sending a prompt.";
+    return pending ? "Requesting models…" : null;
   };
   return (
     <div className="connection-check">

@@ -837,6 +837,8 @@ async function capture(browser, width, height) {
   assert.equal(await endpoint.inputValue(), "https://api.openai.com/v1");
   assert.equal(await endpoint.isEditable(), false);
   const testConnection = button(/^Test connection$/);
+  const checkStatus = p.locator(".connection-check").getByRole("status");
+  assert.equal(await checkStatus.count(), 0);
   const secret = p.locator("input[name=key]");
   const providerFields = async () =>
     p
@@ -872,6 +874,7 @@ async function capture(browser, width, height) {
   );
   assert(await p.getByLabel("Enable OpenAI-hosted video").isChecked());
   assert.equal(await passed.count(), 0);
+  assert.equal(await checkStatus.count(), 0);
   await button(/^Connect OpenAI/).click();
   await snap("05-connected", text("No recorded requests"));
   await link("View models").click();
