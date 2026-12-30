@@ -41,7 +41,7 @@ in CI.
 - `/` starts with **Sign in** and a **Create account** link. Keep the headline and routing illustration separate
   from the single-column form. Small screens show only the brand above the form. Clerk SDK mode uses Gateway controls and
   links to `/register`. Hosted OIDC opens the provider directly on activation. Both flows
-  use the [configured identity provider](../../../README.md#sign-in-and-issue-a-token) for credentials and challenges.
+  use the [configured identity provider](../../../.env.example) for credentials and challenges.
 - `/onboarding` is a standalone, centered form without the account or workspace shell. People without a membership
   must name their organization or accept an invitation. The first workspace is created automatically. Keep sign-out available in the form.
 - `organisms` provides page headings, navigation, mobile workspace access and sign-out. `templates` arranges the shell.

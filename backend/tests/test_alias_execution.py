@@ -1725,14 +1725,11 @@ async def test_journal_recovers_stale_leases_but_preserves_rate_windows(storage)
         assert not (await s.exec(db.select(db.AdmissionLease))).all()
 
 
-async def test_readme_policy_and_example(storage):
+async def test_documented_validated_failover(storage):
     from pathlib import Path
 
-    doc = (
-        (Path(__file__).resolve().parents[2] / "README.md")
-        .read_text()
-        .split("### One alias per workload")[1]
-    )
+    example = Path(__file__).resolve().parents[2] / "examples/validated-failover.md"
+    doc = example.read_text()
     policy = Alias.model_validate_json(doc.split("```json\n")[1].split("```")[0])
     body = json.loads(doc.split("-d '")[1].split("'")[0])
     await seed(storage, Policy())
