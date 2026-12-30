@@ -1,0 +1,58 @@
+---
+title: Budget Scopes & Policies
+sidebar_position: 2
+sidebar_class_name: doc-budget-scopes
+slug: /budgets-and-costs/budget-scopes-and-policies/
+description: Choose which requests share a spending limit, set a daily cap for an API token and see how overlapping budgets affect a request.
+---
+
+Use **Applies to** to choose which requests share a budget. For example, give a workspace a $20 daily limit and cap one app at $10 by adding a budget for its API token.
+
+## Choose a scope
+
+Open **Budgets → New budget** in the workspace. To cover multiple workspaces, follow **Account budgets** first, then select **New budget**.
+
+![Applies to menu in a workspace showing Workspace, Provider, Provider account, Model, API token and Alias](./images/workspace-scopes.png)
+
+| Applies to | Which requests count |
+| --- | --- |
+| **Account** | Metered requests across all workspaces. Available under **Account budgets**. |
+| **Workspace** | All metered requests in one workspace. You can manage the same budget from either screen. |
+| **Provider** | Calls to one provider across its connected accounts. The workspace screen limits this to the current workspace. |
+| **Model** | Calls to a model across **All providers** or just the provider you select. Choose the provider first, then the model. |
+| **Provider account** | Calls through one connection in the workspace. Use this to separate two accounts with the same provider. |
+| **API token** | Requests made with one token. Apps sharing the token share the limit. |
+| **Alias** | Calls routed through the selected alias, including when another alias [routes through it](../routing/nested-aliases.mdx). |
+
+**Provider account**, **API token** and **Alias** are workspace options. For a ChatGPT account, use [Subscription Limits](./subscription-limits.mdx) to set a percentage for each usage window.
+
+## Cap one app at $10 a day
+
+1. In the workspace, open **Budgets → New budget**. Set **Applies to** to **API token** and choose the app’s token. If two names match, check the identifier beside the name.
+2. Enter **10** in **Limit in USD** and set **Reset every** to **1 day**. Check **Next reset** for the UTC boundary.
+3. Under **When the limit is reached**, choose **Enforce**. To measure spending without blocking requests, choose **Track only**.
+4. For this example, select **Adaptive** and enter **10** in **Safety margin (%)**. Select **Create budget**.
+
+![Daily $10 budget for the Notebook API token with Enforce, Adaptive counting and a 10 percent safety margin](./images/token-policy.png)
+
+:::tip[Already tracking this token?]
+If you already have a daily **Notebook** budget like the one in the [overview](./overview.mdx#read-the-remaining-balance), select the pencil beside it, change the policy to **Enforce** and select **Save changes**. A target can have only one budget per period. To cover a different target, create a new budget.
+:::
+
+## Choose how to count input tokens
+
+An enforced budget checks whether the request can fit before sending it to the model. **Input token counting** controls how the gateway estimates the input portion of that cost.
+
+- **Estimated** counts locally without an extra provider request.
+- **Accurate** asks the provider to count input tokens before each eligible request. This adds latency.
+- **Adaptive** asks the provider only if the local estimate would exceed the remaining budget.
+
+Provider counting is available for eligible OpenAI and Anthropic text calls. If counting is unavailable, the gateway uses the local estimate. With a **10%** margin, a provider count of 1,000 input tokens reserves enough for 1,100 input tokens plus the full output limit. The final charge uses actual usage.
+
+## When several budgets apply
+
+Suppose the workspace has **$12 remaining** and the app’s token has **$7 remaining**. A request that could cost $8 fits the workspace budget. If both policies enforce their limits, the token budget blocks it. If the token policy is **Track only**, the workspace still allows it, assuming no other limit blocks the request.
+
+:::warning[Check every enforced limit]
+Raising the workspace limit won’t clear a block on the token. Check the token, alias and model budgets as well as **Account budgets**. An enforced budget can also block a request if the gateway can’t estimate its maximum cost.
+:::

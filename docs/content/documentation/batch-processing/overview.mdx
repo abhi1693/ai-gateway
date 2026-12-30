@@ -1,0 +1,44 @@
+---
+title: Batch Processing
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-batch-overview
+slug: /batch-processing/
+description: Submit up to 100 independent chat requests, check progress and match each result or error to its original request.
+---
+
+Use a batch when you have many independent requests, such as summarizing a folder of support tickets. Submit up to 100 requests together and collect the results later. For a single conversation you want to resume in Playground, use a [background job](../playground/background-jobs.mdx).
+
+Give each request a unique `custom_id`, such as `ticket-42`, and leave streaming off. Keep the same API token for submission, status checks and results.
+
+## Try a Chat Completions batch
+
+1. Open [Create batch](../../operations/createBatch.mdx) and select **Try it**. Check the server and enter a gateway API token.
+2. In **Request body**, replace `research` with a [model alias](../routing/model-aliases.mdx) your token can use. To try a second request, duplicate the object in `requests` and change its `custom_id` and message.
+3. Select **Send request** and copy the batch `id` from the response.
+
+![Create batch dialog with a request named greeting that asks the research alias to say hello in French](./images/create-batch.png)
+
+For a two-request example with a failed item, see [Chat Completions Batches](./chat-completions-batches.mdx).
+
+To submit the same requests from a file, see [JSONL File Uploads](./jsonl-file-uploads.mdx) and download the sample.
+
+## Collect results
+
+Open [Get batch](../../operations/getBatch.mdx) and enter the batch ID. While the status is `in_progress`, check `request_counts` to see how many requests have finished.
+
+:::warning[Completed batches can contain errors]
+Check `request_counts.failed` even when the status is `completed`. If two of 100 requests failed, save the 98 successful results before deciding which requests to retry.
+:::
+
+Use [Download file](../../operations/downloadFile.mdx) for each file ID the batch returns. The `output_file_id` contains successful responses and the `error_file_id` contains errors. Match each JSONL record to your input by `custom_id`.
+
+## Using the Messages API
+
+For Messages requests, open [Create message batch](../../operations/createMessageBatch.mdx). Each entry in `requests` has a `custom_id` and a `params` object containing `model`, `messages` and a positive `max_tokens` value.
+
+Check [Get message batch](../../operations/getMessageBatch.mdx) until `processing_status` is `ended`. Then [read the results](../../operations/readMessageResults.mdx). Each line includes the original `custom_id` and a `result.type` that tells you whether the request succeeded, errored, expired or was canceled.
+
+For a two-ticket example and cancellation steps, see [Message Batches](./message-batches.mdx).
+
+For rejected submissions or missing results, see [Batch Processing Troubleshooting](./troubleshooting.mdx).

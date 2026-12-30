@@ -1,0 +1,56 @@
+---
+title: Web Search
+sidebar_position: 6
+sidebar_class_name: doc-playground-search
+slug: /playground/web-search/
+description: Choose provider web search or SearXNG in the Playground, inspect the query and sources, and set a separate search query for an alias.
+---
+
+Use **Search** in the Playground when you want the model to answer with information from the web. The selected model or alias determines which search options you see.
+
+## Search from a chat
+
+1. Open **Playground → New chat**. Select a token and a target that supports web search. In [Generation Settings](./generation-settings.mdx), choose **Chat Completions**.
+2. Select the globe icon (**Search**) below the message box. If **Search provider** appears, choose **Provider web search** to let the model provider handle the search, or **SearXNG** to have the gateway retrieve results and add them to the model’s input.
+3. Enter **Where can I find the Python tutorial?** and select **Send message**.
+
+![Search enabled in the Playground with SearXNG selected above the question](./images/web-search.png)
+
+:::warning[Check what you send to SearXNG]
+By default, the gateway takes the search query from the text of your latest user message. Earlier turns and extracted attachment text stay out of that query. If the message contains private context, [set a separate query](#set-a-separate-query) before sending.
+:::
+
+## Check the sources
+
+Look below the reply for a search count such as **SearXNG · 1 search** or **OpenAI · 1 search**. Select it to see the query and source links when available. Open a source to check the information behind the answer.
+
+![SearXNG search details showing the question and a link to The Python Tutorial on docs.python.org](./images/search-sources.png)
+
+The count below the reply tells you how many searches ran. **Sources** counts the links returned. One search can return several links. If the gateway has only a count, it displays the count as plain text.
+
+## Set a separate query
+
+If an alias requires an explicit search query, use **Inspect request → Edit JSON**. Keep your full question in `messages` and put the terms for SearXNG in `web_search_options.query`. The query must contain text and can be up to 512 characters long.
+
+```json
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "Where can I find the Python tutorial?"
+    }
+  ],
+  "web_search_options": {
+    "provider": "searxng",
+    "query": "Python tutorial"
+  }
+}
+```
+
+Select **Validate**, then **Send message**. The [Request & Response Inspector](./request-response-inspector.mdx#edit-the-json) uses the target selected in the toolbar. In the search details, look for **Python tutorial** as the query. The model still receives your full question.
+
+## If a control is missing
+
+- **No Search button.** Check that you’re using Chat Completions and a target that supports search. If an alias runs SearXNG automatically, the Playground shows **SearXNG** above the message box and hides the toggle.
+- **No provider selector.** The selector appears when both search options are available. If you see only the **SearXNG** label, the gateway uses that service.
+- **Search is unavailable after switching targets.** Select **Search** again to turn it off, or switch back to a compatible target.

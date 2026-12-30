@@ -1,0 +1,56 @@
+---
+title: Create and Manage API Tokens
+sidebar_label: Create and Manage Tokens
+sidebar_position: 2
+sidebar_class_name: doc-manage-tokens
+slug: /access-control/manage-tokens/
+description: Create a scoped gateway token, verify the first request, change permissions, pause access, and replace or revoke the secret.
+---
+
+Create a separate token for each app so you can change its access without interrupting other apps. You need the [Owner or Admin role](./roles.mdx#choose-a-role) in the organization.
+
+## Create a token
+
+1. Open **API tokens → Add token**. Give the token a name you’ll recognize in the request logs, such as `Research service`.
+2. For temporary access, set **Expires at (local time)**. Leave it blank for no expiration. If **Project** appears, choose the project before selecting accounts.
+3. [Choose what the app can call](./overview.mdx#choose-what-the-app-can-call). For example, to let the app call only the published alias `research`, turn on **Limit this token to selected aliases** and select `research`.
+4. Under **Provider accounts** and **Models**, clear both options that allow everything. Select the accounts and models the alias needs.
+
+![Research service restricted to the research alias, the mistral account and mistral-small-latest](./images/token-access.png)
+
+Under [**Usage limits**](./rate-limits.mdx#set-usage-limits), leave **Inference requests per minute** blank to use the project rate. Leave **Token budget** blank if you don’t need a separate token budget.
+
+:::warning[Copy the secret before leaving]
+Choose **Create token**. On **Save your token**, copy the secret to your app’s secret manager before selecting **Done**. You can’t reveal it again. If you lose it, [rotate the token](#rotate-a-secret).
+:::
+
+## Verify the first request
+
+Check **Alias access**, **Provider accounts** and **Models** on the token details page. A new token shows **Never** under **Last request**.
+
+![Research service token details showing Active status, access settings, usage and management actions](./images/token-details.png)
+
+[Send a chat request](../getting-started/api-request.mdx#send-a-chat-request) with the new secret and the alias you selected. Return to **API tokens**, open the token and select **View requests** to find the call.
+
+## Edit or pause access
+
+Open **API tokens** and select the token by name.
+
+- **Edit** changes the name, expiration, permissions or usage limits. Choose **Save changes**. The app keeps using the same secret.
+- **Pause** blocks new requests until you select **Resume**. Editing a paused token leaves it paused.
+
+If you change the allowed accounts or models, [validate the route](../routing/troubleshooting.mdx#validate-the-route) again with the app’s token.
+
+## Rotate a secret
+
+:::warning[The old secret stops working immediately]
+If the secret is lost or exposed, select **Rotate** and confirm. Copy the replacement before selecting **Done**, then update every app that used the old secret.
+:::
+
+For a planned change without downtime, create a second token with the same permissions. Switch the app to the new secret and check **View requests** on the new token before revoking the old one.
+
+## Revoke a token
+
+When an app no longer needs access, open its token and select **Revoke**. Confirm the token name before proceeding.
+
+Revocation permanently disables the token and cancels pending jobs. Saved results remain in **Jobs** until they expire or you erase them. To restore access, create a new token.

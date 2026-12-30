@@ -1,0 +1,43 @@
+---
+title: Models Troubleshooting
+sidebar_label: Troubleshooting
+sidebar_position: 7
+sidebar_class_name: doc-model-troubleshooting
+slug: /models/troubleshooting/
+description: Diagnose a missing model, a failed catalog refresh, blocked features and errors when saving private rates.
+---
+
+Open **Models → Workspace models** and select the account under **All providers**. Search for the model ID. If the same model works on another account, compare the **Access** and **Rule** columns for both accounts.
+
+## The catalog won’t refresh
+
+**Showing the last saved catalog** means the gateway is displaying an earlier list. Check the credentials and endpoint for the account named in the warning, then select **Refresh**.
+
+![Workspace models showing a saved catalog warning for main, the Refresh button and an enabled motion model outside the current catalog](./images/last-saved-catalog.png)
+
+If you see **Catalog refresh failed. Saved rules are still available.**, retry **Refresh** before changing any rules. A saved rule can keep a row visible even when the gateway can’t load the provider’s model list.
+
+## The model is enabled but outside the current catalog
+
+Select the model name and check **Model IDs**. In this example, the workspace allows `main/motion`, but the latest catalog for `main` doesn’t include `motion`.
+
+![Model IDs showing main/motion missing from the latest provider catalog with workspace access enabled](./images/outside-current-catalog.png)
+
+After a successful refresh, confirm the exact model ID with the provider. If the model was retired, check **Referenced by** for [aliases](../routing/model-aliases.mdx) that need a replacement target.
+
+:::warning[Deleting a rule restores automatic access]
+Deleting a rule won’t bring a model back into the provider’s catalog. To keep the model blocked if it returns, set its [workspace rule](./workspace-models.mdx#set-an-access-rule) to **Disabled**.
+:::
+
+## The model is missing from Playground
+
+If the model is listed and enabled, set **Output format** to **Automatic** and reopen **Target**. If it’s still missing, check the selected token’s [provider account and model permissions](../access-control/manage-tokens.mdx#verify-the-first-request).
+
+## A supported feature is blocked
+
+Open the model and check **Workspace permissions**. **Override** marks a model-specific setting. Unmarked settings follow the account default. For masked edits, check **Image output**, **Source image editing** and **Edit masks** together. See [Model Features](./model-features.mdx).
+
+## Private rates won’t save
+
+- **Workspace changed. Refresh and retry.** Reload the page and review the latest values before reapplying your changes.
+- **Overlapping rates** — Check the [rate conditions](./metadata-overrides.mdx#add-a-conditional-rate). Both token bounds are inclusive. If one rate ends at 32,000 input tokens, start the next at 32,001.

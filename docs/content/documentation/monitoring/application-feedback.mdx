@@ -1,0 +1,44 @@
+---
+title: Application Feedback
+sidebar_position: 6
+sidebar_class_name: doc-application-feedback
+slug: /monitoring/application-feedback/
+description: Rate a completed answer by trace ID, find rejected answers in Logs and correct an earlier rating.
+---
+
+Use application feedback to record whether an answer met your app’s requirements. For example, a response can pass schema validation but contain an incorrect fact.
+
+## Rate a completed answer
+
+Copy the full 32-character `X-AI-Trace-ID` from the response headers. You can also copy **Trace ID** from [Request Traces](./request-traces.mdx#open-a-trace). Rate the final answer once, even if the gateway retried.
+
+:::warning[Submitting again replaces the entire rating]
+Each trace has one rating. If you leave out `reason` or `score` when correcting a rating, the gateway clears the previous value. Use a test request when trying this for the first time.
+:::
+
+1. Select the gateway that handled the request. Open [Record feedback](../../operations/recordFeedback.mdx) and select **Try it**.
+2. Enter the same **API token** that made the request. In **Request body**, replace the example `trace_id` with the ID you copied.
+3. Set `accepted` to `true` if the answer met your requirements or `false` if it didn’t. For an incorrect answer, you could also set `reason` to `"incorrect_facts"` and `score` to `0.2`.
+4. Select **Send request**. A successful `POST /v1/feedback` returns HTTP 200 with `{"recorded":true}`.
+
+The optional `score` accepts numbers from 0 to 1. The **App feedback** filter uses `accepted`, so your app must supply that decision even when it sends a score.
+
+For `reason`, choose one of `incorrect_facts`, `format`, `incomplete`, `irrelevant`, `unsupported_claim`, `quality`, `safety` or `other`.
+
+## Find rejected answers
+
+Open **Logs → Requests → Filters**. Set **App feedback** to **Rejected** and select **Apply filters**. Choose **Unrated** to find requests without feedback.
+
+![Request filters with App feedback set to Rejected and Outcome set to Any](./images/feedback-filter.png)
+
+Open the matching request and scroll to **Request metadata → Application**. Check **Feedback** and **Reason**. To review the numeric score, open [Get trace](../../operations/getTrace.mdx) with the original token and inspect `feedback.score`.
+
+![Application section showing Rejected feedback with the reason incorrect_facts](./images/application-feedback.png)
+
+In this example, **Delivery** shows **Sent** and **Application** shows **Rejected**. The gateway delivered the answer, and the app flagged a factual error. Changing the rating leaves the original delivery outcome intact.
+
+## If the rating fails
+
+- **400 · `invalid_feedback`** — Check that the trace ID contains 32 lowercase hexadecimal characters, `accepted` is a JSON boolean and any optional values are valid. Remove extra fields.
+- **404 · `trace_not_found`** — Check the gateway, token and full trace ID. [Trace lookup](./request-traces.mdx#inspect-the-diagnostic-data) also depends on the token’s permissions, workspace revision and retention period.
+- **409 · `trace_not_completed`** — Check the request outcome. If it’s pending, wait for completion. A failed request has no completed answer to rate.

@@ -1,0 +1,69 @@
+---
+title: Multipart Uploads
+sidebar_position: 2
+sidebar_class_name: doc-multipart-uploads
+slug: /files-and-uploads/multipart-uploads/
+description: Split a batch input file into parts, upload each part and assemble them in the correct order before starting a batch.
+---
+
+Use a multipart upload when your client sends a JSONL batch file in chunks. You can send up to 100 parts in any order. The gateway assembles them in the order you specify at completion.
+
+## Split the sample file
+
+[Download tickets.jsonl](../batch-processing/jsonl-file-uploads.mdx#prepare-the-file) and replace `research` with a model alias your token can use. In a terminal on macOS or Linux, open the folder containing the file and run these commands.
+
+```bash
+wc -c < tickets.jsonl
+split -l 1 tickets.jsonl ticket-part-
+```
+
+The first command prints the file size in bytes. The second creates `ticket-part-aa` and `ticket-part-ab`, one ticket per file.
+
+## Start the upload
+
+Open [Start upload](../../operations/startUpload.mdx), select **Try it** and enter your gateway API token. Paste this request body and replace `365` with the byte count you measured.
+
+```json
+{
+  "filename": "tickets.jsonl",
+  "purpose": "batch",
+  "bytes": 365,
+  "mime_type": "application/jsonl"
+}
+```
+
+Select **Send request**. Copy the returned `id` beginning with `upload_`. Use the same token throughout the upload.
+
+:::warning[Finish within one hour]
+The deadline starts when you create the upload. Adding parts doesn’t extend it. The complete file must fit within 8 MiB and contain at most 100 requests.
+:::
+
+## Send each part
+
+1. Open [Add upload part](../../operations/addUploadPart.mdx) and select **Try it**.
+2. Paste the upload ID into **upload_id**. Under **data**, choose `ticket-part-aa` and select **Send request**.
+
+![Add upload part dialog showing the upload ID and ticket-part-aa selected under data](./images/add-upload-part.png)
+
+Save the returned `part_` ID alongside the filename. Repeat with `ticket-part-ab` using the same upload ID.
+
+![Upload part response showing a new part ID and the original upload ID](./images/upload-part-id.png)
+
+## Assemble the file
+
+Open [Complete upload](../../operations/completeUpload.mdx) and enter the upload ID. Replace the example IDs with yours, listing the part for `ticket-part-aa` first even if you uploaded it last.
+
+```json
+{
+  "part_ids": [
+    "part_6ced3ce75c69f4d9d63cd4c73b30a858",
+    "part_aa16bbe012a56c737de1382c2d37dd5b"
+  ]
+}
+```
+
+Select **Send request**. Copy [the nested file ID](./overview.mdx#find-the-file-id) from `file.id` and use it as `input_file_id` to [start the batch](../batch-processing/jsonl-file-uploads.mdx#start-the-batch).
+
+:::tip[Completion returned invalid_upload]
+Check that every uploaded part ID appears exactly once and the combined byte count matches the declared size. If you omitted an ID, correct the list and retry completion. If you declared the wrong size, [cancel the pending upload](../../operations/cancelUpload.mdx) and start again.
+:::

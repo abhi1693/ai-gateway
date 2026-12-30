@@ -1,0 +1,45 @@
+---
+title: Budgets & Costs
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-budgets-overview
+slug: /budgets-and-costs/
+description: Set a daily spending limit in USD, check how much is reserved for requests in progress and find the calls behind your costs.
+---
+
+Open **Budgets** in a workspace to track or limit spending across API requests, the Playground and background jobs. To limit the number of tokens an app consumes, use [Rate Limits & Token Budgets](../access-control/rate-limits.mdx#set-usage-limits).
+
+## Set a daily workspace budget
+
+1. Select **New budget**. Under **Applies to**, choose **Workspace**.
+2. Enter **20** in **Limit in USD** and set **Reset every** to **1 day**. Check the next reset time in UTC.
+3. Under **When the limit is reached**, choose **Track only** to keep serving requests after spending reaches $20, or **Enforce** to block requests that could exceed the remaining balance.
+4. For **Enforce**, leave **Input token counting** on **Estimated** to count input locally without an extra provider request. Select **Create budget**.
+
+![New budget for the workspace with a daily $20 limit, Enforce selected and estimated input token counting](./images/new-budget.png)
+
+If **New budget** is missing, check your [organization role](../access-control/roles.mdx#choose-a-role). Members can view budgets. Owners, Admins and Billing users can manage them.
+
+## Read the remaining balance
+
+In this example, **This workspace** shows **30% used**. Of the $20 daily limit, $6 has been spent and $2 is reserved for requests in progress. That leaves **$12** available for new requests.
+
+![Workspace budget showing $6 spent, $2 reserved and $12 remaining, alongside a Track only budget for the Notebook API token](./images/workspace-budgets.png)
+
+The meter counts settled spend. **Reserved** shows money held against the budget while the gateway waits for the final cost. **Remaining** subtracts both amounts from the limit.
+
+The **Notebook** token has a separate $10 **Track only** budget. Its requests also count toward the workspace limit. The token can spend more than its remaining $7 as long as the request fits every enforced budget.
+
+See [Budget Scopes & Policies](./budget-scopes-and-policies.mdx) to enforce a separate limit for one app or provider. For a ChatGPT subscription, set [Subscription Limits](./subscription-limits.mdx) by percentage.
+
+:::warning[A request can be blocked before the meter reaches 100%]
+With $12 remaining, a request with an estimated maximum cost of $13 won’t fit. Reduce the output limit, choose a lower-cost model or wait for reservations to clear. **Enforce** can also block a request if the gateway can’t estimate its maximum cost.
+:::
+
+## Find what drove spending
+
+Open **Overview → Costs** in the workspace. Choose the period you want to investigate and use **Group costs by** to compare providers or models. Check **Reported** and **Estimated** alongside **Known spend**. If **Unresolved** is nonzero, some calls still lack a final cost. See [Cost Reports](./cost-reports.mdx) to trace a change to individual calls and export the results.
+
+To compare workspaces, open [Activity](../monitoring/activity.mdx#choose-a-workspace-and-period) in your organization and select **Costs**. If a request is blocked despite available workspace funds, follow **Account budgets** from the workspace’s **Budgets** page. Every matching enforced limit applies.
+
+See [Budgets & Costs Troubleshooting](./troubleshooting.mdx) for blocked requests, missing prices and statement discrepancies.

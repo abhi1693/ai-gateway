@@ -1,0 +1,49 @@
+---
+title: Monitoring & Logs
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-monitoring
+slug: /monitoring/
+description: Check workspace activity, find a request by trace ID and see which provider calls contributed to its outcome and token usage.
+---
+
+Open **Overview** in a workspace to see how much traffic it handled and how often requests completed. If you’re investigating a specific response, go straight to [Logs](#find-a-request).
+
+## Choose a view
+
+| Open | What to look for |
+| --- | --- |
+| **Overview** | Request count, completion rate, token volume and known API spend for one workspace. |
+| [**Activity**](./activity.mdx) | The same metrics across your organization. Select a workspace to narrow the report. |
+| [**Requests**](./request-logs.mdx) | In Logs, check the outcome, duration and token usage of each request. |
+| [**Provider calls**](./provider-calls.mdx) | In Logs, check the account, model and outcome of each attempt, including retries. |
+
+From **Summary** in a workspace’s **Overview**, select **View logs** to investigate the same period. If you don’t see **Logs**, check your [organization role](../access-control/roles.mdx#choose-a-role).
+
+## Find a request
+
+1. [Send a chat request](../getting-started/api-request.mdx#send-a-chat-request) using the `research` alias. Open **Logs → Requests** in the workspace that issued your API token.
+2. Open **Filters**, choose `research` under **Requested target** and select **Apply filters**.
+3. Select the request under **Requested** to open **Request details**. Check **Outcome** and use [**Timeline**](./request-traces.mdx#read-the-timeline) to see where the gateway spent time.
+
+If you saved the response headers, skip the filters. Paste the full `X-AI-Trace-ID` or `X-Request-ID` into **Trace or request ID** and select **Find**.
+
+![Logs search field for a trace or request ID and the Find button](./images/find-request.png)
+
+The trace ID opens the trace directly. A request ID filters the list. You can also [get the trace through the API](../../operations/getTrace.mdx) using the same API token that made the request.
+
+## Why one request can have two provider calls
+
+**Recovered** means a request completed after a retry. Open **Provider calls** in the request details to compare the attempts.
+
+![The first model failed schema validation and the second passed. Each call used 10 tokens.](./images/recovered-calls.png)
+
+Here, `mistral-small-latest` returned HTTP 200, but its answer didn’t match the required schema. The gateway retried with `mistral-large-latest`, which passed validation. The summary counts **one completed request**, **two provider calls** and **20 tokens** across both attempts.
+
+:::note[Compare durations on the timeline]
+Provider calls run inside gateway phases. Adding every duration in **Timeline** can count the same time twice. Use the request’s **Duration** for the total.
+:::
+
+## If you can’t find the request
+
+[Check the workspace, filters and time period](./troubleshooting.mdx#no-matching-requests). If you have the full trace ID, [look up the trace directly](./troubleshooting.mdx#the-trace-is-unavailable).

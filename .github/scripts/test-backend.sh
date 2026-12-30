@@ -17,7 +17,7 @@ if [[ -n $shard ]]; then
   export COVERAGE_FILE="$PWD/reports/.coverage-shard-$shard"
 fi
 status=0
-"${coverage[@]}" run --source=backend,scripts --omit='*/backend/tests/*,*/backend/migrations/*,*/backend/.venv/*' \
+"${coverage[@]}" run --source=backend,scripts,examples --omit='*/backend/tests/*,*/backend/migrations/*,*/backend/.venv/*' \
   -m pytest "${pytest_args[@]}" "--junitxml=$report" || status=$?
 if [[ -n $shard ]]; then
   cp "$COVERAGE_FILE" "reports/coverage-shard-$shard"

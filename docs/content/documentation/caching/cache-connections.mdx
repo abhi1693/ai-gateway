@@ -1,0 +1,48 @@
+---
+title: Cache Connections
+sidebar_position: 4
+sidebar_class_name: doc-cache-connections
+slug: /caching/cache-connections/
+description: Add an in-memory cache, set storage limits, assign aliases and check which aliases need to move before you delete a connection.
+---
+
+Use the built-in **Local** cache to get started. Add a separate connection when you want to limit how much memory a group of aliases can use or clear their saved answers together.
+
+:::info[Storage stays on one router]
+Each router keeps its own copy of cached responses in memory. Restarting a router clears its entries. All connections on that router share a memory budget, so setting a limit won’t reserve that space.
+:::
+
+## Add a cache
+
+1. As an [Owner or Admin](../access-control/roles.mdx), open **Caching → Add cache** in your workspace.
+2. Enter a unique **Cache name**, such as `Article summaries`. Set **Memory limit (MiB)** for the whole cache and **Maximum entry size (KiB)** for one saved response. Answers larger than the entry limit won’t be stored.
+3. Check **Use as the workspace default** if aliases that inherit the default should use this cache. Leave it unchecked to assign the cache to specific aliases.
+4. Select **Test cache** to check that the router can write, read and delete a test entry. Select **Connect cache** to save the connection.
+
+![Article summaries configured as the workspace default with a 24 MiB limit, a 256 KiB entry limit and a successful test](./images/add-cache.png)
+
+## Assign aliases
+
+Adding a connection leaves your reuse policy unchanged. To save answers for one alias, open **Caching → Aliases**, select **Edit** beside the alias and follow [Response Caching](./response-caching.mdx#save-answers-for-an-hour). Choose the new connection under **Cache connection** and select **Save alias**.
+
+To switch the workspace default later, select **Make default** beside the connection. Aliases set to **Inherit** follow the new default. Aliases that name a connection keep using it.
+
+## Adjust storage limits
+
+Under **Cache connections**, select **Manage** to see how much memory the cache uses and how many entries it holds. Scroll to [Cached responses](./inspect-cached-responses.mdx) to inspect individual answers. For a connection you added, select **Edit cache**, change the limits and select **Save changes**. The built-in **Local** cache has no **Edit cache** action.
+
+:::warning[Lowering limits can remove saved answers]
+The router removes entries that exceed the new entry limit first. If the cache still exceeds its memory limit, the router removes the least recently used entries until the rest fit.
+:::
+
+## Clear or delete a cache
+
+Select **Clear cache** on the connection page to remove its saved responses while keeping the connection, alias settings and chat history. To clear only responses routed through one alias, use **Clear responses** beside that alias on the **Caching** page.
+
+Before deleting a connection, check **Alias usage**. **Enabled aliases** shows which published aliases use the cache for saved answers. **Explicit references** lists aliases that name the connection in their settings, even if reuse is off.
+
+![A 32 MiB cache with one stored response and an explicit reference from the summarize alias](./images/cache-usage.png)
+
+Here, changing the default alone would leave `summarize` attached to this cache. Select each alias under **Explicit references**, change **Cache connection** to **Inherit** or another cache and save the alias.
+
+Select **Delete cache**. If this is the workspace default, confirm the replacement or connect another cache first. Deleting the connection permanently removes its saved responses. Chat history stays intact.

@@ -1,0 +1,37 @@
+---
+title: Chat History
+sidebar_position: 11
+sidebar_class_name: doc-playground-history
+slug: /playground/chat-history/
+description: Reopen a saved Playground chat, review earlier turns, rename a conversation or delete it and its attachments.
+---
+
+The Playground saves conversations automatically in your workspace. Choose **New chat** to start fresh. You can return to the previous conversation from **History**.
+
+## Reopen a chat
+
+Open **Playground → History**. On narrow screens, select the clock icon (**Chat history**). You’ll see your own conversations in the current workspace, most recently updated first. If a chat is missing, check the workspace and use **Older** to browse earlier conversations.
+
+![Chat history showing the current chat highlighted, with an update time and turn count beneath each title](./images/chat-history.png)
+
+Select a title to open the latest turn. For example, **Give me a short example.** opens at **Turn 3 of 3**. Select **Previous turn** to review the second answer or **Next turn** to return to the third.
+
+:::tip[Continue from an earlier turn]
+Sending a follow-up from turn 2 adds turn 4 and keeps turn 3 available. To check which messages the model will receive, see [Messages & Context](./messages-and-context.mdx#edit-the-conversation).
+:::
+
+## Rename a chat
+
+The Playground uses up to 80 characters from your first user message as the title. If several chats start with the same prompt, give each one a name you’ll recognize.
+
+In **History**, select the pencil beside a title. Enter a name of up to 120 characters, such as **Python examples**. Select the checkmark (**Save chat name**) or press **Enter** to save. Select **×** to cancel.
+
+![Editing the chat name to Python examples with the checkmark and cancel controls visible](./images/rename-chat.png)
+
+## Delete a chat
+
+:::warning[Deletion is permanent]
+Deleting a chat removes all its turns and attached files. Usage records remain in [Request Logs](../monitoring/request-logs.mdx).
+:::
+
+In **History**, select the trash icon beside the conversation. Check the title in the confirmation and select **Delete chat**. If you delete the open conversation, the Playground returns to a new chat.

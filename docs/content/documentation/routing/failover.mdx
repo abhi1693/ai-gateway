@@ -1,0 +1,62 @@
+---
+title: Failover
+sidebar_position: 5
+sidebar_class_name: doc-failover
+slug: /routing/failover/
+description: Set a primary model and backup targets, choose which failures trigger retries, and check whether a fallback recovered a request.
+---
+
+import styles from "./routing.module.css";
+
+Use **Failover** to send requests to a preferred target and keep one or more backups in reserve. To give every target a share of normal traffic, use [Load Balancing](./load-balancing.mdx).
+
+## Set up a backup
+
+Suppose `research` should use `mistral-a` first and switch to `mistral-b` if the first account hits a rate limit. Both accounts serve `mistral-small-latest`.
+
+1. Open **Aliases → research → Edit** or [create an alias](./model-aliases.mdx#create-an-alias).
+2. On **Routing**, set **Strategy** to **Failover**. Under **When the primary is unavailable**, choose **Try fallbacks in order**.
+3. Set **Primary** to `mistral-a` and **Fallback 1** to `mistral-b`. Select `mistral-small-latest` for both.
+4. Check that the [API token allows both targets](./model-aliases.mdx#control-access). Leave **Failover policy** on **Automatic** and choose **Save alias**.
+
+<div className={styles.editor}>
+
+![The research alias with mistral-a as primary and mistral-b as its first fallback](./images/failover-targets.png)
+
+</div>
+
+If the gateway already knows that `mistral-a` is unavailable, it can go straight to `mistral-b`. If `mistral-a` receives the request and returns a provider rate limit (`429`), trying `mistral-b` takes a second provider attempt.
+
+## Choose how backups are selected
+
+Use **Add fallback** to add another account or alias. Under **When the primary is unavailable**, choose how the gateway uses those targets.
+
+- **Try fallbacks in order** checks eligible backups from top to bottom. Use the arrows to change their priority.
+- **Distribute traffic by fallback weight** shares backup traffic using [weighted round-robin](./load-balancing.mdx#weighted-round-robin). The primary stays first.
+- **Stop unless a validation check fails** requires the primary. An outage stops the request. A failed answer check can still trigger escalation to another target.
+
+## Control retries
+
+The **Failover policy** controls what happens after a provider call fails. **Automatic** allows up to three provider attempts, including the first call. Choose **Custom** to change the limit or retry conditions. Choose **Off** to prevent retries after a failed call.
+
+<div className={styles.editor}>
+
+![Automatic failover with three provider attempts, all six failure conditions selected and timeout retries off](./images/failover-policy.png)
+
+</div>
+
+- **Maximum provider attempts** accepts 1–7. Choose **1** to make a single attempt. A higher limit only helps if another eligible target remains.
+- **Try another target on** covers rate limits, connection failures, server errors, unavailable models, recognized upstream failures and empty replies. Invalid credentials, permission errors and rejected prompts don’t trigger a retry.
+- **Keep conversations on the fallback** lets later requests in the same session keep using a successful backup while it remains eligible. Automatic enables this setting.
+
+:::warning[Timeouts can lead to two charges]
+**Retry timeouts and interrupted requests** is off by default. The first provider may still finish and bill you after the gateway switches to a backup. Once the client receives output, the gateway won’t switch models mid-stream.
+:::
+
+## Verify a failover
+
+[Send a chat request](../getting-started/api-request.mdx#send-a-chat-request) using `research`. A healthy primary should handle a new conversation.
+
+After a switch, open **Logs → Provider calls**. For a recovered rate limit, look for a `429` from `mistral-a` followed by a successful call to `mistral-b` for the same request. If the gateway skipped the primary before sending anything, only the backup call appears.
+
+Open **Aliases → research → Activity** and find **Failover**. Compare **Requests using a fallback** with **Successful failovers**. A conversation that stayed on a backup can count toward fallback use without a new failure. Check **Failure and skip reasons** to see why the gateway changed targets.

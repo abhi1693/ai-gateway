@@ -408,8 +408,8 @@ async def test_versioned_http_errors_do_not_echo_paths_or_enable_retry(storage):
         assert not calls
 
 
-async def test_documented_v1_client_round_trip(storage, monkeypatch, tmp_path):
-    """Exercise the published snippet with both HTTP clients over loopback."""
+async def test_documented_v1_client_round_trip(storage, monkeypatch):
+    """Exercise the example client with both HTTP clients over loopback."""
     import runpy
     import socket
     from pathlib import Path
@@ -417,15 +417,7 @@ async def test_documented_v1_client_round_trip(storage, monkeypatch, tmp_path):
     import uvicorn
     from openai import ConflictError
 
-    code = (
-        (Path(__file__).resolve().parents[2] / "docs/api-v1.md")
-        .read_text()
-        .split("## An example client", 1)[1]
-        .split("```python\n", 1)[1]
-        .split("```", 1)[0]
-    )
-    sample = tmp_path / "client.py"
-    sample.write_text(code)
+    sample = Path(__file__).resolve().parents[2] / "examples/classify.py"
     example = runpy.run_path(str(sample))
     await seed(storage, Policy())
     calls = []

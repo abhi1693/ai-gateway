@@ -91,6 +91,13 @@ jobs:
             --source=backend/concurrency,backend/protocols \
             -m pytest -q backend/tests/test_async_work.py
           test -s .coverage.json-worker
+      - name: Check the inference reference export with coverage
+        env:
+          COVERAGE_FILE: .coverage.docs
+          PYTHONPATH: backend
+        run: |
+          uv run --project backend --locked --no-build coverage run \
+            --source=docs/scripts docs/scripts/export_inference.py --check
       - name: Combine backend coverage
         run: |
           set -euo pipefail
@@ -126,6 +133,21 @@ jobs:
       test-command: |
         uv run --locked --no-build mypy
         uv run --locked --no-build mypy --python-version 3.12
+        PYTHONPATH=. uv run --locked --no-build python ../docs/scripts/export_inference.py --check
+
+  documentation:
+    uses: abhi1693/actions/.github/workflows/node-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
+    with:
+      enable-cache: true
+      node-version: '26.15.1'
+      working-directory: docs
+      cache-dependency-path: docs/package-lock.json
+      scripts: '{"test":"ci:coverage"}'
+      test-results-path: reports/docs.info
+      test-results-name: docs-coverage-${{ github.run_attempt }}
+      project-env: '{"DOCS_GATEWAY_URL":"http://localhost:4501"}'
+      timeout-minutes: 15
+      checks: '["test"]'
 
   frontend:
     uses: abhi1693/actions/.github/workflows/node-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
@@ -275,7 +297,7 @@ jobs:
 
   sonarqube:
     name: SonarQube
-    needs: [backend-reports, frontend, workspace, browser]
+    needs: [backend-reports, frontend, workspace, browser, documentation]
     # GitHub does not issue OIDC tokens for fork pull requests.
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
@@ -304,6 +326,11 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: backend-coverage-${{ github.run_attempt }}
+          path: reports
+      - name: Download documentation coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: docs-coverage-${{ github.run_attempt }}
           path: reports
       - name: Download frontend coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -354,7 +381,7 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
 
   validation:
-    needs: [backend, backend-reports, smoke-coverage, typing, frontend, workspace, codex, infrastructure, browser, security, sonarqube]
+    needs: [backend, backend-reports, smoke-coverage, typing, documentation, frontend, workspace, codex, infrastructure, browser, security, sonarqube]
     if: always()
     runs-on: ubuntu-24.04
     steps:

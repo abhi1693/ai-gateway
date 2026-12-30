@@ -21,6 +21,7 @@ from api import console
 from concurrency.async_work import TLS, complete, file_io
 from config.settings import EncryptionSettings, Profile, RuntimeSettings, Settings
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from inference import completions
 from inference.pool import Account, Pool
@@ -37,6 +38,7 @@ from catalog import WORKERS, worker_url
 if TYPE_CHECKING:
     from model_registry.resolve import Binding
     from observability.telemetry import Observer
+    from starlette.types import ASGIApp, Receive, Scope, Send
 
 SUBSCRIPTIONS_DIR = ".subscriptions"
 
@@ -514,6 +516,26 @@ class Workers:
         await asyncio.gather(*self.watchers, return_exceptions=True)
 
 
+def inference_app(router: "ASGIApp", runtime: RuntimeSettings) -> "ASGIApp":
+    if not runtime.docs_origin:
+        return router
+    cors = CORSMiddleware(
+        router,
+        allow_origins=[runtime.docs_origin, *runtime.docs_additional_origins],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    )
+
+    async def dispatch(scope: "Scope", receive: "Receive", send: "Send") -> None:
+        # The fallback mount also handles WebSockets and unknown URLs.
+        if scope["type"] == "http" and scope["path"].startswith("/v1/"):
+            await cors(scope, receive, send)
+        else:
+            await router(scope, receive, send)
+
+    return dispatch
+
+
 async def run(stack: contextlib.AsyncExitStack) -> None:
     from api.subscriptions import Subscriptions
     from api.workspace import workspace_app
@@ -563,7 +585,7 @@ async def run(stack: contextlib.AsyncExitStack) -> None:
         api = workspace_app(
             engine, pools=workers.pools, subscriptions=subscriptions, router=router
         )
-        api.mount("/", router)
+        api.mount("/", inference_app(router, runtime))
         console.log.info("AI Gateway listening on port 4501")
         servers = [
             listener(api, 4501),

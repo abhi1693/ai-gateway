@@ -1,0 +1,100 @@
+---
+title: TypeSafe
+slug: /providers/typesafe/
+sidebar_position: 11
+sidebar_class_name: doc-providers-typesafe
+description: Connect a TypeSafe account, use Jev for structured decisions or Intent routing, and manage API keys, concurrency and recovery.
+---
+
+import DisconnectWarning from "./_disconnect.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Use TypeSafe’s Jev models to answer structured questions or classify a task before the gateway chooses a chat model.
+
+:::tip[Where to find Jev]
+
+Jev appears under **Models → Workspace models** and in the **Decision model** picker for Intent aliases. It doesn’t appear in the Playground’s chat model picker.
+
+:::
+
+## Add an account
+
+1. Get an API key from the [TypeSafe console](https://console.typesafe.ai/keys).
+2. As a workspace owner or admin, open **Provider accounts → TypeSafe → Add account**. Enter a unique **Account name**, such as `typesafe`.
+3. Paste the key into **API key**. The gateway sets **API base URL** to `https://api.typesafe.ai/v1`.
+4. Select **Test connection**. Look for **Connected** and a model count. This lists models without saving the key or sending a decision request.
+5. Select **Connect TypeSafe**. Check **Supported models** on the saved account.
+
+![TypeSafe account with Test connection reporting two available models](./images/typesafe-connect.png)
+
+## Ask Jev a question
+
+Use a gateway token with direct access to the TypeSafe account and model. Call `GET /v1/models?purpose=decision` and copy a complete model ID. For an account named `typesafe` that lists `jev-latest`, send this JSON body to `POST /v1/systemone` with your gateway token as the bearer token.
+
+```json
+{
+  "model": "typesafe/jev-latest",
+  "state": "Duplicate charge",
+  "questions": {
+    "billing": {
+      "type": "noul",
+      "instructions": "Is this about billing?"
+    }
+  }
+}
+```
+
+The `state` supplies the information to evaluate. The question name, `billing`, identifies its answer. Read `answers.billing.noul` for the probability of “yes” from 0 to 1. The response also reports which model ran and how many tokens it used.
+
+The gateway supports three [TypeSafe question types](https://docs.typesafe.ai/primitives). Use `noul` for a yes-or-no judgment, `choice` to select one option, or `score` to rate against a rubric. Each request requires a model and at least one question. Streaming is unavailable.
+
+## Route chat requests with Jev
+
+Connect a chat provider first. Jev classifies the task, and a model from the chat provider writes the reply.
+
+1. Open **Aliases → Add alias**. In **Routing**, enter an **Alias name** and set **Strategy** to **Intent**.
+2. Under **Target 1**, choose the chat account and model. Use **Add target** to give the gateway more models to choose from.
+3. Under **Task classification**, choose your TypeSafe account as **Decision provider account** and select a Jev **Decision model**.
+4. Select **Save alias**. Grant the caller’s gateway token access to the decision account and model, at least one answer account and model, and the alias if the token restricts aliases.
+
+![Task classification with the typesafe account and jev-latest selected as the decision model](./images/typesafe-intent.png)
+
+:::info[What TypeSafe receives]
+
+By default, Jev receives the latest user message with classification instructions. Supply a top-level `routing_task` in the chat request to send a task description in place of that message. The answer model still receives the original conversation. Both calls count toward the caller’s budget.
+
+:::
+
+Under **Task classification**, you can also adjust these settings.
+
+- **Preferred model for tied routine tasks** breaks a tie between equally ranked models for routine work. Leave **Use standard tie order** selected to keep the default.
+- **Cache decisions (seconds)** reuses the classification for matching requests. Set it to 0 to disable caching or choose up to 86,400 seconds. This setting doesn’t cache chat replies.
+- **Require a task ID or routing task** keeps user messages out of classification. Requests without either field fail with `routing_task_required`.
+
+## Edit an account
+
+Open the saved account and select **Edit**. Select **Save changes** after updating the settings.
+
+- **API key** — Leave it blank to keep the saved key. To rotate it, paste a replacement, select **Test connection** and save. Verify the new key before revoking the previous one in TypeSafe.
+- **Account name** — Renaming updates alias references and token grants. Update applications that use the old account name in a direct model ID.
+- **Concurrent requests** — Set the maximum number of simultaneous calls from 1 to 256. The default is 8. Lowering the limit to 4 lets up to four decisions run at once on this connection.
+
+![Edit TypeSafe with the API key blank to keep the saved key and a limit of four concurrent requests](./images/typesafe-edit.png)
+
+TypeSafe accounts have no **Default permissions** panel for chat features. Control access through the gateway token’s **Provider accounts** and **Models** permissions.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Troubleshooting
+
+- **No chat provider accounts** — Add a chat provider before creating an Intent alias. You can still call Jev directly through `POST /v1/systemone`.
+- **No enabled models** — Check **Supported models**, then verify that the Jev model is enabled under **Models → Workspace models**.
+- **A direct decision request fails** — Check the model ID against `GET /v1/models?purpose=decision` using the same token. A token limited to selected aliases can use Jev through an authorized Intent alias but can’t call Jev directly.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+For each Intent alias that uses this account, change **Decision provider account** and **Decision model** or choose another routing strategy. Save the alias, then select **Disconnect** on the TypeSafe account and confirm. Revoke the key separately in TypeSafe if you no longer need it.

@@ -1,0 +1,125 @@
+---
+title: xAI (Grok)
+slug: /providers/xai/
+sidebar_position: 12
+sidebar_class_name: doc-providers-xai
+description: Connect xAI with an API key or a Grok subscription, renew device access, choose models and manage account settings.
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Choose **API key** for requests billed to your xAI team. Choose **OAuth** to sign in with an eligible Grok subscription. You can connect both under different account names.
+
+## Add an account
+
+1. As a workspace owner or admin, open **Provider accounts → xAI (Grok) → Add account**.
+2. Choose a sign-in method and enter a unique **Account name**, such as `xai` for an API key or `grok` for a subscription.
+
+<Tabs groupId="xai-auth">
+<TabItem value="key" label="API key">
+
+Create an API key for the team you want to use in the [xAI console](https://console.x.ai/team/default/api-keys). Paste it into **API key**. The gateway sets **API base URL** to `https://api.x.ai/v1`.
+
+Select **Test connection**. Look for **Connected** and a model count. This lists models without saving the key or sending a prompt. Select **Connect xAI (Grok)** to save.
+
+![xAI API key form with Test connection reporting two models](./images/xai-connect.png)
+
+</TabItem>
+<TabItem value="grok" label="Grok (OAuth)">
+
+:::info[Grok Build approval]
+
+The approval page may identify the connection as **Grok Build**. Personal tokens in this workspace can use the connected account. Check who has access before approving.
+
+:::
+
+1. Select **Continue with Grok**. Keep the gateway page open.
+2. Select **Open xAI**. In the new tab, sign in to the Grok account you want to connect and enter the one-time code.
+3. Approve the request and return to the gateway. Wait for **Provider connected**.
+
+:::danger[Keep the code private]
+
+Enter the code only on xAI’s sign-in page. Never share it. The screenshot shows a sample code.
+
+:::
+
+![Grok device code and Open xAI button while the gateway waits for authorization](./images/xai-device.png)
+
+</TabItem>
+</Tabs>
+
+## Choose a model
+
+Check **Supported models** on the saved account. [Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows the account and a chat model. Select the intended account and send a short message. This can use API credits or subscription quota.
+
+To [send an API request](../documentation/getting-started/api-request.mdx), authenticate with your gateway token. Use a workspace alias or copy the complete model ID from `GET /v1/models`. If both accounts list `grok-4.7`, use `xai/grok-4.7` for the API key or `grok/grok-4.7` for the subscription named `grok`.
+
+:::tip[Different models on each account]
+
+The subscription connects through the Grok proxy. The gateway lists models the proxy advertises for chat, language or Responses. Check each account’s model list before switching a client between them.
+
+:::
+
+For audio with an API key, use the gateway’s model list for the task.
+
+- **Transcribe audio** — Choose a model from `GET /v1/models?purpose=transcription` and send a recording to `POST /v1/audio/transcriptions`.
+- **Generate speech** — Choose a model from `GET /v1/models?purpose=speech` and send text to `POST /v1/audio/speech`. If `grok-tts` is available, try `eve` for the `voice` setting.
+
+## Edit an account
+
+Open the saved account and select **Edit**. To rename it, change **Account name** and select **Save changes**. The gateway updates aliases and project references. Update clients that use the old name in a direct model ID or the `X-AI-Provider` header.
+
+<Tabs groupId="xai-auth">
+<TabItem value="key" label="API key">
+
+- **API key** — Leave it blank to keep the saved key. To rotate it, paste the replacement, select **Test connection**, then **Save changes**. Verify the account before revoking the previous key in xAI.
+- **Concurrent requests** — Set a limit from 1 to 256. The default is 8. With a limit of 4, four active streams occupy all slots until one ends. Raising the limit won’t increase your xAI quota.
+
+![Edit xAI with the API key blank to keep the saved key and four concurrent requests](./images/xai-edit.png)
+
+</TabItem>
+<TabItem value="grok" label="Grok (OAuth)">
+
+Select **Save changes** to update permissions or recovery settings without signing in again. To renew access, select **Continue with Grok** and repeat the device approval. After approval, reopen **Edit** and select **Test connection** to verify model access.
+
+:::tip[Save a new name first]
+
+If you change **Account name**, save it and reopen **Edit** before selecting **Continue with Grok**.
+
+:::
+
+![Edit a Grok subscription with Continue with Grok available to renew access](./images/xai-reauthorize.png)
+
+</TabItem>
+</Tabs>
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request machine-readable JSON.
+- **Web search** permits search requests when a compatible service is available. Queries may go to external services.
+- **Streaming** lets clients read parts of the reply as the model generates them.
+- **Reasoning effort** lets clients choose a supported effort level on a reasoning model.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** control generation and editing. A model that can read images in chat may only return text.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Troubleshooting
+
+- **Provider returned HTTP 401 or 403** — Check that the API key is active and can list models. For OAuth, confirm the Grok account is eligible and renew access with **Continue with Grok**.
+- **Waiting for authorization** — Complete approval in the xAI tab. If polling paused, select **Check again**. If the code expired, select **Continue with Grok** to start again.
+- **A chat request fails on a Responses model** — The gateway translates Chat Completions requests for these models. Remove `stop`, `seed`, `frequency_penalty` and `presence_penalty` if your client sends them.
+- **HTTP 426** — The Grok proxy requires a newer client version. Ask the gateway operator to check the metadata worker and any `GROK_CLIENT_VERSION` override before retrying.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. For an API key connection, revoke the key separately in the xAI console if you no longer need it.

@@ -1,0 +1,55 @@
+---
+title: Access Troubleshooting
+sidebar_position: 5
+sidebar_class_name: doc-access-troubleshooting
+slug: /access-control/troubleshooting/
+description: Recover an unavailable invitation, find missing dashboard controls and diagnose rejected API tokens or missing chat models.
+---
+
+For a dashboard problem, check the organization and the account you signed in with. For a failed API request, [check the app’s token](#check-the-apps-token) on the same gateway the app uses.
+
+## This invitation is unavailable
+
+![Organization invitation showing the unavailable invitation message and Sign out button](./images/invitation-unavailable.png)
+
+1. Check the organization switcher. If you already joined, select the organization there. The invitation only works once.
+2. If you signed in with a different email, select **Sign out**. Reopen the original link and sign in with the verified address the invitation was created for.
+3. If the link still fails, ask the inviter to check **Members → Pending invitations**. Invitations expire after seven days. Changing the inviter’s role also withdraws their pending invitations.
+
+If the invitation expired or was withdrawn, ask for a [new invitation](./roles.mdx#invite-a-teammate). After joining, open **Members** to confirm the organization and your role.
+
+## A dashboard action is missing
+
+Open **Members** and check the role shown beside the organization name. You can have different roles in different organizations.
+
+- **Add token** or **Invite people** is missing. Only an Owner or Admin can create workspace API tokens or invite teammates.
+- **Owner** and **Admin** are missing from the role picker. An Admin can assign Member or Billing. Ask an Owner to grant a higher level of access.
+- **Playground** and **Logs** are missing. The Billing role excludes both. If you need them, ask an Owner or Admin to review your [role](./roles.mdx#choose-a-role).
+
+## Check the app’s token
+
+Select the app’s gateway in the top bar. Open [List models](../../operations/listModels.mdx), select **Try it**, enter the workspace API token and select **Send request**. This checks access without generating a reply.
+
+:::tip[Check the saved token]
+**Try it** can remember a token for the selected server in this tab. If you recently switched workspaces or rotated a secret, select **Clear token** and paste the current secret before retrying.
+:::
+
+### 401 · Invalid API key
+
+For `invalid_api_key`, confirm you used the gateway token. The provider key belongs in the gateway’s provider settings.
+
+Open **API tokens** in the workspace that issued the token. If it’s **Paused**, [resume it](./manage-tokens.mdx#edit-or-pause-access) when access should be restored. If it expired or was revoked, [create a replacement](./manage-tokens.mdx#create-a-token). After rotation, update the app with the new secret.
+
+Retry **List models**. HTTP 200 means the gateway accepted the token, even if the list is empty.
+
+### 200 · The chat model is missing
+
+Check **Alias access**, **Provider accounts** and **Models** on the token details page. A token restricted to `research` can list that alias without listing the model behind it. Use the exact `id` from the response as the app’s `model`.
+
+If the alias itself is missing, check that it’s **Published** and [allowed by the token](./overview.mdx#choose-what-the-app-can-call). Then [validate the route](../routing/troubleshooting.mdx#validate-the-route).
+
+### The model is listed but chat fails
+
+- **403** with `alias_required` means the request must use one of the token’s selected aliases. Check the model name your app actually sends.
+- **429** can mean a rate limit, pending usage or an exhausted budget. [Check the error code](./rate-limits.mdx#resolve-an-http-429) before retrying.
+- **503** with `no_eligible_model` means no target qualified for this request. [Check the alias targets and model requirements](../routing/troubleshooting.mdx#no-eligible-model).

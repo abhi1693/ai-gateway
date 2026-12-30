@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Wardn AI</title>
+  <rect width="128" height="128" rx="28" fill="#bce7fd"/>
+  <g transform="translate(14 14)" fill="#101821">
+    <path fill-rule="evenodd" d="M4 55Q9 42 22 35Q23 14 57 3L55 17Q70 19 76 33L98 42Q98 56 81 58H65Q48 61 67 80L58 77L61 93L49 86L47 97Q21 89 16 65L5 72L12 53Z M32 37Q28 25 50 12Q44 32 32 37Z M58 30L69 31L71 35Q62 36 58 30Z"/>
+  </g>
+</svg>

@@ -1,0 +1,45 @@
+---
+title: Dictation
+sidebar_position: 10
+sidebar_class_name: doc-playground-dictation
+slug: /playground/dictation/
+description: Speak a prompt in the Playground, choose a transcription model and review the text before sending it to your chat model.
+---
+
+Use the microphone to add spoken words to your draft. You can start with an empty message or dictate the rest of a sentence you’ve already typed.
+
+## Dictate a prompt
+
+1. Open **Playground**, choose an **API token** and select the **Target** that should answer your message.
+2. Type **Please summarize** in the message box. Select the microphone (**Dictate prompt**) and allow microphone access if prompted.
+3. Wait for **Recording** and the timer, then say “how rainbows form in two sentences.”
+
+![Playground recording with a timer, the transcription model and the draft Please summarize](./images/dictation-recording.png)
+
+Select the square (**Stop and transcribe**) to send the audio for transcription. The text appears at the end of your draft. Review it, make any edits and select **Send message** when you’re ready.
+
+![The completed prompt Please summarize how rainbows form in two sentences in the editable message box](./images/dictation-draft.png)
+
+To keep your original draft, select **×** (**Cancel dictation**) while recording or transcribing.
+
+## Choose a transcription model
+
+Open **Target** and choose an entry marked **· Dictation**. This changes which model transcribes your audio. Your chat target stays selected to answer the finished prompt.
+
+Select **Use automatic selection** to clear your choice. The Playground first checks whether your chat target can transcribe. If it can’t, the Playground tries a transcription alias, then a model on the same provider account, then the first available transcription target.
+
+## If a file picker opens
+
+When the browser can’t record directly, **Dictate prompt** opens an audio picker. Choose a nonempty clip up to **5 MiB**, check the filename and select **Transcribe**. To send audio as part of the message instead, see [Files & Attachments](./files-and-attachments.mdx#choose-a-supported-file).
+
+![Audio picker showing voice.wav, the HTTP warning and the Transcribe button above the draft](./images/dictation-upload.png)
+
+:::warning[Private recordings]
+HTTP sends audio unencrypted. Use HTTPS before selecting **Transcribe** for a private clip.
+:::
+
+## Troubleshoot dictation
+
+- **Microphone access was denied** — Allow microphone access in both the browser’s site settings and your system privacy settings, then try again.
+- **Selected dictation model unavailable** — Choose another **· Dictation** entry or select **Use automatic selection**. If no transcription targets appear, check the token and provider scope.
+- **No speech detected** — Check your input device and wait for the timer before speaking. Your draft stays intact.

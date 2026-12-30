@@ -1,0 +1,127 @@
+---
+title: OpenAI
+slug: /providers/openai/
+sidebar_position: 8
+sidebar_class_name: doc-providers-openai
+description: Connect an OpenAI API key or ChatGPT subscription, renew access, control hosted video and manage account limits in AI Gateway.
+---
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Choose **API key** to bill requests to your OpenAI API project. Choose **OAuth** to use a ChatGPT subscription through Codex. You can keep both connections in one workspace under different names.
+
+## Add an account
+
+1. As a workspace owner or admin, open **Provider accounts → OpenAI → Add account**.
+2. Choose the sign-in method and enter a unique **Account name**, such as `openai` for an API key or `personal` for a subscription.
+
+<Tabs groupId="openai-auth">
+<TabItem value="key" label="API key">
+
+Create a key in the intended project on the [OpenAI Platform](https://platform.openai.com/api-keys). Paste it into **API key**. The gateway sets **API base URL** to `https://api.openai.com/v1`.
+
+:::info[Hosted video is on by default]
+
+Clear **Enable OpenAI-hosted video** if you don’t want this account to run animations in a hosted container. Video requests can incur charges for both model tokens and container use.
+
+:::
+
+Select **Test connection**. Look for **Connected** and a model count. This lists models without saving the key or sending a prompt. Select **Connect OpenAI** to save.
+
+![OpenAI API key form with hosted video enabled and Test connection reporting two models](./images/openai-connect.png)
+
+</TabItem>
+<TabItem value="chatgpt" label="ChatGPT (OAuth)">
+
+:::info[Who can use this subscription?]
+
+Personal tokens in this workspace can use the connected account. Check who has access before you continue. For hosted or commercial deployments, review [OpenAI’s app-server authentication guidance](https://developers.openai.com/codex/app-server/) first.
+
+:::
+
+1. Select **Continue with ChatGPT**. Keep the gateway page open in the same browser session.
+2. Select **Open OpenAI**. In the new tab, sign in to the ChatGPT account you want to connect and enter the one-time code.
+3. Approve the request and return to the gateway. Wait for **Provider connected**.
+
+:::danger[Keep the code private]
+
+Enter the code only on OpenAI’s sign-in page. It expires after 15 minutes. The screenshot shows a sample code.
+
+:::
+
+![ChatGPT device code and Open OpenAI button while the gateway waits for authorization](./images/openai-device.png)
+
+</TabItem>
+</Tabs>
+
+## Verify model access
+
+Check **Supported models** on the saved account. [Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows the account and model. Select the intended connection and send a short message. This uses API credit or subscription quota.
+
+To [send an API request](../documentation/getting-started/api-request.mdx), use a workspace alias or copy the complete model ID from `GET /v1/models`. For example, if the API account named `openai` lists `gpt-4.1`, its direct target is `openai/gpt-4.1`. Authenticate with your gateway token.
+
+## Edit an account
+
+Open the saved account and select **Edit**. To rename it, change **Account name** and select **Save changes**. The gateway updates aliases and project references. Update clients that use the old name in a direct model ID or the `X-AI-Provider` header.
+
+<Tabs groupId="openai-auth">
+<TabItem value="key" label="API key">
+
+- **API key** — Leave it blank to keep the saved key. To rotate it, paste the replacement, select **Test connection**, then **Save changes**. Verify the account before revoking the previous key in OpenAI.
+- **Concurrent requests** — Set a limit from 1 to 256. The default is 8. With a limit of 4, four active streams occupy all slots until one ends. Raising the limit won’t increase your OpenAI quota.
+- **Enable OpenAI-hosted video** — Turn this on to use **Video (.mp4)** with a supported model. Save changes and reopen the Playground to see available targets. ChatGPT subscriptions don’t offer hosted video through the gateway.
+
+![Edit OpenAI with the API key blank to keep the saved key and four concurrent requests](./images/openai-edit.png)
+
+</TabItem>
+<TabItem value="chatgpt" label="ChatGPT (OAuth)">
+
+Select **Save changes** to update permissions or recovery settings without signing in again. To renew access, select **Continue with ChatGPT** and repeat the device approval. The current login stays active until the new one succeeds.
+
+:::tip[Save a new name first]
+
+If you change **Account name**, save it and reopen **Edit** before selecting **Continue with ChatGPT**.
+
+:::
+
+![Edit a ChatGPT subscription with Continue with ChatGPT available to renew access](./images/openai-reauthorize.png)
+
+</TabItem>
+</Tabs>
+
+## Account limits
+
+Open the account to compare **Workspace usage** with **Account limits**. API accounts show the most recent rate limits OpenAI reported with a request. ChatGPT subscriptions show account-wide remaining percentages and reset times when available.
+
+To reserve some subscription capacity, open **Budgets → New budget**, set **Applies to** to **Subscription** and choose the account. Set a percentage for each usage window. **Track only** displays usage. **Enforce** stops new turns on that account when usage reaches the threshold.
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request machine-readable JSON.
+- **Web search** permits search requests when a compatible service is available. Queries may go to external services.
+- **Streaming** lets clients read parts of the reply as the model generates them.
+- **Reasoning effort** lets clients choose a supported effort level on a reasoning model.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** control generation and editing. A model that can read images in chat may only return text.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Troubleshooting
+
+- **Provider returned HTTP 401 or 403** — Check that the key is active in the intended project and can list models. Select **Test connection** again.
+- **Device sign-in is unavailable** — Check [device code permissions](https://developers.openai.com/codex/auth/) in ChatGPT security settings. For a managed workspace, ask its admin to enable device sign-in.
+- **Waiting for authorization** — Complete approval in the OpenAI tab. If polling paused, select **Check again**. If the code expired, select **Continue with ChatGPT** for a fresh code.
+- **A model is missing** — Check the account’s **Supported models** and the gateway token’s **Provider accounts** and **Models** permissions. API keys and subscriptions can offer different models.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Remove any project pins that use the subscription. Select **Disconnect** and confirm. Disconnecting ChatGPT stops active requests and removes the saved login. For an API account, revoke the key separately in OpenAI if you no longer need it.

@@ -6,7 +6,7 @@ description: Review AI Gateway metrics, traces, operational alerts, and reliabil
 # Maintain useful observability and reliability
 
 Use for metrics, logs, traces, dashboards, alert rules, or SLO proposals. Inspect `backend/observability/`,
-`docs/monitoring.md`, and `deploy/monitoring/` before adding instrumentation. Reuse the existing request and
+`deploy/monitoring/RUNBOOK.md`, and `deploy/monitoring/` before adding instrumentation. Reuse the existing request and
 trace IDs, metric names, and sanitization rules. Keep prompts, responses, credentials, token secrets, and raw
 provider errors out of logs, metrics, traces, and review artifacts. Metric label values must stay bounded; never
 label a series with a user, workspace, token, prompt, request, or trace ID.

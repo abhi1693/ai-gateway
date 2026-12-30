@@ -1,0 +1,41 @@
+---
+title: Provider Calls
+sidebar_position: 4
+sidebar_class_name: doc-provider-calls
+slug: /monitoring/provider-calls/
+description: Compare the models, outcomes, timings and token usage of individual provider calls behind a request.
+---
+
+Open **Logs → Provider calls** to see which accounts and models handled a request. Each row represents one call the gateway sent to a provider.
+
+## Compare calls for one request
+
+1. In [Request Logs](./request-logs.mdx#find-requests-that-needed-a-retry), filter for a **Recovered** request and switch to **Provider calls**.
+2. Find the rows with the same **Trace** ID. **Requested** shows what the app asked for. **Provider account** and **Model** show where each call went.
+3. Select the short **Trace** ID on either row. In **Request details**, scroll to **Provider calls** and expand **Call details** for the failed attempt.
+
+:::tip[Filters match requests]
+If you filter by `mistral-small-latest`, you’ll also see calls to other models on each matching request. The count at the bottom shows how many requests matched. One request can fill several rows.
+:::
+
+## Why HTTP 200 can appear beside Failed
+
+In this example, the provider returned an answer, but the gateway found a **Schema mismatch**. The HTTP status describes the provider’s response. **Outcome** tells you whether the gateway could use it.
+
+![Failed answer from mistral-small-latest with HTTP 200, a schema mismatch, the research alias path and 10 tokens](./images/call-details.png)
+
+The gateway retried with `mistral-large-latest`. That call **Succeeded**, so the request appears as **Recovered** in **Requests**. Both calls used 10 tokens, bringing the [request total](./activity.mdx#why-a-model-can-show-zero-requests) to 20.
+
+## Read the call details
+
+- **Alias path** shows the route through [nested aliases](../routing/nested-aliases.mdx#trace-a-request). Compare **Target** and **Reported model** when you need to check what the provider returned.
+- **First token** measures the wait from dispatch to the first token. **Duration** covers the individual call. For the full request, including retries, check **Duration** in **Requests**.
+- **Input tokens** and **Output tokens** show the usage reported for this call. In the example, 7 input and 3 output tokens make 10 total. The 2 reasoning tokens are part of the output.
+- **Cached input** counts input tokens the provider reported reusing. [Check prompt cache reads](../caching/provider-prompt-caching.mdx#verify-a-cache-read) across calls in the workspace.
+- **Known spend** shows the available cost estimate. A dash means the estimate is unavailable. **Unknown** timing or usage means the gateway has no measurement for that field.
+
+## Why the call count differs from the request count
+
+Check the role beneath **Model**. An **Answer** call generates a reply. A **Classifier** can choose a task for [intent routing](../routing/intent-routing.mdx), and an **Evaluator** can assess an answer. These extra calls can appear even when the gateway never retried.
+
+A [cached response](../caching/overview.mdx) can have no new provider call. If the list is empty, switch back to **Requests** and look for **Cached response** under **Requested**. An attempt marked **Skipped** in request details also has no row in **Provider calls**.

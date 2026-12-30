@@ -1,0 +1,43 @@
+---
+title: Video Generation
+sidebar_position: 8
+sidebar_class_name: doc-playground-video
+slug: /playground/video-generation/
+description: Create a short MP4 from a prompt, choose a supported aspect ratio and duration, then preview and download the clip in the Playground.
+---
+
+Choose **Video (.mp4)** in the Playground to turn a prompt into a downloadable clip. If you want a script or storyboard instead, choose **Text only**.
+
+## Create a clip
+
+1. Open **Playground → New chat** and select an API token. If you’re using the Responses API, switch to **Chat Completions** in [Generation Settings](./generation-settings.mdx#try-a-short-reply).
+2. Set **Output format** to **Video (.mp4)** and choose a video model or alias under **Target**.
+3. Under **Create video**, choose **Video aspect ratio** first, then **Video duration**. For a short landscape clip, try **16:9** and **4 seconds** if available.
+
+![Create video settings showing a 16:9 aspect ratio and a four-second duration](./images/video-settings.png)
+
+Changing the aspect ratio can reset the duration to **Automatic** if the new ratio doesn’t support your previous choice. Check both fields before sending.
+
+Enter **Animate a golden sun rising over layers of blue hills.** Then select **Send message**. Your provider may charge for this request.
+
+:::warning[Keep the page open until the MP4 is ready]
+The maximum output file size is **12 MiB**. If the clip exceeds that limit, choose a shorter duration and try again.
+:::
+
+## Preview and download
+
+Play the clip in the conversation, then select **Download MP4** to save it. You can reopen the completed conversation from **History** to download it again.
+
+![A four-second sunrise clip in the Playground player with Add captions and Download MP4 controls](./images/video-result.png)
+
+If the clip has no transcript, use **Add captions (.vtt)** to load a WebVTT file from your device. The captions stay local and the MP4 download stays unchanged.
+
+## If you can’t send a video request
+
+- **Send is disabled under Automatic.** When the Playground suggests a video, select **Use Video (.mp4)** to confirm. If it asks you to choose another target, switch to a model that supports video.
+- **No video targets appear.** Check the token’s access to the provider account and model. Review the account settings below, save any changes and reopen the Playground.
+- **A duration is missing.** Choose another aspect ratio or leave the ratio on **Automatic** to see all durations offered by the target.
+
+For [OpenRouter](../../providers/openrouter.mdx#text-to-video-models), check **Enable text-to-video models**. These models require a gateway token without a token usage budget because they don’t report token counts.
+
+For [OpenAI](../../providers/openai.mdx#edit-an-account), check **Enable OpenAI-hosted video** on an API key account. Hosted video runs in a container without web access and incurs both model and container charges. ChatGPT subscription accounts don’t offer this option.

@@ -1,0 +1,62 @@
+---
+title: Nested Aliases
+sidebar_position: 9
+sidebar_class_name: doc-nested-aliases
+slug: /routing/nested-aliases/
+description: Share a model pool across workspace aliases, check how limits combine and trace the path a request took through the gateway.
+---
+
+import styles from "./routing.module.css";
+
+Use one alias as a target of another to share a set of models across apps. You can then change the pool in one place while each app keeps its own model ID.
+
+Suppose two apps call `research` and `summaries`. These are the **parent aliases**. Both send requests to the same **child alias**, `mistral-pool`, which takes turns between two models.
+
+## Create the shared pool
+
+1. Open **Aliases → Add alias** and enter `mistral-pool`.
+2. Set **Access** to **Internal** so only other aliases can call the pool. Choose [Round-robin](./load-balancing.mdx#round-robin) for **Strategy**.
+3. Select the `mistral` account for both targets. Choose `mistral-small-latest` for **Target 1** and `mistral-large-latest` for **Target 2**.
+4. Choose **Save alias**.
+
+## Connect the parent aliases
+
+Open **Aliases → research → Edit** or [create the alias](./model-aliases.mdx#create-an-alias).
+
+1. Choose **Published** access and **Direct** routing.
+2. Under **Account or alias**, select `mistral-pool`. Leave **Model filter** set to **Use alias selection** so the pool chooses the model.
+3. Choose **Save alias**. Repeat these steps for `summaries`.
+
+<div className={styles.editor}>
+
+![The published research alias pointing to mistral-pool with Use alias selection enabled](./images/nested-target.png)
+
+</div>
+
+The two parents share the pool’s rotation. If `research` takes the first turn, a request to `summaries` can take the second. To restrict one parent to a specific model, set its [model filter](./direct-routing.mdx#route-to-another-alias).
+
+:::warning[Check who uses the pool before editing]
+Open **Aliases → mistral-pool → Overview** and check **Used by**. Saving a change to the pool affects every parent that uses it. Restoring a parent’s earlier version still uses the current pool settings.
+:::
+
+<div className={styles.editor}>
+
+![The round-robin pool showing research and summaries under Used by](./images/shared-alias.png)
+
+</div>
+
+## How permissions and limits combine
+
+The [API token](./model-aliases.mdx#control-access) needs access to the published alias and the provider accounts and models it can use. An internal pool doesn’t grant access to a restricted model.
+
+The stricter limit applies along the selected path. For example, if `research` allows 1,000 output tokens and `mistral-pool` allows 600, requests through both are limited to 600. If either alias disables streaming, that path can’t stream.
+
+## Trace a request
+
+[Send a chat request](../getting-started/api-request.mdx#send-a-chat-request) using `research`. Open the request in **Logs**. Under **Provider calls**, expand **Call details** for the answer and check **Alias path**. You should see `research → mistral-pool`.
+
+## If an alias is missing from the picker
+
+- Keep **Intent** routing, evaluation models, task rules and **Controlled rollout** on the alias the client calls. An alias with any of these settings can’t be a child.
+- Check for a loop. If `research` points to `mistral-pool`, the pool can’t point back to `research`, even through another alias.
+- Keep each path to four aliases or fewer, including the one the client calls. An alias can expand to at most 512 targets.

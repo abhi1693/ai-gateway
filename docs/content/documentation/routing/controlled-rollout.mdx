@@ -1,0 +1,64 @@
+---
+title: Controlled Rollout
+sidebar_position: 8
+sidebar_class_name: doc-controlled-rollout
+slug: /routing/controlled-rollout/
+description: Send a share of requests to a candidate model, compare it with the control and pause or promote the candidate without changing the model ID.
+---
+
+import styles from "./routing.module.css";
+
+Use **Controlled rollout** to try a new model on a small share of live traffic while your app keeps calling the same alias.
+
+The **control** is the model you use today. The **candidate** is the model you’re testing. The gateway assigns each request to one path. It doesn’t send a copy to both models for comparison.
+
+## Start with 10% of traffic
+
+1. Open **Aliases → research → Edit** or [create an alias](./model-aliases.mdx#create-an-alias).
+2. On **Routing**, set **Strategy** to **Controlled rollout** and enter `10` under **Candidate traffic (%)**.
+3. For **Control**, select the current account and model. For **Candidate**, select the model you want to try. Keep both targets enabled.
+4. Check that the [API token allows both targets](./model-aliases.mdx#control-access), then choose **Save alias**.
+
+<div className={styles.editor}>
+
+![The research alias sending 10% of traffic to Mistral Large with Mistral Small as the control](./images/controlled-rollout.png)
+
+</div>
+
+:::info[Why repeated prompts can give the same result]
+The gateway uses the API token, alias, task and message history to assign chat requests consistently. With the same settings, repeating an identical request keeps its assignment. A 10% rollout won’t necessarily send every tenth request to the candidate.
+:::
+
+## What happens if a target fails?
+
+The candidate can fall back to the control. The control never uses the candidate as its backup. Use **Add target** to give both paths additional [fallbacks](./failover.mdx#control-retries).
+
+| Assigned path | Order of eligible targets |
+| --- | --- |
+| **Control** | Control, then shared fallbacks |
+| **Candidate** | Candidate, then control, then shared fallbacks |
+| **Held** | Control, then shared fallbacks |
+
+For example, if the candidate returns a retryable error and the control answers, the request still counts toward the candidate’s rollout results.
+
+## Compare results
+
+[Send a chat request](../getting-started/api-request.mdx#send-a-chat-request) using `research`. Try different prompts, then open **Aliases → research → Activity → Rollout results**.
+
+- **Completed** shows how many requests finished successfully on each assigned path.
+- **Accepted** shows how many rated answers your application accepted. [Record feedback](../../operations/recordFeedback.mdx) using the response’s trace ID.
+- **Latency p95**, **Tokens / accepted** and **Retries** help you compare response times, token use and recovery attempts.
+
+To see which model actually answered, check **Final model** below the rollout results or open the request in **Logs**.
+
+## Why traffic is held
+
+The gateway checks the latest 20 qualifying results per path for the same token, alias and policy. Failed requests and retries count against the path. Completed requests without retries need application feedback to count. Cached replies and evaluation runs don’t count.
+
+If the candidate’s acceptance rate falls far enough that its 95% confidence interval lies entirely below the control’s, the gateway sends candidate traffic to the control. These requests appear as **Held**.
+
+## Pause or promote the candidate
+
+- **Pause** by setting **Candidate traffic (%)** to `0` and saving. Both targets stay configured.
+- **Expand** by increasing the percentage in whole numbers up to `50`. Review results before each change.
+- **Promote** by switching to [Direct](./direct-routing.mdx), keeping only the candidate target and saving. To retain the old control as a backup, use [Failover](./failover.mdx) with the candidate as primary.

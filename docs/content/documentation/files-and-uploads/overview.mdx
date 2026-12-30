@@ -1,0 +1,38 @@
+---
+title: Files & Uploads
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-files-overview
+slug: /files-and-uploads/
+description: Choose how to send a file, identify the file ID after an upload and find saved batch inputs before they expire.
+---
+
+To summarize one document, open **Playground → New chat** and select **Attach files**. See [Files & Attachments](../playground/files-and-attachments.mdx#choose-a-supported-file) for supported formats and limits.
+
+To summarize many support tickets independently, put one Chat Completions request per line in a JSONL file. You can upload the whole file at once or send it in parts.
+
+## Choose an upload method
+
+**Whole file** — Use [Upload batch file](../../operations/uploadBatchFile.mdx) with `purpose` set to `batch`. Copy the returned `id`.
+
+**[Multipart Uploads](./multipart-uploads.mdx)** — If your client sends the file in chunks, use [Start upload](../../operations/startUpload.mdx) with the exact file size in bytes. [Add each part](../../operations/addUploadPart.mdx), then [complete the upload](../../operations/completeUpload.mdx) with the part IDs in file order.
+
+Both methods accept up to 100 requests per file. For a working two-ticket example, [download the sample JSONL file](../batch-processing/jsonl-file-uploads.mdx#prepare-the-file) and replace the model alias with one your token can use.
+
+## Find the file ID
+
+After a multipart upload, look inside `file` for the ID beginning with `file-`. The top-level `upload_` ID identifies the transfer.
+
+![Completed multipart upload showing the upload ID at the top and the file ID inside the file object](./images/completed-upload.png)
+
+Pass the `file-` ID as `input_file_id` to [Create batch](../../operations/createBatch.mdx). This starts processing the requests. Save the returned batch ID to [check progress and collect results](../batch-processing/chat-completions-batches.mdx#check-individual-results).
+
+:::warning[Two expiration times]
+Finish a multipart upload within **one hour** of starting it. Once the input file is ready, you have **24 hours** to submit it. Check `file.expires_at` in the completed upload response for the file deadline.
+:::
+
+## Find or remove a saved file
+
+Use the same API token that uploaded the file. Open [List files](../../operations/listFiles.mdx) to find available batch inputs. The gateway reports the filename as `batch.jsonl`, so compare the creation time and byte count if several files have the same name.
+
+See [Managing Uploaded Files](./managing-uploaded-files.mdx) to verify the contents and delete the correct input.

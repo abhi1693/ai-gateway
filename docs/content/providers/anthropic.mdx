@@ -1,0 +1,68 @@
+---
+title: Anthropic (Claude)
+slug: /providers/anthropic/
+sidebar_position: 2
+sidebar_class_name: doc-providers-anthropic
+description: Add and edit Anthropic accounts, rotate API keys, set Claude model permissions and control how AI Gateway recovers from provider failures.
+---
+
+import DisconnectWarning from "./_disconnect.mdx";
+import DefaultPermissions from "./_default-permissions.mdx";
+import CircuitBreaker from "./_circuit-breaker.mdx";
+
+Manage Claude connections in **Provider accounts → Anthropic (Claude)**. Workspace owners and admins can add accounts and change their settings.
+
+## Add an account
+
+Create a [Developer API key](https://platform.claude.com/docs/en/manage-claude/api-keys) scoped to **one Anthropic workspace**.
+
+:::info[Key scope]
+
+An organization-scoped key requires a workspace header that AI Gateway doesn’t send. A Claude subscription alone can’t authenticate the connection.
+
+:::
+
+1. Select **Add account**. Give the connection a unique **Account name**, such as `anthropic`.
+2. Paste the key into **API key**. The **API base URL** is fixed at `https://api.anthropic.com/v1`.
+3. Select **Test connection**. Look for **Connected** and a model count. The test lists models without sending a prompt or saving the account.
+4. Select **Connect Anthropic (Claude)**. Check **Supported models** on the saved account.
+
+![Anthropic account details with Test connection reporting one model](./images/anthropic-connect.png)
+
+## Edit an account
+
+Open the saved account and select **Edit**. Choose **Save changes** when you’re done.
+
+- **Replace the key.** Paste a new key, select **Test connection**, then save. Test the saved account again before revoking the old key in the Claude Console. Leave **API key** blank to keep the current key.
+- **Rename the account.** The gateway updates alias targets and project references. Update clients that use the old name in `X-AI-Provider` or an `account/model` ID.
+- **Limit concurrent requests.** This sets how many requests the account can handle at once, from 1 to 256. The default is 8. An active stream holds a slot until it ends. With the limit set to 4, a fifth simultaneous direct request can receive a busy response.
+
+![Edit form with Concurrent requests set to 4 and a blank API key field to keep the saved key](./images/anthropic-edit.png)
+
+## Default permissions
+
+<DefaultPermissions />
+
+- **Structured output (JSON)** lets clients request a response that follows a JSON schema.
+- **Web search** permits search requests. The Claude adapter doesn’t offer native search. A gateway configured with SearXNG can use that service for search. Queries may go to external services.
+- **Streaming** lets clients receive parts of a reply as Claude generates them.
+- **Reasoning effort** lets clients select an effort level supported by the model.
+- **Image output**, **Source image editing**, **Reference images** and **Edit masks** control image generation and editing. These settings don’t enable image generation on Claude. Claude models with vision can still read images in chat.
+
+## Circuit breaker
+
+<CircuitBreaker />
+
+## Verify access
+
+[Try the Playground](../documentation/getting-started/quickstart.mdx#try-the-playground) with a gateway token that allows the account and a Claude model. Sending a message can incur [Claude API charges](https://support.claude.com/en/articles/9876003-why-is-claude-api-usage-billed-separately-from-my-paid-claude-plan). For an application, [send an API request](../documentation/getting-started/api-request.mdx) with the Claude model as the alias target.
+
+- **Provider returned HTTP 401 or 403** — Check that the key is active, scoped to one Anthropic workspace and allowed to list models. Fix the credentials and test again. Changing the cooldown won’t fix an access error.
+- **No models returned** — Check model access in the Anthropic workspace that owns the key, then repeat **Test connection**.
+- **Claude is missing from the Playground** — Check **Supported models** on the saved account. If the model is enabled, check the selected token’s **Provider accounts** and **Models** permissions.
+
+## Disconnect an account
+
+<DisconnectWarning />
+
+Select **Disconnect** and confirm. Revoke the key separately in the Claude Console if you no longer need it.

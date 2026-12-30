@@ -1,0 +1,9 @@
+.docusaurus/
+build/
+node_modules/
+tests/
+playwright.config.cjs
+.env*
+*.log
+
+content/operations/

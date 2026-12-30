@@ -14,6 +14,7 @@ more than one area:
 
 | Area | Task | Skill |
 | --- | --- | --- |
+| Documentation | Authoring, review, and behavior changes | [Documentation][documentation] |
 | Development | Backend, API, provider, or frontend changes | [Implement][implement] |
 | Development | OpenAPI and generated browser clients | [Official Orval][orval] |
 | Development | Interface design and accessibility | [Design][design] |
@@ -28,6 +29,7 @@ more than one area:
 | Operations | Shared Actions, workflow callers, and release gates | [Workflow quality][workflow] |
 | Maintenance | Dependency, framework, or provider API upgrades | [Dependency modernization][dependencies] |
 
+[documentation]: .agents/skills/ai-gateway-documentation/SKILL.md
 [implement]: .agents/skills/ai-gateway-implement/SKILL.md
 [orval]: https://github.com/orval-labs/orval/blob/master/skills/orval/SKILL.md
 [verify]: .agents/skills/ai-gateway-verify/SKILL.md
@@ -63,8 +65,9 @@ requires explicit approval.
 `backend/` contains the FastAPI router, worker entrypoints, domain packages (such as `api/` and `inference/`),
 Alembic migrations, and `tests/`. `frontend/src/app/` holds Next.js routes; `frontend/src/ui/` holds reusable UI,
 and feature code is grouped by domain. Frontend tests live in `frontend/tests/`. Provider and model definitions live
-in `catalog/`; deployment files are in `deploy/` and `compose.yaml`. See `docs/` and `examples/` for API notes and
-sample requests.
+in `catalog/`; deployment files are in `deploy/` and `compose.yaml`. The hosted documentation lives in `docs/`.
+See `docs/static/inference.openapi.json` for the HTTP contract, `deploy/monitoring/` for the operator runbook,
+and `examples/` for sample requests.
 
 ## Development workflow
 
@@ -79,6 +82,23 @@ or upgrade guidance. For unshipped work, remove superseded files, paths, and doc
 instead of keeping legacy placeholders. Document an upgrade path only for a real deployed or released state.
 For cross-module, public API, schema, authorization, or deployment changes, trace affected callers, data, generated
 contracts, tests, and rollout order before editing. Reconcile that impact map with the final diff.
+
+## Documentation ownership
+
+Read [ai-gateway-documentation][documentation] when writing or reviewing public docs and for every behavioral
+change. Check the impact before editing and update affected pages, examples, and README instructions in the same
+change. If no public instructions change, explain why in the verification summary.
+
+- Before drafting or editing public documentation, inspect the rendered [GoModel quickstart](https://gomodel.enterpilot.io/docs/getting-started/quickstart),
+  sidebar, configuration guides and API reference in a browser. Use its quality as the benchmark. Keep AI Gateway's
+  voice, brand, examples and assets original.
+- Lead onboarding with a working first request. Separate tutorials, configuration, API reference, and troubleshooting.
+- Verify claims against current code, applicable OpenAPI operations, and tests. Run the published cURL, Python, and
+  TypeScript examples against the isolated gateway with mock providers, including relevant failures.
+- Require CI to check links, search, navigation, and rendered production pages. Keep internal notes in
+  `artifacts/engineering/` and out of public pages, assets, and search results. Report any missing checks explicitly.
+- Compare the rendered result with the benchmark on desktop and mobile. Fix and recheck editorial, navigation
+  and visual gaps before declaring the docs complete. A passing build alone cannot establish quality.
 
 ## API contract ownership
 

@@ -1,0 +1,54 @@
+---
+title: Routing Troubleshooting
+sidebar_label: Troubleshooting
+sidebar_position: 10
+sidebar_class_name: doc-routing-troubleshooting
+slug: /routing/troubleshooting/
+description: Check a chat route without generating a reply, diagnose alias and token errors, and trace unexpected model choices or missed retries.
+---
+
+If a chat request fails, [validate the route](#validate-the-route) with the same token your app uses. If it succeeds but you suspect the wrong model answered, [check the provider calls](#which-model-answered).
+
+## Validate the route
+
+1. Select your app’s gateway in the top bar. Open [Validate chat completion](../../operations/validateChatCompletion.mdx) and select **Try it**.
+2. Enter the app’s API token. Copy the failing request body into **Request body**, keeping the same `model` and generation settings.
+3. Select **Send request**. The gateway checks the route without generating a reply.
+
+:::warning[Check `valid` even on HTTP 200]
+A successful validation request can return `valid: false`. Read `error` to find out why. Even with `valid: true`, the provider can still reject the live request.
+:::
+
+In this example, `research` has one target. The token only allows a different provider account, so the gateway reports zero eligible candidates. Sending the same request to chat completions returns HTTP 503.
+
+![Validate chat completion showing 200 OK with valid set to false, no_eligible_model and zero eligible candidates](./images/validate-route.png)
+
+## No eligible model
+
+For `no_eligible_model`, check whether at least one target passes **all** of these checks.
+
+1. **Token access.** In **API tokens**, check that the token allows both the provider account and the model on that account. If the token is limited to selected aliases, check that the requested alias is selected too.
+2. **Available targets.** In **Aliases**, follow each target to its provider account. For a [nested alias](./nested-aliases.mdx), check the limits on both the parent and the child.
+3. **Model requirements.** For [Smart Routing](./smart-routing/overview.mdx#set-model-requirements), check for missing measurements. A new model with no recent calls can fail a minimum success rate requirement even if it has never returned an error.
+
+Validate again after each change. Once the route is valid, [send a chat request](../getting-started/api-request.mdx#send-a-chat-request) to verify that the provider accepts it.
+
+## The gateway rejects the request
+
+- **400 · Conflicting target** (`invalid_or_conflicting_routing_target`). When `model` names an alias, remove the `provider` field and the `X-AI-Provider` header. Check defaults added by your client too.
+- **401 · Invalid key** (`invalid_api_key`). Confirm the selected server and replace the token saved in **Try it** with a current token for that gateway.
+- **403 · Alias required** (`alias_required`). Use an alias allowed by the token. A token restricted to selected aliases can’t call a provider model directly.
+- **403 · Decision model denied** (`decision_model_not_granted`). Check access to the [intent routing](./intent-routing.mdx) decision model and any evaluator, even if the token can use the model that generates the answer.
+- **404 · Alias missing** (`alias_not_found`). Check the exact alias ID and [access setting](./model-aliases.mdx#control-access). Clients can call **Published** aliases. An **Internal** alias must be reached through another alias.
+
+## Which model answered?
+
+The response keeps the requested alias in `model`. Open **Logs → Provider calls**, find the alias under **Requested** and check **Provider account**, **Model** and **Outcome** for each attempt.
+
+For a shared pool, open the request and expand **Provider calls → Call details → Alias path** to [trace the route](./nested-aliases.mdx#trace-a-request). If the same account keeps answering, check [uneven traffic](./load-balancing.mdx#troubleshoot-uneven-traffic) before changing the weights.
+
+## Why didn’t the fallback run?
+
+If you see only one failed provider call, check the [failover policy](./failover.mdx#control-retries). **Maximum provider attempts** includes the first call. A value of **1** leaves no retries.
+
+With attempts remaining, the failure must match a retry condition and another eligible target must be available. Invalid credentials and rejected prompts won’t trigger a retry. Once the client receives streamed output, the gateway won’t switch models mid-response.

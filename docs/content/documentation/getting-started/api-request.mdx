@@ -1,0 +1,105 @@
+---
+title: Send an API request
+slug: /getting-started/api-request/
+sidebar_position: 2
+sidebar_class_name: doc-routing
+---
+
+import ServerCode from "@site/src/ServerCode";
+
+import Tabs from "@theme/Tabs";
+import TabItem from "@theme/TabItem";
+
+Send your first chat request through AI Gateway and check the model’s reply.
+
+You’ll need a running gateway and a connected provider with a chat model.
+[Install AI Gateway and connect a provider](./quickstart.mdx) if you haven’t already.
+
+## Prepare your workspace
+
+1. In **Aliases → Add alias**, name the alias `research`. Choose **Published** access and **Direct** routing, select your provider account and chat model, then save.
+2. In **API tokens → Add token**, [grant access to `research`](../access-control/overview.mdx#limit-an-app-to-one-alias) and choose **Create token**. Copy the token.
+3. In Bash, run the following commands and paste the token at the prompt.
+
+<ServerCode language="bash" title="Terminal">{`export GATEWAY_URL={server}
+read -rsp "Gateway API token: " API_TOKEN
+echo
+export API_TOKEN`}</ServerCode>
+
+## Send a chat request
+
+Choose one example and run it in the same terminal. Your provider may charge for this request.
+
+<Tabs groupId="language">
+<TabItem value="curl" label="cURL">
+
+```bash title="Terminal"
+curl -sS -i "$GATEWAY_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "research",
+    "messages": [{"role": "user", "content": "Say hello in French."}]
+  }'
+```
+
+</TabItem>
+<TabItem value="python" label="Python">
+
+Save as `chat.py` and run `python3 chat.py` with Python 3.12 or later.
+
+```python title="chat.py"
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    os.environ["GATEWAY_URL"] + "/v1/chat/completions",
+    headers={
+        "Authorization": "Bearer " + os.environ["API_TOKEN"],
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({
+        "model": "research",
+        "messages": [{"role": "user", "content": "Say hello in French."}],
+    }).encode(),
+)
+with urlopen(request) as response:
+    print(response.status, json.load(response))
+```
+
+</TabItem>
+<TabItem value="typescript" label="TypeScript">
+
+Save as `chat.ts` and run `node chat.ts` with Node.js 24 or later.
+
+```typescript title="chat.ts"
+async function chat() {
+  const { GATEWAY_URL, API_TOKEN } = process.env;
+  const response = await fetch(GATEWAY_URL + "/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${API_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "research",
+      messages: [{ role: "user", content: "Say hello in French." }],
+    }),
+  });
+  console.log(response.status, await response.text());
+}
+
+chat();
+```
+
+</TabItem>
+</Tabs>
+
+## Check the reply
+
+Look for HTTP `200` and a greeting such as `Bonjour !` in `choices[0].message.content`.
+The response’s `model` field should be `research`.
+
+If you get `401 Unauthorized`, repeat the token prompt with a valid workspace API token and retry the request.
+Use the gateway token here. Keep your provider key in the gateway.

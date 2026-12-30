@@ -1,0 +1,44 @@
+---
+title: Managing Uploaded Files
+sidebar_position: 3
+sidebar_class_name: doc-managing-files
+slug: /files-and-uploads/managing-uploaded-files/
+description: Find a batch input file by ID, check its contents and expiration, and delete it without interrupting a submitted batch.
+---
+
+The gateway lists uploaded batch inputs as `batch.jsonl` even if you chose a different filename. Use the file ID to retrieve or delete a specific upload. If you’ve lost the ID, you can find it with the API token that uploaded the file.
+
+## Find the right file
+
+1. Open [List files](../../operations/listFiles.mdx) and select **Try it**. Check the server and enter the token you used for the upload.
+2. Leave the filters empty and select **Send request**. The gateway returns up to 50 files by default, newest first.
+3. Compare `bytes` and `created_at` in the `data` array. Copy the matching entry’s `id`.
+
+![List files response showing two batch.jsonl inputs with different IDs and sizes of 181 and 365 bytes](./images/list-files.png)
+
+In this example, the newest file contains one ticket. The original [two-ticket sample](../batch-processing/jsonl-file-uploads.mdx#prepare-the-file) is the second entry at 365 bytes.
+
+If `has_more` is `true`, paste `last_id` into **after** and send the request again. Keep the same sort order as you move through the list.
+
+## Check the contents and expiration
+
+Use the same **file_id** in either operation.
+
+- [Get file](../../operations/getFile.mdx) returns metadata. Check `expires_at` for the expiration time. Input files expire 24 hours after upload.
+- [Download file](../../operations/downloadFile.mdx) returns the JSONL contents. In **Try it**, check the `custom_id` values before deleting anything. The two-ticket sample contains `ticket-41` and `ticket-42`.
+
+:::tip[Looking for replies or errors?]
+The file list shows batch inputs. To find results, open [Get batch](../../operations/getBatch.mdx) with the batch ID and look for `output_file_id` and `error_file_id`. Use [Download file](../../operations/downloadFile.mdx) with each available ID.
+:::
+
+## Delete an input file
+
+:::warning[Save a copy first]
+Deleting the input removes it from the gateway. A batch you’ve already submitted continues running. To stop unfinished work, use [Cancel batch](../../operations/cancelBatch.mdx).
+:::
+
+Open [Delete input file](../../operations/deleteInputFile.mdx) and select **Try it**. Paste the verified input ID into **file_id** and check the server again.
+
+![Delete input file dialog with the 365-byte file’s ID and the live deletion confirmation unchecked](./images/delete-input-file.png)
+
+Select **I understand this sends a live delete request** and then **Send request**. A successful response includes the file ID and `"deleted": true`. Subsequent requests for that input return `404 file_not_found`.

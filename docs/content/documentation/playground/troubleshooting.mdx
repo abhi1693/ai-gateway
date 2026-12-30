@@ -1,0 +1,46 @@
+---
+title: Playground Troubleshooting
+sidebar_label: Troubleshooting
+sidebar_position: 13
+sidebar_class_name: doc-playground-troubleshooting
+slug: /playground/troubleshooting/
+description: Find a missing Playground target, enable Send message, diagnose a partial reply and recover a saved turn after a connection error.
+---
+
+If **Send message** is disabled, check the token, target and output format first. If you already sent the message, check the status below the reply before sending it again.
+
+## My model is missing
+
+- **No active tokens** — Check that you’re in the right workspace. If needed, [create an API token](../access-control/manage-tokens.mdx#create-a-token).
+- **No matching targets** — Set **Output format** to **Automatic** and reopen **Target**. If the list is still empty, check **Alias access**, **Provider accounts** and **Models** on the [token details page](../access-control/manage-tokens.mdx#verify-the-first-request).
+- **This target is unavailable for the chosen token and output** — Choose a target from the current list. If you need a specific output, select that format first so the list shows compatible targets.
+
+![Playground showing an unavailable target warning with the Studio token selected and the target picker empty](./images/unavailable-target.png)
+
+## Send message is disabled
+
+Enter a prompt and wait for any attachments to finish loading. If the button stays disabled, check the message next to the controls.
+
+- **These files and options are unavailable together** — Remove the [attachments](./files-and-attachments.mdx#choose-a-supported-file) and turn off **Web search**. Add them back one at a time to find the conflict.
+- **Enter a voice for audio output** — Fill in **Voice** with a name supported by the selected model.
+- **Automatic can return text** — For a video prompt, choose **Video (.mp4)** to request a clip or **Text only** for a script. If video is unavailable, choose a [video target](./video-generation.mdx).
+
+For **Chat Completions**, open **Inspect request → Request** and select [Validate](./request-response-inspector.mdx#validate-before-sending) to check the draft without running inference. If you edited the JSON, make sure the model matches **Target** or omit the `model` field.
+
+## The reply stopped halfway
+
+A stream can start with **HTTP 200** and stop before the answer is complete. Here, **Status cancelled** and **Generation stopped** explain why the reply ends after two words.
+
+![Cancelled turn showing HTTP 200, a partial reply excluded from follow-ups, Retry and View trace](./images/stopped-reply.png)
+
+Select **View trace** to [check the provider attempts](../monitoring/request-traces.mdx#open-a-trace). Choose **Retry** if you want to run the request again. The Playground excludes partial replies from follow-ups. To keep part of the answer, edit it in [Messages](./messages-and-context.mdx#edit-the-conversation) before sending your next prompt.
+
+:::warning[Check the saved turn before retrying]
+If the connection drops, the gateway may still finish the request. Sending it again can incur another charge.
+:::
+
+## The chat won’t refresh
+
+If you see **Could not refresh this turn** or **Another turn was added**, reopen the conversation from [Chat History](./chat-history.mdx#reopen-a-chat). Check the latest turn for a saved answer.
+
+If the turn says **Running in background**, you can leave the chat. See [Background Jobs](./background-jobs.mdx#find-a-job) to find the request by target, token and submission time.

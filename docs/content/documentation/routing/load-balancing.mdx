@@ -1,0 +1,74 @@
+---
+title: Load Balancing
+sidebar_position: 4
+sidebar_class_name: doc-load-balancing
+slug: /routing/load-balancing/
+description: Compare round-robin and weighted round-robin routing, set up a 50/50 or 75/25 split, and verify the distribution in Logs.
+---
+
+import styles from "./routing.module.css";
+
+Split requests across provider accounts or servers while your app keeps using one [model alias](./model-aliases.mdx).
+
+Choose **Round-robin** for an even split. Choose **Weighted round-robin** when one target can handle more traffic. Both use every eligible target. To keep a backup in reserve, use [Failover](./failover.mdx).
+
+<figure className={styles.rotation}>
+  <figcaption>First eight requests to two available targets, A and B</figcaption>
+  <div><strong>Round-robin</strong><span>4 to A · 4 to B</span></div>
+  <ol aria-label="Round-robin request order">
+    <li>A</li><li>B</li><li>A</li><li>B</li><li>A</li><li>B</li><li>A</li><li>B</li>
+  </ol>
+  <div><strong>Weighted round-robin</strong><span>6 to A · 2 to B</span></div>
+  <ol aria-label="Request order with weights of 3 and 1">
+    <li>A</li><li>A</li><li>B</li><li>A</li><li>A</li><li>A</li><li>B</li><li>A</li>
+  </ol>
+</figure>
+
+## Round-robin
+
+Use this when your accounts have similar capacity. With two eligible targets, the gateway alternates between them. With three, each gets one turn in three.
+
+For example, give two accounts that serve `mistral-small-latest` an equal share of requests to `research`.
+
+1. Open **Aliases → research → Edit** or [create an alias](./model-aliases.mdx#create-an-alias).
+2. On **Routing**, set **Strategy** to **Round-robin**.
+3. Under **Target 1**, choose `mistral-a` and `mistral-small-latest`. Under **Target 2**, choose `mistral-b` and the same model.
+4. Choose **Save alias**. On **Overview**, check that each target shows **50%**.
+
+<div className={styles.editor}>
+
+![Round-robin overview showing a 50% share for each Mistral account](./images/round-robin.png)
+
+</div>
+
+## Weighted round-robin
+
+If `mistral-a` can handle three times as many requests as `mistral-b`, keep the same targets and change their shares.
+
+1. Open **Aliases → research → Edit** and choose **Weighted round-robin** under **Strategy**.
+2. Set **Weight** to `3` for `mistral-a` and `1` for `mistral-b`.
+3. Check that the editor shows **75%** and **25%**, then choose **Save alias**.
+
+<div className={styles.editor}>
+
+![Weighted round-robin settings for research with target weights of 3 and 1](./images/weighted-round-robin.png)
+
+</div>
+
+Each target’s share is its weight divided by the sum of all enabled weights. Here, `3 ÷ (3 + 1) = 75%`. Weights of `6` and `2` give the same split. Use whole numbers from `1` to `10000`.
+
+:::tip[Pause a target]
+Clear **Enabled** and save to take a target out of rotation without losing its settings. Keep at least one target enabled. The remaining targets share the traffic in proportion to their weights.
+:::
+
+## Verify the split
+
+[Send a chat request](../getting-started/api-request.mdx#send-a-chat-request) eight times using `research`. Vary the prompt to avoid cached replies. In **Logs → Provider calls**, find `research` under **Requested** and count calls by **Provider account**.
+
+The example assumes eight independent requests, both accounts available, no retries and no other traffic. The percentages describe turns in the rotation. Token usage, cost and response times can differ even with a 50/50 split.
+
+## Troubleshoot uneven traffic
+
+- **Only one account gets requests.** Check that both targets are enabled and the [token allows both accounts and the model](./model-aliases.mdx#control-access). If only one target is eligible for a request, it gets that request.
+- **Requests don’t alternate.** All clients using the same alias share its rotation. After a failover, session affinity can also keep a conversation on the replacement target.
+- **The call count differs from the request count.** A cached reply can skip the provider entirely. A retry can produce several provider calls for one request.

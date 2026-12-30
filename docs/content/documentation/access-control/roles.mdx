@@ -1,0 +1,59 @@
+---
+title: Workspace Roles & Permissions
+sidebar_label: Roles & Permissions
+sidebar_position: 4
+sidebar_class_name: doc-workspaces
+slug: /access-control/roles/
+description: Choose an organization role, invite a teammate, transfer ownership and remove access across workspaces.
+---
+
+Open **Members** to check your role and see who has access to the selected organization.
+
+:::warning[Roles apply to the whole organization]
+Inviting someone gives them the same role in every current and future workspace in that organization. Check the organization name before you share an invitation.
+:::
+
+## Choose a role
+
+| Role | What they can do |
+| --- | --- |
+| **Member** | Use the Playground, inspect request logs and view costs. Members can’t change workspace settings or manage budgets. |
+| **Billing** | Review costs and manage spending budgets. Billing has no access to request logs, models or the Playground. |
+| **Admin** | Configure providers, aliases and API tokens, manage budgets, and invite or manage people with the Member or Billing role. |
+| **Owner** | Do everything an Admin can, plus appoint and manage Admins and Owners or transfer ownership. |
+
+For example, choose **Billing** for someone who needs to manage spending without reading request logs. To let an app call a model, [create a scoped API token](./manage-tokens.mdx#create-a-token) instead of inviting a person.
+
+## Invite a teammate
+
+1. In **Members**, select **Invite people**. Check the organization name in the dialog.
+2. Choose a **Role**. The default is **Member**.
+3. Enter the recipient’s email address for a link tied to that verified address, or leave **Email** blank for a one-time code.
+
+![Invite to Acme Studio with Member selected and an email address entered](./images/invite-member.png)
+
+Select **Create invitation**. Copy the link or code before selecting **Done** and share it privately. **AI Gateway doesn’t send an email.** Each invitation works once and expires after seven days.
+
+- **Invitation link** — Open the link, sign in with the matching verified email and select **Join organization**.
+- **Invitation code** — Sign in, open the organization switcher and choose **Join with a code**. Paste the code and select **Join organization**.
+
+Check **Members** for the new teammate and their role. To cancel an unused invitation, find it under **Pending invitations** and select **Revoke**.
+
+If the link fails, [check why the invitation is unavailable](./troubleshooting.mdx#this-invitation-is-unavailable).
+
+## Change a role or transfer ownership
+
+In **Members**, choose a new role in the person’s **Role** column. The change saves immediately and withdraws pending invitations that person created.
+
+- To **add another owner** and keep your own role, change the other person’s role to **Owner**.
+- To **hand over ownership**, select **Transfer ownership** beside the recipient and confirm. You become an Admin. Other owners keep their roles. Pending invitations from anyone whose role changed are withdrawn.
+
+The last owner must appoint another owner or transfer ownership before leaving the organization.
+
+## Remove a member
+
+In **Members**, select **Remove** beside the person’s name and confirm. They lose access to the organization’s workspaces on their next request.
+
+:::warning[Workspace API tokens keep working]
+Removing someone doesn’t invalidate secrets they copied. [Rotate or revoke affected tokens](./manage-tokens.mdx#rotate-a-secret) and update the apps that use them.
+:::

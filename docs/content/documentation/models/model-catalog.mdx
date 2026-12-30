@@ -1,0 +1,44 @@
+---
+title: Model Catalog
+sidebar_position: 2
+sidebar_class_name: doc-model-catalog
+slug: /models/model-catalog/
+description: Find a model that supports your task on an enabled account, compare provider prices and open the model in Playground.
+---
+
+Open **Models → Catalog** to find a model that meets your requirements. For example, if your app extracts fields from support tickets, look for a chat model that accepts text and can return structured output.
+
+## Find a model with structured output
+
+1. Change **All access** to **Enabled here** and **All tasks** to **Chat**.
+2. Open **Filters**. Choose **Text** for both **Input** and **Output**.
+3. Under **Capability**, select **Structured output**.
+
+![Catalog filtered to one enabled chat model with text input, text output and structured output](./images/catalog-filters.png)
+
+The sample model **Dialog** matches because one enabled account supports all three requirements for the same chat operation. If one account supports text input and only another supports structured output, the model won’t match.
+
+:::tip[No matching models]
+Switch **Enabled here** to **Gateway supported** to see whether the gateway supports a matching listing on another account or provider. **All access** also includes **Reference only** listings. Select **Clear filters** to reset the search and start over.
+:::
+
+## Compare API prices
+
+Read the unit below **API price (USD)**. In this example, `$0.75 / $2.50` means $0.75 per million input tokens and $2.50 per million output tokens.
+
+| Label | What it means |
+| --- | --- |
+| **Varies by listing** | Matching API listings have different prices or billing units. Select the model to compare them. |
+| **partial** | Some matching API listings lack a price for the selected task. The displayed rate applies only to listings with a known price. |
+| **—** | No matching API price is available. Don’t assume the model is free. |
+| **Subscription** | Check the account’s [subscription limits](../budgets-and-costs/subscription-limits.mdx). |
+
+## Check the provider listing
+
+Select the model name. Compare **Published support** with the accounts marked **Enabled** below the listing.
+
+![Sample Dialog listing showing the upstream ID, supported features, separate input and output rates and the enabled main account](./images/catalog-listing.png)
+
+If you see **Details may be outdated**, follow **Provider documentation** to confirm the current rates and restrictions.
+
+Select **main** to check [workspace access](./workspace-models.mdx#check-access) or **Open Playground** to try the model on that account. For a direct request, use `main/dialog`. The **Upstream ID** `dialog` identifies the model at the provider.

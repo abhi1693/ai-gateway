@@ -1,0 +1,79 @@
+---
+title: Providers
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-providers-overview
+slug: /providers/
+description: Compare built-in providers, choose a connection method and check which models your workspace can use.
+---
+
+import OpenAI from "@lobehub/icons-static-svg/icons/openai.svg";
+import Anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg";
+import Gemini from "@lobehub/icons-static-svg/icons/gemini.svg";
+import XAI from "@lobehub/icons-static-svg/icons/xai.svg";
+import DeepSeek from "@lobehub/icons-static-svg/icons/deepseek.svg";
+import Groq from "@lobehub/icons-static-svg/icons/groq.svg";
+import Mistral from "@lobehub/icons-static-svg/icons/mistral.svg";
+import OpenRouter from "@lobehub/icons-static-svg/icons/openrouter.svg";
+import Fireworks from "@lobehub/icons-static-svg/icons/fireworks.svg";
+import Together from "@lobehub/icons-static-svg/icons/together.svg";
+import TypeSafe from "@lobehub/icons-static-svg/icons/typesafeai.svg";
+import Ollama from "@lobehub/icons-static-svg/icons/ollama.svg";
+import VLLM from "@lobehub/icons-static-svg/icons/vllm.svg";
+import LMStudio from "@lobehub/icons-static-svg/icons/lmstudio.svg";
+
+Choose a provider to see what you need to connect it to your workspace.
+
+A **provider** supplies models. A **provider account** is a saved connection to that service. You can connect the same provider more than once, for example to keep a ChatGPT subscription separate from an OpenAI API key.
+
+:::info[Account naming rules]
+
+Use up to 48 letters, digits, hyphens or underscores. Account names must be unique within your workspace. The name `codex` is reserved for internal routing.
+
+:::
+
+## Hosted providers
+
+AI Gateway supplies the API URL. Choose the connection method that matches the account you want to use.
+
+<div className="provider-directory">
+
+| Provider | What you need |
+| --- | --- |
+| <Anthropic aria-hidden="true" /> [Anthropic (Claude)](./anthropic.mdx) | A Claude Developer API key scoped to one workspace. |
+| <DeepSeek aria-hidden="true" /> [DeepSeek](./deepseek.mdx) | A DeepSeek API key for chat and reasoning models. |
+| <Fireworks aria-hidden="true" /> [Fireworks AI](./fireworks.mdx) | A Fireworks API key with access to your deployments or serverless models. |
+| <Gemini aria-hidden="true" /> [Google Gemini](./gemini.mdx) | A Gemini API key or Google OAuth with a Cloud project. OAuth appears when the gateway operator enables it. |
+| <Groq aria-hidden="true" /> [Groq](./groq.mdx) | A Groq API key for hosted language and speech models. |
+| <Mistral aria-hidden="true" /> [Mistral AI](./mistral.mdx) | A Mistral API key for language, vision and audio models. |
+| <OpenAI aria-hidden="true" /> [OpenAI](./openai.mdx) | An API key for API billing or device sign-in with a ChatGPT subscription. |
+| <OpenRouter aria-hidden="true" /> [OpenRouter](./openrouter.mdx) | An existing API key or OAuth to authorize a new key on OpenRouter. |
+| <Together aria-hidden="true" /> [Together AI](./together.mdx) | A Together API key for hosted open models. |
+| <TypeSafe aria-hidden="true" /> [TypeSafe](./typesafe.mdx) | A TypeSafe API key for Jev classification and routing decisions. |
+| <XAI aria-hidden="true" /> [xAI (Grok)](./xai.mdx) | An xAI API key or device sign-in with a Grok subscription. |
+
+</div>
+
+## Self-hosted providers
+
+Use the API base URL that the gateway can reach. In Docker, use the server’s service name or LAN address. A private endpoint needs approval from the gateway operator.
+
+<div className="provider-directory">
+
+| Provider | What to connect |
+| --- | --- |
+| <LMStudio aria-hidden="true" /> [LM Studio](./lmstudio.mdx) | The local API server running in LM Studio. |
+| <Ollama aria-hidden="true" /> [Ollama](./ollama.mdx) | An Ollama server with your models installed. |
+| <VLLM aria-hidden="true" /> [vLLM](./vllm.mdx) | The OpenAI-compatible server for your model deployment. |
+
+</div>
+
+All three support connections without a key if the server allows them. Use HTTPS when sending an API key.
+
+## Connect and verify
+
+1. As a workspace owner or admin, open **Provider accounts**, choose a provider and select **Add account**.
+2. Give the account a unique name and follow the prompts. When available, **Test connection** lists models without saving the account or sending a prompt.
+3. Save the connection and open the account to check its models. If a model appears in the public catalog but is missing here, check which models your provider account can access.
+
+To try a chat model, follow [Quick Start](../documentation/getting-started/quickstart.mdx#try-the-playground). For an application, [send an API request](../documentation/getting-started/api-request.mdx) with a gateway token that grants access to the account and model.

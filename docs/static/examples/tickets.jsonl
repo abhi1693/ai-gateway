@@ -1,0 +1,2 @@
+{"custom_id":"ticket-41","method":"POST","url":"/v1/chat/completions","body":{"model":"research","messages":[{"role":"user","content":"Summarize in one line: My order is late."}]}}
+{"custom_id":"ticket-42","method":"POST","url":"/v1/chat/completions","body":{"model":"research","messages":[{"role":"user","content":"Summarize in one line: I was charged twice."}]}}

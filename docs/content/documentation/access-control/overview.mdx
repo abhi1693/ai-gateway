@@ -1,0 +1,47 @@
+---
+title: API Tokens & Access Control
+sidebar_label: Overview
+sidebar_position: 1
+sidebar_class_name: doc-authentication
+slug: /access-control/
+description: Give an app access to a published alias, restrict the provider accounts and models it can use, and verify the token before deployment.
+---
+
+Give each app its own gateway API token so you can change its access or pause its requests independently. Keep the provider key in the gateway.
+
+For people who need dashboard access, [choose an organization role](./roles.mdx#choose-a-role).
+
+## Choose what the app can call
+
+A token can use only the accounts available to its project. In **API tokens → Add token**, use **Alias access** to choose how the app reaches those accounts.
+
+- **Only through an alias.** Turn on **Limit this token to selected aliases** and select the [published aliases](../routing/model-aliases.mdx#control-access) the app needs. The gateway blocks direct calls to provider models with this token.
+- **Directly or through an alias.** Leave the setting off. The app can request a provider model by name or use a published alias that routes to an allowed target.
+
+In both cases, **Provider accounts** and **Models** determine which targets the gateway can use. A selected model ID applies across every selected account that offers it.
+
+## Limit an app to one alias
+
+Suppose the `research` alias from [Send an API request](../getting-started/api-request.mdx) points to `mistral-small-latest` on the `mistral` account. To let the app use only that route, name the token `Research service` and make these selections.
+
+1. Turn on **Limit this token to selected aliases** and select `research`.
+2. Clear **Include all current and future provider accounts** and select `mistral`.
+3. Clear **Allow all enabled models** and select `mistral-small-latest`.
+
+![Provider accounts and Models restricted to the mistral account and mistral-small-latest](../getting-started/images/token.png)
+
+:::note[Check the whole route]
+Selecting an alias doesn’t grant access to its targets. If you add a [fallback](../routing/failover.mdx), include its account and model so the gateway can use it. For [intent routing](../routing/intent-routing.mdx), also include the decision model and any evaluator.
+:::
+
+Choose **Create token**. On **Save your token**, copy the secret into your app’s secret manager before selecting **Done**. The gateway shows it only once.
+
+## Verify access
+
+Open [Validate chat completion](../../operations/validateChatCompletion.mdx), select **Try it** and enter the new token. Set `model` to `research` and select **Send request**. Check for `valid: true` in the response. If the gateway rejects the token, [check its status](./troubleshooting.mdx#check-the-apps-token). If validation fails, [check the route](../routing/troubleshooting.mdx#validate-the-route).
+
+[Send a chat request](../getting-started/api-request.mdx#send-a-chat-request) with the same token to confirm the provider can answer.
+
+## Manage an existing token
+
+[Edit permissions or pause access](./manage-tokens.mdx#edit-or-pause-access) to keep the current secret. If a secret is lost or exposed, [rotate it](./manage-tokens.mdx#rotate-a-secret). When the app no longer needs access, [revoke the token](./manage-tokens.mdx#revoke-a-token).

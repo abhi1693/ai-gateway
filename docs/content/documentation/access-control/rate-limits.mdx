@@ -1,0 +1,41 @@
+---
+title: Rate Limits & Token Budgets
+sidebar_position: 3
+sidebar_class_name: doc-rate-limits
+slug: /access-control/rate-limits/
+description: Set a rolling request limit and a daily or monthly token budget for an app. Check usage and diagnose HTTP 429 errors.
+---
+
+Use a **rate limit** to control how often an app sends requests. Use a **token budget** to limit how many input and output tokens it consumes over a day or month. Apps that share an API token share both limits.
+
+To set a spending limit in USD, see [Budgets & Costs](../budgets-and-costs/overview.mdx).
+
+## Set usage limits
+
+As an organization owner or admin, open **API tokens**, select the [token](./manage-tokens.mdx#create-a-token) and choose **Edit**. Under **Usage limits**, set either limit or both.
+
+![Usage limits set to 30 requests per minute and 50,000 tokens with a daily UTC reset](./images/usage-limits.png)
+
+- **Inference requests per minute** accepts 1 to 10,000. With `30`, the gateway checks the previous 60 seconds for each new request. If all 30 slots are in use, the next slot opens 60 seconds after the oldest request. Leave this blank to use the project rate.
+- **Token budget** accepts 1 to 1,000,000,000,000. Enter `50000` for a combined allowance of 50,000 reported input and output tokens. Leave this blank to remove the API token’s budget.
+- **Reset** applies to the budget. **Daily (UTC)** resets at midnight UTC. **Monthly (UTC)**, the default, resets at midnight UTC on the first day of each month.
+
+Choose **Save changes**. You can adjust either limit later without replacing the app’s secret.
+
+:::warning[The last response can exceed the budget]
+The gateway checks usage before starting a generation and counts tokens after the provider reports them. With a budget of 15 tokens, two requests that use 10 tokens each can both succeed. The next request is blocked at 20 tokens used.
+:::
+
+## Check usage
+
+[Send a chat request](../getting-started/api-request.mdx#send-a-chat-request) with the token, then reopen its details in **API tokens**. Check **Requests per minute** for the configured rate and **Tokens this day** or **Tokens this month** for usage against the budget.
+
+With a budget enabled, the gateway waits for one generation to finish before it allows another on the same token. If the provider fails to report usage, **Unreported requests** can explain why the token shows **Budget blocked** even when the displayed total is below the limit.
+
+## Resolve an HTTP 429
+
+For a chat completion, check `error.code` in the response. If the gateway sends a `Retry-After` header, wait that many seconds before retrying.
+
+- **`token_rate_limit`** — The rolling minute is full. Space out requests from all apps using this token. Token-counting requests also use rate slots.
+- **`token_budget_pending`** — A previous generation is still awaiting usage. Wait for it to finish before sending another. The token can show **Awaiting usage** in the meantime.
+- **`token_budget_exhausted`** — Check **Unreported requests** first. If usage is missing, the budget blocks further generations for the rest of the period. If reported usage reached the limit, wait for the reset or increase the budget.

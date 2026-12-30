@@ -8,7 +8,7 @@ groups:
           severity: critical
         annotations:
           summary: AI Gateway readiness or the private scrape has failed for two minutes
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#readiness
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#readiness
       - alert: AIGatewayServerErrors
         expr: |
           (
@@ -23,7 +23,7 @@ groups:
           severity: critical
         annotations:
           summary: More than 5% server errors over at least 100 inference requests in ten minutes
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#inference-errors
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#inference-errors
       - alert: AIGatewayWorkerStalled
         expr: time() - ai_gateway_worker_timestamp_seconds{job="ai-gateway",task="heartbeat"} > 180
         for: 2m
@@ -31,7 +31,7 @@ groups:
           severity: warning
         annotations:
           summary: Check the metadata worker and journal cleanup
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#worker-and-leases
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#worker-and-leases
       - alert: AIGatewayLeaseOverdue
         expr: ai_gateway_leases{job="ai-gateway",state="overdue"} > 0
         for: 2m
@@ -39,7 +39,7 @@ groups:
           severity: warning
         annotations:
           summary: Expired request leases are waiting for cleanup
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#worker-and-leases
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#worker-and-leases
       - alert: AIGatewayFeedStale
         expr: ai_gateway_feed_age_ratio{job="ai-gateway"} >= 2
         for: 1m
@@ -47,7 +47,7 @@ groups:
           severity: warning
         annotations:
           summary: A public feed missed two configured refresh cycles
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#public-catalogs
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#public-catalogs
       - alert: AIGatewayPoolSaturation
         expr: |
           ai_gateway_database_connections{job="ai-gateway",state="in_use"}
@@ -57,21 +57,21 @@ groups:
           severity: warning
         annotations:
           summary: PostgreSQL pool usage has reached 90% for five minutes
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#database-connections
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#database-connections
       - alert: AIGatewayMonitoringLoss
         expr: increase(ai_gateway_telemetry_dropped_total{job="ai-gateway"}[5m]) > 0 or increase(ai_gateway_otlp_rejected_spans_total{job="ai-gateway"}[5m]) > 0
         labels:
           severity: warning
         annotations:
           summary: Monitoring writes or exported traces were lost
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#missing-observations
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#missing-observations
       - alert: AIGatewayResetFailed
         expr: increase(ai_gateway_reset_decisions_total{job="ai-gateway",outcome=~"unknown|noCredit"}[10m]) > 0
         labels:
           severity: warning
         annotations:
           summary: A reset failed or its result is unknown
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#reset-decisions
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#reset-decisions
       - alert: AIGatewayEventLoopDelayed
         expr: |
           histogram_quantile(0.95, sum by (le, job, instance)
@@ -81,7 +81,7 @@ groups:
           severity: warning
         annotations:
           summary: Event loop p95 delay has exceeded 10 ms for five minutes
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#event-loop-delay
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#event-loop-delay
       - alert: AIGatewayQueueStalled
         expr: |
           time() - ai_gateway_queue_poll_timestamp_seconds{job="ai-gateway"} > 60
@@ -91,7 +91,7 @@ groups:
           severity: warning
         annotations:
           summary: The inference queue stopped polling or a running job lost its heartbeat
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#inference-queue
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#inference-queue
       - alert: AIGatewayQueueBacklog
         expr: ai_gateway_queue_oldest_seconds{job="ai-gateway"} > 120
         for: 2m
@@ -99,4 +99,4 @@ groups:
           severity: warning
         annotations:
           summary: A background inference job has waited over two minutes
-          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#inference-queue
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/deploy/monitoring/RUNBOOK.md#inference-queue

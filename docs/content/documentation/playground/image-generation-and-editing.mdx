@@ -1,0 +1,53 @@
+---
+title: Image Generation & Editing
+sidebar_position: 7
+sidebar_class_name: doc-playground-images
+slug: /playground/image-generation-and-editing/
+description: Generate an image in the Playground, edit a saved result or uploaded source, and use references and a PNG mask to control what changes.
+---
+
+Choose **Image** in the Playground to create a picture from a prompt. Add a **source image** to edit an existing picture. If you only want the model to borrow colors or style, add **reference images** and leave the source empty.
+
+## Create an image
+
+1. Open **Playground → New chat** and choose an API token. Set **Output format** to **Image** and select a target that supports image generation. You can also open a model in **Models** and select **Create image**.
+2. Choose a size or aspect ratio and a quality level if the target offers them. For a wide poster, try **Landscape · 1536 × 864**. Leave the controls on **Automatic** if you have no preference.
+3. Enter **Create a navy poster with a small orange sun in the upper right and an empty center.** Select **Send message**. Your provider may charge for generation.
+
+![Create image controls with landscape size, low quality and no input images](./images/create-image.png)
+
+Select **Download PNG** under a PNG result to save it. The download label follows the file format. To revise the result, select **Edit image** beneath it. The Playground loads that image as the source and clears the prompt so you can enter new instructions.
+
+## Edit an uploaded image
+
+Choose **Add source image** and select a still PNG, JPEG or WebP file. The heading changes to **Edit image**. If the controls are collapsed after a previous turn, select **Output settings**.
+
+![Edit image with poster.png selected as the source and controls for adding references and a mask](./images/edit-source.png)
+
+Describe the change, for example **Move the sun to the upper left and keep the center empty.** To guide the edit with another image, select **Add reference images**. Use the labels in the prompt, for example **Use the shape from Reference 1 and the colors from Reference 2.**
+
+:::tip[Choose a source for each edit]
+When the Playground says only the new prompt and its files will be sent, the previous image won’t carry over automatically. Select **Edit image** on the result you want to change before typing your instructions.
+:::
+
+## Limit an edit to one area
+
+1. Start with a PNG source. Prepare a second PNG with exactly the same pixel dimensions. Make the area you want to change fully transparent and the area you want to keep opaque.
+2. Select **Add edit mask** and upload the second PNG. Describe what should appear in the transparent area.
+3. To preserve the original pixels under the opaque area, select **Keep unmasked pixels unchanged** and send the request.
+
+![Edit image showing a source, two references and a mask with Keep unmasked pixels unchanged selected](./images/edit-mask.png)
+
+The counter shows four files because the mask counts toward the limit. The checkerboard represents transparency. In this example the entire mask is transparent, so the whole image is open to editing.
+
+:::warning[A mask alone can allow changes outside the selected area]
+Without pixel protection, the mask guides the model and other areas can change. **Keep unmasked pixels unchanged** locks the output to the source dimensions. It requires a target that supports pixel protection and that exact output size.
+:::
+
+## If a control is unavailable
+
+- **No Add source image or Add reference images.** Check the target’s capabilities. Some models only generate from text. If you already attached images using the paperclip, use the option to assign them as a source or references.
+- **Add edit mask is disabled.** Use a PNG source and check the remaining file and size limits under **Image inputs**.
+- **The target can’t use these images and settings together.** Choose a model that supports the full combination or remove an input. If an upload fails, **Keep current selection** dismisses the error and keeps the files already accepted.
+
+To ask a question about an image and receive a text answer, use [Files & Attachments](./files-and-attachments.mdx#choose-a-supported-file).
