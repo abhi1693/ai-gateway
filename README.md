@@ -1020,7 +1020,7 @@ reader’s browser settings.
 To preview the production build, run `npm --prefix docs run serve -- --port 3000`. Open
 [the index](http://localhost:3000/llms.txt) to choose a page or
 [the full text](http://localhost:3000/llms-full.txt) to read all pages together. These files are
-generated during the production build. The Compose development server uses hot reload instead.
+generated during the production build. Restart the preview after rebuilding. The Compose development server uses hot reload instead.
 
 For static hosting, map the following paths on the docs origin. On a shared domain, merge the
 sitemap and resource entries into the existing root files to preserve other sites’ discovery rules.

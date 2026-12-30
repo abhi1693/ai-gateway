@@ -108,3 +108,30 @@ test("production preview distinguishes assets, missing resources and discovery f
   expect((await request.get("./does-not-exist/index.md")).status()).toBe(404);
   expect((await request.get("/")).url()).toMatch(/\/ai-gateway\/$/);
 });
+
+test("root discovery files stay available from the preview startup snapshot", async ({
+  request,
+}, info) => {
+  const fs = require("node:fs");
+  const { once } = require("node:events");
+  const createPreview = require("../scripts/preview.cjs");
+  const root = info.outputPath("build");
+  fs.mkdirSync(root);
+  const files = ["robots.txt", "llms.txt", "llms-full.txt", "ai-catalog.json"];
+  for (const name of files)
+    fs.writeFileSync(info.outputPath("build", name), name);
+  const server = createPreview(root, "/ai-gateway/").listen(0, "127.0.0.1");
+  try {
+    await once(server, "listening");
+    fs.rmSync(root, { recursive: true });
+    const base = "http://127.0.0.1:" + server.address().port;
+    for (const name of files) {
+      const prefix = name.endsWith(".json") ? "/.well-known/" : "/";
+      const response = await request.get(base + prefix + name);
+      expect(response.status()).toBe(200);
+      expect(await response.text()).toBe(name);
+    }
+  } finally {
+    server.close();
+  }
+});
