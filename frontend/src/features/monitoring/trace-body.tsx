@@ -1,6 +1,7 @@
 "use client";
 
 import { Disclosure } from "@/ui/molecules/disclosure";
+import { TraceCost } from "@/features/costs/trace-cost";
 import { ExecutionCost } from "@/features/costs/execution-cost";
 import { nextPoll, poll } from "@/lib/api/polling";
 import { useQuery } from "@tanstack/react-query";
@@ -170,7 +171,10 @@ function RequestSummary({ job: j }: Readonly<{ job: Job }>) {
           No new provider call · $0.00
         </p>
       ) : (
-        <ExecutionCost trace={j.trace_id} />
+        <>
+          <ExecutionCost trace={j.trace_id} />
+          <TraceCost trace={j.trace_id} />
+        </>
       )}
       <div className="monitor-ids">
         <CopyField label="Trace ID" value={j.trace_id} />

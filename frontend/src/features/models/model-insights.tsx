@@ -20,11 +20,22 @@ function specifications(info: Insight) {
   for (const [key, label] of Object.entries(fields)) {
     const value = info.values[key];
     if (value == null) continue;
+    const source = info.sources[key];
+    const checked = info.times[source];
     items.push([
       label,
       <span key={key}>
         {key.endsWith("_usd") ? usd(value) : display(value)}
-        {info.sources[key] && <small>{info.sources[key]}</small>}
+        {source && (
+          <small>
+            {source}
+            {key.endsWith("_usd") && checked
+              ? " · " +
+                (source === "Registry" ? "Reviewed " : "Updated ") +
+                date(checked)
+              : ""}
+          </small>
+        )}
       </span>,
     ]);
   }

@@ -28,6 +28,10 @@ Some steps overlap. For example, the authorization query runs during admission. 
 
 For a slow stream, compare **First client output** above the timeline with **First token** in [Provider Calls](./provider-calls.mdx#read-the-call-details). The first measures time from request arrival. The second measures time from the start of that provider call.
 
+## Check the cost
+
+Expand **Cost breakdown** to see each provider call. **Reported** uses a provider charge. **Estimated** uses recorded quantities and rates. **Free** indicates a known zero charge. For **Unknown** or **Partial**, check the reason before comparing totals. Open the charge details to inspect rates and recorded usage.
+
 ## Check the result
 
 Under **Request metadata**, compare what the gateway did with what the app reported.

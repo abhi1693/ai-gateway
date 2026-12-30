@@ -6,6 +6,7 @@ import { useGetModelRegistry, type WorkspaceInfo } from "@/lib/api/generated";
 import { Link } from "@/ui/atoms";
 import { Table } from "@/ui/organisms/table";
 import { DetailSection } from "@/ui/organisms/detail";
+import { PricePair } from "@/features/registry/price-pair";
 import { operations, page, distinct } from "@/features/registry/format";
 import { paths } from "@/features/registry/filters";
 
@@ -53,6 +54,16 @@ export function PublishedModels({
               ),
             },
             { label: "Model ID", value: (m) => m.canonical_id },
+            {
+              label: "Published price",
+              render: (m) => (
+                <PricePair
+                  offers={m.offerings
+                    .filter((o) => o.provider === provider)
+                    .map((o) => ({ ...o, matches: paths(o), listed: [] }))}
+                />
+              ),
+            },
             {
               label: "Tasks",
               value: (m) =>

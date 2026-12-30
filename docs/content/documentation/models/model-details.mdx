@@ -22,6 +22,10 @@ If you plan to change access, check **Referenced by** first. Open any listed [mo
 
 ## Check limits and rates
 
+Open a provider account and compare **Input / 1M** and **Output / 1M** under **Supported models**. These are USD rates per million text tokens. **Unknown** means the gateway has no applicable flat rate. **Stale** means the source needs a refresh. For **Tiered** pricing, open the model to check which conditions apply.
+
+A rate in **Specifications** shows its source and, when available, the catalog review date or the last update from that source.
+
 Under **Specifications**, check **Context tokens** and any separate input and output limits. For example, a model with a 128,000-token context and an 8,192-token output limit can generate at most 8,192 tokens in one response.
 
 Expand **Public rates** or **Private rates** when available to inspect pricing tiers. To enter negotiated prices, use [Metadata Overrides](./metadata-overrides.mdx). To verify what a past request cost, open its [pricing details](../budgets-and-costs/call-costs-and-pricing-details.mdx).
