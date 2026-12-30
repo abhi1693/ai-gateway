@@ -184,6 +184,9 @@ async def test_profile_responses(storage, monkeypatch):
                     def percentile(values, p):
                         return round(values[math.ceil(count * p) - 1], 3)
 
+                    raw = {}
+                    if os.getenv("PROFILE_SAMPLES") == "1":
+                        raw = {"samples_ms": samples, "elapsed_s": elapsed}
                     print(
                         json.dumps(
                             {
@@ -201,6 +204,8 @@ async def test_profile_responses(storage, monkeypatch):
                                 },
                                 "p50": percentile(times, 0.5),
                                 "p95": percentile(times, 0.95),
+                                "p99": percentile(times, 0.99),
+                                **raw,
                                 "ttft": percentile(first, 0.5) if stream else None,
                                 "rps": round(count / elapsed, 2),
                             }
