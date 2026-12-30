@@ -462,3 +462,72 @@ def test_cerebras_streamed_function_call():
         assert result.status_code == 200
         assert "weather" in result.text and "[DONE]" in result.text
         assert '"usage"' not in result.text
+
+
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize(
+    "model,expected", [(GPT, "0.00005110"), (QWEN, "0.00012244"), (PRIVATE, None)]
+)
+async def test_cerebras_settled_spend(storage, stream, model, expected):
+    from decimal import Decimal
+
+    from costs.models import CostCall, CostPeriod
+    from costs.totals import CostFilters, report
+    from observability import activity, monitoring
+    from sqlmodel import select
+    from storage import database as db
+    from test_alias_execution import TRACE
+    from test_costs import budget
+    from test_failover import frames
+    from test_monitoring import observed
+
+    await setup_route(storage)
+    async with db.AsyncSession(storage) as s, s.begin():
+        s.add(budget(mode="track"))
+    usage = {
+        "prompt_tokens": 71,
+        "completion_tokens": 35,
+        "total_tokens": 106,
+        "completion_tokens_details": {"reasoning_tokens": 20},
+    }
+
+    def send(req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": model}]})
+        assert req.url.host == "api.cerebras.ai"
+        if stream:
+            return frames(
+                {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]},
+                {"choices": [], "usage": usage},
+                "[DONE]",
+            )
+        return httpx.Response(200, json={**reply().json(), "usage": usage})
+
+    _, session = observed(storage, send)
+    with session as client:
+        result = client.post(
+            CHAT,
+            headers=TRACE,
+            json={**DATA, "model": "a/" + model, "stream": stream, "max_tokens": 128},
+        )
+        assert result.status_code == 200, result.text
+    detail = await monitoring.details(storage, "local", result.headers["x-ai-trace-id"])
+    amount = Decimal(expected) if expected else None
+    async with db.AsyncSession(storage) as s:
+        row = (await s.exec(select(CostCall))).one()
+        assert row.provider == "cerebras"
+        assert row.tokens == 106
+        assert row.usd == amount, row.details
+        assert row.state == ("estimated" if expected else "unknown")
+        period = (await s.exec(select(CostPeriod))).one()
+        assert period.spent == (amount or 0)
+        assert period.unresolved == int(expected is None)
+    assert detail.job.estimated_usd == (float(amount) if amount else None)
+    summary = await report(storage, "owner", "local", CostFilters(group="provider"))
+    assert summary.groups[0].id == "cerebras"
+    assert Decimal(summary.current.known) == (amount or 0)
+    assert summary.current.unresolved == int(expected is None)
+    overview = await activity.report(storage, "owner", "local", "24h", "live")
+    assert overview.current.tokens == 106
+    assert overview.current.estimated_usd == detail.job.estimated_usd
+    assert overview.model_totals[0].estimated_usd == detail.job.estimated_usd
