@@ -1,6 +1,6 @@
 "use client";
 
-import { Dashboard } from "@/features/usage/dashboard";
+import dynamic from "next/dynamic";
 import { CostView } from "@/features/costs/report/cost-view";
 import { params as costParams } from "@/features/costs/shared";
 import { useState } from "react";
@@ -35,6 +35,11 @@ import { ModelChart } from "./model-chart";
 import { ModelBreakdown } from "./model-breakdown";
 import { Metrics } from "./metrics";
 import { Trends } from "./trends";
+
+const Dashboard = dynamic(
+  () => import("@/features/usage/dashboard").then((module) => module.Dashboard),
+  { loading: () => <p role="status">Loading usage…</p> },
+);
 
 function initialFilters(ctx: Scope, profile: boolean): Filters {
   const search = new URLSearchParams(location.search);

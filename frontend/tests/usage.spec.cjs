@@ -216,3 +216,26 @@ test("a project named Personal stays distinct from unassigned personal calls", a
   });
   await expect(grid.getByText("100", { exact: true })).toBeVisible();
 });
+
+test("enter Usage from Summary without requesting receipts until the tab opens", async ({
+  app,
+  page,
+}) => {
+  const { unmeteredActivity } = require("./app-data.ts");
+  let reports = 0;
+  await page.route("**/api/workspace/activity*", (r) =>
+    r.fulfill({ json: unmeteredActivity() }),
+  );
+  await page.route(route, (r) => {
+    reports++;
+    return r.fulfill({ json: usageReport() });
+  });
+  await app.open("/overview?period=7d");
+  await expect(app.button("Summary")).toHaveAttribute("aria-pressed", "true");
+  expect(reports).toBe(0);
+  await app.button("Usage").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Tokens by project")).toBeVisible();
+  await expect(page).toHaveURL(/period=7d.*view=usage/);
+  expect(reports).toBe(1);
+});
