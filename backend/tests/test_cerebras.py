@@ -474,6 +474,7 @@ async def test_cerebras_settled_spend(storage, stream, model, expected):
     from costs.models import CostCall, CostPeriod
     from costs.totals import CostFilters, report
     from observability import activity, monitoring
+    from sqlalchemy import text
     from sqlmodel import select
     from storage import database as db
     from test_alias_execution import TRACE
@@ -483,6 +484,12 @@ async def test_cerebras_settled_spend(storage, stream, model, expected):
 
     await setup_route(storage)
     async with db.AsyncSession(storage) as s, s.begin():
+        # Exercise a fresh review even after the shipped rates age out.
+        await (await s.connection()).execute(
+            text(
+                "UPDATE catalogoffering SET reviewed=current_date::text WHERE provider='cerebras'"
+            )
+        )
         s.add(budget(mode="track"))
     usage = {
         "prompt_tokens": 71,
