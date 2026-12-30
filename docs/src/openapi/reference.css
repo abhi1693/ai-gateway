@@ -237,6 +237,9 @@ main:has(.api-operation) .pagination-nav {
   font-size: 0.75rem;
 }
 .api-status {
+  border: 0;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 0.1rem;
@@ -283,6 +286,7 @@ main:has(.api-operation) .pagination-nav {
   order: 1;
 }
 .api-request {
+  container-type: inline-size;
   order: 2;
 }
 .api-input {
@@ -518,9 +522,6 @@ html[data-theme="light"] .api-examples .theme-code-block .token.property {
 }
 .api-try:hover {
   box-shadow: inset 0 0 0 1px currentColor;
-}
-.api-request {
-  container-type: inline-size;
 }
 @container (max-width: 25rem) {
   .api-request .request-label {

@@ -29,11 +29,11 @@ function generate() {
   const groups = Object.fromEntries(spec.tags.map(({ name }) => [name, []]));
   for (const [route, methods] of Object.entries(spec.paths)) {
     if (!route.startsWith("/v1/"))
-      throw Error("Unexpected inference path " + route);
+      throw new Error("Unexpected inference path " + route);
     for (const [verb, operation] of Object.entries(methods)) {
       const id = operation.operationId;
       if (!/^[a-z][a-zA-Z0-9]*$/.test(id ?? "") || files.has(id + ".mdx"))
-        throw Error(
+        throw new Error(
           "Missing, invalid or duplicate OpenAPI operationId for " + route,
         );
       const {

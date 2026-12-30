@@ -89,6 +89,7 @@ function Field({ field: { name, schema, required, description }, prefix }) {
       </div>
     );
   }
+  const inputType = schema.type === "integer" ? "number" : "text";
   const file = schema.format === "binary";
   return (
     <label>
@@ -99,7 +100,7 @@ function Field({ field: { name, schema, required, description }, prefix }) {
       <input
         name={prefix + name}
         required={required}
-        type={file ? "file" : schema.type === "integer" ? "number" : "text"}
+        type={file ? "file" : inputType}
         min={schema.minimum}
         max={schema.maximum}
         maxLength={schema.maxLength}
@@ -112,18 +113,37 @@ function Field({ field: { name, schema, required, description }, prefix }) {
   );
 }
 
+function requestBody(spec, values, headers) {
+  if (values.has("json")) {
+    const body = values.get("json").trim();
+    if (!body && !spec.required) return undefined;
+    try {
+      JSON.parse(body);
+    } catch {
+      throw new Error("Enter valid JSON in the request body.");
+    }
+    headers.set("Content-Type", "application/json");
+    return body;
+  }
+  if (!spec) return undefined;
+  const form = new FormData();
+  for (const [name, value] of values)
+    if (name.startsWith("form-") && value) form.append(name.slice(5), value);
+  return form;
+}
+
 function prepare(data, origin, values) {
   const token = values
     .get("token")
     .trim()
     .replace(/^Bearer\s+/i, "");
-  if (!token || /\s/.test(token)) throw Error("Enter a valid API token.");
+  if (!token || /\s/.test(token)) throw new Error("Enter a valid API token.");
   const headers = new Headers({ Authorization: "Bearer " + token });
   const path = data.route.replace(/\{(\w+)\}/g, (_, name) => {
     const value = values.get("path-" + name).trim();
     const parts = name === "model_id" ? value.split("/") : [value];
     if (parts.some((part) => !part || part === "." || part === ".."))
-      throw Error("Enter a valid " + name + ".");
+      throw new Error("Enter a valid " + name + ".");
     return parts.map(encodeURIComponent).join("/");
   });
   const url = new URL(path, origin);
@@ -133,28 +153,12 @@ function prepare(data, origin, values) {
     if (p.in === "query") url.searchParams.set(p.name, value);
     if (p.in === "header") headers.set(p.name, value);
   }
-  let body;
-  if (values.has("json")) {
-    body = values.get("json").trim();
-    if (body || data.requestBody.required) {
-      try {
-        JSON.parse(body);
-      } catch {
-        throw Error("Enter valid JSON in the request body.");
-      }
-      headers.set("Content-Type", "application/json");
-    } else body = undefined;
-  } else if (data.requestBody) {
-    body = new FormData();
-    for (const [name, value] of values)
-      if (name.startsWith("form-") && value) body.append(name.slice(5), value);
-  }
   return {
     url,
     options: {
       method: data.method,
       headers,
-      body,
+      body: requestBody(data.requestBody, values, headers),
       credentials: "omit",
       redirect: "error",
       referrerPolicy: "no-referrer",
@@ -210,14 +214,17 @@ async function readResult(response, update) {
       if (type === "text/event-stream") update({ status, type, text });
     }
   }
-  if (type.endsWith("json") && text) {
-    try {
-      text = JSON.stringify(JSON.parse(text), null, 2);
-    } catch {
-      /* Keep non-JSON server errors readable. */
-    }
+  update({ status, type, text: formatResponse(type, text) });
+}
+
+function formatResponse(type, text) {
+  if (!text) return "No response body.";
+  if (!type.endsWith("json")) return text;
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
   }
-  update({ status, type, text: text || "No response body." });
 }
 
 export default function TryIt({ data, origin, onClose }) {
@@ -239,6 +246,10 @@ export default function TryIt({ data, origin, onClose }) {
       node.close();
     };
   }, []);
+  const notice =
+    data.method === "POST"
+      ? "Live requests can change data or incur charges."
+      : "Live request";
   const hasOutput = !!(result || error);
   const complete = hasOutput && !busy;
   useEffect(() => {
@@ -345,10 +356,10 @@ export default function TryIt({ data, origin, onClose }) {
               {error && <p role="alert">{error}</p>}
               {result && (
                 <>
-                  <div role="status">
+                  <output>
                     <strong>{result.status}</strong> {result.type}
-                  </div>
-                  {result.text && <pre tabIndex={0}>{result.text}</pre>}
+                  </output>
+                  {result.text && <pre>{result.text}</pre>}
                   {result.truncated && (
                     <small>Preview limited to one million characters.</small>
                   )}
@@ -359,13 +370,7 @@ export default function TryIt({ data, origin, onClose }) {
           )}
         </div>
         <footer>
-          <small>
-            {busy
-              ? "Waiting for response…"
-              : data.method === "POST"
-                ? "Live requests can change data or incur charges."
-                : "Live request"}
-          </small>
+          <small>{busy ? "Waiting for response…" : notice}</small>
           {busy ? (
             <button
               type="button"

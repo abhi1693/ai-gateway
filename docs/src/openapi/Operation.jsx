@@ -45,11 +45,11 @@ function Values({ schema }) {
 function Fields({ items }) {
   return (
     <dl className="api-fields">
-      {items.map(({ name, schema: s, required, description }, index) => {
+      {items.map(({ name, schema: s, required, description }) => {
         const nested = fields(s);
         const limits = constraints(s);
         return (
-          <div key={index}>
+          <div key={name}>
             <dt>
               <code>{name}</code> <span>{typeName(s)}</span>{" "}
               {required && <strong>Required</strong>}
@@ -133,7 +133,7 @@ function ResponseDetails({ codes, status, select, response }) {
 export function ResponseExample({ codes, status, select, response }) {
   const json = response.content?.["application/json"];
   const tabs = (
-    <div className="api-status" role="group" aria-label="Response status">
+    <fieldset className="api-status" aria-label="Response status">
       {codes.map((code) => (
         <button
           key={code}
@@ -143,7 +143,7 @@ export function ResponseExample({ codes, status, select, response }) {
           {code}
         </button>
       ))}
-    </div>
+    </fieldset>
   );
   return (
     <section aria-label="Response example" className="response-example">
@@ -243,8 +243,13 @@ function OperationPage({ data }) {
     responses,
   } = data;
   const codes = Object.keys(responses);
-  const [status, select] = useState(codes[0]);
-  const selection = { codes, status, select, response: responses[status] };
+  const [status, setStatus] = useState(codes[0]);
+  const selection = {
+    codes,
+    status,
+    select: setStatus,
+    response: responses[status],
+  };
 
   return (
     <div className="api-operation">
@@ -259,8 +264,8 @@ function OperationPage({ data }) {
               {route
                 .split("/")
                 .slice(1)
-                .map((part, index) => (
-                  <React.Fragment key={index}>
+                .map((part, index, segments) => (
+                  <React.Fragment key={segments.slice(0, index + 1).join("/")}>
                     <wbr />/{part}
                   </React.Fragment>
                 ))}

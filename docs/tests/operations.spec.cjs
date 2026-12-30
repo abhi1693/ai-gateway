@@ -226,6 +226,10 @@ test("language menu supports keyboard selection and cancellation", async ({
   await expect(
     menu.getByRole("menuitemradio", { checked: true }),
   ).toBeFocused();
+  await menu.focus();
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(menu.getByText("cURL")).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByText("Python")).toBeFocused();
   await page.keyboard.press("Escape");

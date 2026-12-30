@@ -17,6 +17,15 @@ JSON = "application/json"
 FORM = "multipart/form-data"
 TEXT = {"type": "string"}
 FILE = {"type": "string", "format": "binary"}
+CHAT_ROUTE = "chat/completions"
+SPEECH_PATH = "/v1/audio/speech"
+CANCEL_SUFFIX = "/cancel"
+MODEL_ID = "<model>"
+BATCH_ID = "<batch_id>"
+RESPONSE_ID = "<response_id>"
+GREETING = "Good morning."
+FRENCH_REPLY = "Bonjour !"
+CHAT_PATH = "/v1/" + CHAT_ROUTE
 Obj = dict[str, Any]
 
 
@@ -97,7 +106,7 @@ def request_media(path: str, body: Obj) -> Obj:
                 {"type": "null"},
             ]
         }
-    if "input" in properties and path != "/v1/audio/speech":
+    if "input" in properties and path != SPEECH_PATH:
         properties["input"] = {
             "anyOf": [TEXT, {"type": "array", "items": {}}],
             "description": "Text or input items for the selected model.",
@@ -108,18 +117,18 @@ def request_media(path: str, body: Obj) -> Obj:
             "additionalProperties": TEXT,
             "description": "String key-value pairs for your application.",
         }
-    if path in ("/v1/chat/completions", "/v1/messages", "/v1/responses"):
+    if path in (CHAT_PATH, "/v1/messages", "/v1/responses"):
         properties["stream"] = {
             "type": "boolean",
             "default": False,
             "description": "Return server-sent events as the model generates output.",
         }
-    if path in ("/v1/chat/completions", "/v1/responses"):
+    if path in (CHAT_PATH, "/v1/responses"):
         properties["store"] = {
             "type": "boolean",
             "description": "Save the result for retrieval by ID.",
         }
-    if path == "/v1/audio/speech":
+    if path == SPEECH_PATH:
         properties["response_format"] = {
             **TEXT,
             "enum": ["mp3", "wav"],
@@ -146,21 +155,118 @@ def request_media(path: str, body: Obj) -> Obj:
     return spec
 
 
+def response_content(path: str, result: Obj | str, stream: bool) -> Obj:
+    content = (
+        {result: {"schema": FILE}} if isinstance(result, str) else {JSON: media(result)}
+    )
+    if path == SPEECH_PATH:
+        content["audio/wav"] = {"schema": FILE}
+    if path in ("/v1/audio/transcriptions", "/v1/audio/translations"):
+        content["text/plain"] = {"schema": TEXT}
+    if stream:
+        content["text/event-stream"] = {"schema": TEXT}
+    return content
+
+
+def operation_responses(
+    route: APIRoute,
+    method: str,
+    result: Obj | str,
+    description: str,
+    *,
+    accepted: bool,
+    stream: bool,
+) -> Obj:
+    path = route.path_format
+    content = response_content(path, result, stream)
+    unauthorized = error(401, "invalid_api_key", "Invalid or missing API token.")
+    success = {
+        "description": "Successful response" if JSON in content else description,
+        "content": content,
+    }
+    responses: Obj = {"200": success, "401": unauthorized}
+    if accepted:
+        responses["202"] = {
+            **success,
+            "description": "Accepted for processing. Check the status before fetching the result.",
+        }
+    if "{job_id}" in path:
+        responses["404"] = error(
+            404, "job_not_found", "No job with this ID is available to this token."
+        )
+    if path in ("/v1/jobs/{job_id}/result", "/v1/videos/{video_id}/content"):
+        responses["409"] = error(
+            409,
+            "job_pending",
+            "Processing is still in progress. Check the status before retrying.",
+        )
+        responses["410"] = error(410, "job_expired", "The saved result has expired.")
+    if path == "/v1/models" and method == "GET":
+        responses["400"] = error(
+            400, "invalid_model_purpose", "Choose one supported purpose."
+        )
+        responses["503"] = error(
+            503,
+            "model_catalog_unavailable",
+            "The model catalog is temporarily unavailable.",
+        )
+    if path in (CHAT_PATH, CHAT_PATH + "/validate") and method == "POST":
+        responses["400"] = error(
+            400, "invalid_token_limit", "Check the requested output token limit."
+        )
+        responses["404"] = error(
+            404, "model_not_found", "Check the model ID against List models."
+        )
+    for code, detail in route.responses.items():
+        if int(code) >= 400 and str(code) not in responses:
+            responses[str(code)] = {"description": detail["description"]}
+    return responses
+
+
+def multipart_body(path: str, form: Obj) -> Obj:
+    properties = {
+        k: FILE if v is None else {**TEXT, "example": v} for k, v in form.items()
+    }
+    if path in ("/v1/audio/transcriptions", "/v1/audio/translations"):
+        properties["response_format"] = {
+            **TEXT,
+            "enum": ["json", "text"],
+            "default": "json",
+        }
+        properties["language"] = {
+            **TEXT,
+            "description": "Two or three lowercase letters identifying the source language.",
+        }
+    return {
+        "required": True,
+        "content": {
+            FORM: {
+                "schema": {
+                    "type": "object",
+                    "properties": properties,
+                    "required": list(form),
+                }
+            }
+        },
+    }
+
+
 def export() -> Obj:
-    config = Settings(
-        providers={"demo": {"base_url": "https://example.invalid/v1"}},
-        projects={"demo": {"providers": ["demo"]}},
+    config = Settings.model_validate(
+        {
+            "providers": {"demo": {"base_url": "https://example.invalid/v1"}},
+            "projects": {"demo": {"providers": ["demo"]}},
+        }
     )
     app = gateway(config)
     routes = {
         (method, route.path_format): route
         for route in app.routes
         if isinstance(route, APIRoute) and route.path.startswith("/v1/")
-        for method in route.methods
+        for method in (route.methods or ())
     }
     paths: Obj = {}
     tags: list[str] = []
-    unauthorized = error(401, "invalid_api_key", "Invalid or missing API token.")
     model = {
         "id": "research",
         "object": "model",
@@ -170,7 +276,7 @@ def export() -> Obj:
     }
     message = {"role": "user", "content": "Say hello in French."}
     chat = {"model": "research", "messages": [message]}
-    answer = {"role": "assistant", "content": "Bonjour !"}
+    answer = {"role": "assistant", "content": FRENCH_REPLY}
     completion = {
         "object": "chat.completion",
         "choices": [{"index": 0, "message": answer, "finish_reason": "stop"}],
@@ -183,24 +289,24 @@ def export() -> Obj:
     conversation = {"object": "conversation", "id": "<conversation_id>", **metadata}
     batch = {
         "object": "batch",
-        "id": "<batch_id>",
+        "id": BATCH_ID,
         "request_counts": {"total": 1, "completed": 0, "failed": 0},
     }
     msg_batch = {
         "type": "message_batch",
-        "id": "<batch_id>",
+        "id": BATCH_ID,
         "processing_status": "in_progress",
     }
     file = {"object": "file", "id": "<file_id>", "purpose": "batch"}
     upload = {"object": "upload", "id": "<upload_id>", "status": "pending"}
     response = {
         "object": "response",
-        "id": "<response_id>",
+        "id": RESPONSE_ID,
         "output": [
             {
                 "type": "message",
                 "role": "assistant",
-                "content": [{"type": "output_text", "text": "Bonjour !"}],
+                "content": [{"type": "output_text", "text": FRENCH_REPLY}],
             }
         ],
     }
@@ -214,7 +320,7 @@ def export() -> Obj:
     listing = {"object": "list", "data": []}
     image = {"data": [{"b64_json": "<base64-image>"}]}
     prompt = "A lighthouse in morning fog"
-    speech = {"text": "Good morning."}
+    speech = {"text": GREETING}
     purpose = {
         "name": "purpose",
         "in": "query",
@@ -263,100 +369,21 @@ def export() -> Obj:
             }
             for name in route.param_convertors
         ]
-        content = (
-            {result: {"schema": FILE}}
-            if isinstance(result, str)
-            else {JSON: media(result)}
-        )
-        if path == "/v1/audio/speech":
-            content["audio/wav"] = {"schema": FILE}
-        if path in ("/v1/audio/transcriptions", "/v1/audio/translations"):
-            content["text/plain"] = {"schema": TEXT}
-        if stream:
-            content["text/event-stream"] = {"schema": TEXT}
-        success = {
-            "description": "Successful response" if JSON in content else description,
-            "content": content,
-        }
-        responses: Obj = {"200": success, "401": unauthorized}
-        if accepted:
-            responses["202"] = {
-                **success,
-                "description": "Accepted for processing. Check the status before fetching the result.",
-            }
-        if "{job_id}" in path:
-            responses["404"] = error(
-                404, "job_not_found", "No job with this ID is available to this token."
-            )
-        if path in ("/v1/jobs/{job_id}/result", "/v1/videos/{video_id}/content"):
-            responses["409"] = error(
-                409,
-                "job_pending",
-                "Processing is still in progress. Check the status before retrying.",
-            )
-            responses["410"] = error(
-                410, "job_expired", "The saved result has expired."
-            )
-        if path == "/v1/models" and method == "GET":
-            responses["400"] = error(
-                400, "invalid_model_purpose", "Choose one supported purpose."
-            )
-            responses["503"] = error(
-                503,
-                "model_catalog_unavailable",
-                "The model catalog is temporarily unavailable.",
-            )
-        if (
-            path in ("/v1/chat/completions", "/v1/chat/completions/validate")
-            and method == "POST"
-        ):
-            responses["400"] = error(
-                400, "invalid_token_limit", "Check the requested output token limit."
-            )
-            responses["404"] = error(
-                404, "model_not_found", "Check the model ID against List models."
-            )
-        for code, detail in route.responses.items():
-            if int(code) >= 400 and str(code) not in responses:
-                responses[str(code)] = {"description": detail["description"]}
         op: Obj = {
             "tags": [group],
             "summary": title,
             "operationId": op_id[0].lower() + op_id[1:],
             "description": description,
             "parameters": [*fields, *params],
-            "responses": responses,
+            "responses": operation_responses(
+                route, method, result, description, accepted=accepted, stream=stream
+            ),
         }
         if body is not None:
             spec = request_media(path, body)
             op["requestBody"] = {"required": not optional, "content": {JSON: spec}}
         if form:
-            properties = {
-                k: FILE if v is None else {**TEXT, "example": v}
-                for k, v in form.items()
-            }
-            if path in ("/v1/audio/transcriptions", "/v1/audio/translations"):
-                properties["response_format"] = {
-                    **TEXT,
-                    "enum": ["json", "text"],
-                    "default": "json",
-                }
-                properties["language"] = {
-                    **TEXT,
-                    "description": "Two or three lowercase letters identifying the source language.",
-                }
-            op["requestBody"] = {
-                "required": True,
-                "content": {
-                    FORM: {
-                        "schema": {
-                            "type": "object",
-                            "properties": properties,
-                            "required": list(form),
-                        }
-                    }
-                },
-            }
+            op["requestBody"] = multipart_body(path, form)
         paths.setdefault(path, {})[method.lower()] = op
         return op
 
@@ -395,7 +422,7 @@ def export() -> Obj:
     group = "Chat"
     add(
         "POST",
-        "chat/completions",
+        CHAT_ROUTE,
         "Create chat completion",
         "Send a conversation to a chat model or alias. Read choices[0].message.content for the reply, or set stream to true for server-sent events.",
         completion,
@@ -417,7 +444,7 @@ def export() -> Obj:
     )
     add(
         "OPTIONS",
-        "chat/completions",
+        CHAT_ROUTE,
         "Inspect chat capabilities",
         "Check request limits and supported options. Supply a model to inspect its routing capabilities.",
         {"object": "capabilities", "method": "POST"},
@@ -432,7 +459,7 @@ def export() -> Obj:
     )
     add(
         "GET",
-        "chat/completions",
+        CHAT_ROUTE,
         "List saved completions",
         "List completions saved with store set to true.",
         listing,
@@ -486,7 +513,7 @@ def export() -> Obj:
         "Count response tokens",
         "Use a direct model ID to count input tokens before requesting a response.",
         {"object": "response.input_tokens", "input_tokens": 6},
-        {**inputs, "model": "<model>"},
+        {**inputs, "model": MODEL_ID},
     )
     add(
         "POST",
@@ -519,17 +546,17 @@ def export() -> Obj:
     )
     add(
         "POST",
-        saved + "/cancel",
+        saved + CANCEL_SUFFIX,
         "Cancel response",
         "Request cancellation of a background response.",
-        {"id": "<response_id>", "status": "cancelled"},
+        {"id": RESPONSE_ID, "status": "cancelled"},
     )
     add(
         "DELETE",
         saved,
         "Delete response",
         "Remove a stored response by ID.",
-        {"object": "response.deleted", "id": "<response_id>", "deleted": True},
+        {"object": "response.deleted", "id": RESPONSE_ID, "deleted": True},
     )
 
     group = "Conversations"
@@ -605,7 +632,7 @@ def export() -> Obj:
         {
             "type": "message",
             "role": "assistant",
-            "content": [{"type": "text", "text": "Bonjour !"}],
+            "content": [{"type": "text", "text": FRENCH_REPLY}],
         },
         messages,
         stream=True,
@@ -616,7 +643,7 @@ def export() -> Obj:
         "Count message tokens",
         "Use a direct model ID to count tokens for an Anthropic Messages input before generating a reply.",
         {"input_tokens": 6},
-        {**chat, "model": "<model>"},
+        {**chat, "model": MODEL_ID},
     )
     group = "Embeddings and ranking"
     add(
@@ -630,7 +657,7 @@ def export() -> Obj:
                 {"object": "embedding", "index": 0, "embedding": [0.12, -0.04, 0.31]}
             ],
         },
-        {"model": "<model>", "input": "A quiet harbor"},
+        {"model": MODEL_ID, "input": "A quiet harbor"},
     )
     add(
         "POST",
@@ -644,7 +671,7 @@ def export() -> Obj:
             ]
         },
         {
-            "model": "<model>",
+            "model": MODEL_ID,
             "query": "Where do ships dock?",
             "documents": ["A hillside", "A harbor"],
         },
@@ -655,7 +682,7 @@ def export() -> Obj:
         "Check content",
         "Choose a model with purpose=moderation and inspect the flags for each input.",
         {"results": [{"flagged": False}]},
-        {"model": "<model>", "input": "Good morning."},
+        {"model": MODEL_ID, "input": GREETING},
     )
     group = "Decisions"
     add(
@@ -694,7 +721,7 @@ def export() -> Obj:
         "Generate image",
         "Choose a model with purpose=image and describe the image. Decode b64_json to save the result.",
         image,
-        {"model": "<model>", "prompt": prompt},
+        {"model": MODEL_ID, "prompt": prompt},
     )
     add(
         "POST",
@@ -702,7 +729,7 @@ def export() -> Obj:
         "Edit image",
         "Upload the source image with a prompt describing the change. Choose an image model that supports edits.",
         image,
-        form={"model": "<model>", "image": None, "prompt": "Change the sky to sunset."},
+        form={"model": MODEL_ID, "image": None, "prompt": "Change the sky to sunset."},
     )
     add(
         "POST",
@@ -710,7 +737,7 @@ def export() -> Obj:
         "Create image variation",
         "Upload a source image to a model that supports variations.",
         image,
-        form={"model": "<model>", "image": None},
+        form={"model": MODEL_ID, "image": None},
     )
     group = "Audio"
     add(
@@ -719,7 +746,7 @@ def export() -> Obj:
         "Transcribe audio",
         "Choose a model with purpose=transcription. Upload a recording as a file to get the transcript.",
         speech,
-        form={"model": "<model>", "file": None},
+        form={"model": MODEL_ID, "file": None},
     )
     add(
         "POST",
@@ -727,7 +754,7 @@ def export() -> Obj:
         "Translate audio",
         "Choose a model with purpose=translation and upload the recording to translate into English.",
         speech,
-        form={"model": "<model>", "file": None},
+        form={"model": MODEL_ID, "file": None},
     )
     add(
         "POST",
@@ -735,7 +762,7 @@ def export() -> Obj:
         "Generate speech",
         "Use purpose=speech to find a model and its voices. Save the response as an MP3 file or request wav with response_format.",
         "audio/mpeg",
-        {"model": "<model>", "voice": "<voice>", "input": "Good morning."},
+        {"model": MODEL_ID, "voice": "<voice>", "input": GREETING},
     )
     group = "Videos"
     add(
@@ -744,7 +771,7 @@ def export() -> Obj:
         "Create video",
         "Choose a model with purpose=video and submit a prompt. Poll the returned video ID until the video is ready.",
         video,
-        {"model": "<model>", "prompt": prompt},
+        {"model": MODEL_ID, "prompt": prompt},
         accepted=True,
         params=(key,),
     )
@@ -797,7 +824,7 @@ def export() -> Obj:
         "Check queue and retention limits before submitting a job.",
         {
             "object": "inference.job.capabilities",
-            "input": "/v1/chat/completions",
+            "input": CHAT_PATH,
             "stream": False,
         },
     )
@@ -878,7 +905,7 @@ def export() -> Obj:
     )
     add(
         "POST",
-        saved + "/cancel",
+        saved + CANCEL_SUFFIX,
         "Cancel batch",
         "Stop pending requests in the batch. Check individual outcomes for work that already finished.",
         batch,
@@ -910,10 +937,10 @@ def export() -> Obj:
     )
     add(
         "POST",
-        saved + "/cancel",
+        saved + CANCEL_SUFFIX,
         "Cancel message batch",
         "Request cancellation of pending messages in a batch.",
-        {"type": "message_batch", "id": "<batch_id>"},
+        {"type": "message_batch", "id": BATCH_ID},
     )
     add(
         "GET",
@@ -927,7 +954,7 @@ def export() -> Obj:
         saved,
         "Delete message batch",
         "Remove a message batch by ID.",
-        {"type": "message_batch_deleted", "message_batch_id": "<batch_id>"},
+        {"type": "message_batch_deleted", "message_batch_id": BATCH_ID},
     )
     group = "Files"
     saved = "files/{file_id}"
@@ -1001,7 +1028,7 @@ def export() -> Obj:
     )
     add(
         "POST",
-        saved + "/cancel",
+        saved + CANCEL_SUFFIX,
         "Cancel upload",
         "Discard an unfinished upload and its parts.",
         {**upload, "status": "cancelled"},

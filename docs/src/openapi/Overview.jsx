@@ -9,7 +9,7 @@ import groups from "@site/content/operations/groups.json";
 export default function Overview() {
   const download = useBaseUrl("/inference.openapi.json");
   const { origin } = useContext(Server);
-  const [status, select] = useState("200");
+  const [status, setStatus] = useState("200");
   return (
     <div className="api-operation">
       <div className="api-doc">
@@ -76,7 +76,7 @@ export default function Overview() {
         <ResponseExample
           codes={Object.keys(models.responses)}
           status={status}
-          select={select}
+          select={setStatus}
           response={models.responses[status]}
         />
       </div>

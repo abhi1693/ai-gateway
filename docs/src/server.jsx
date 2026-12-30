@@ -1,4 +1,10 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import CodeBlock from "@theme/CodeBlock";
 import useDocusaurusContext from "@docusaurus/useDocusaurusContext";
 import parseServer from "./parseServer";
@@ -22,21 +28,21 @@ export function ServerProvider({ children }) {
     }
   }, [hosted]);
 
-  function select(value) {
-    setOrigin(value);
-    try {
-      if (value === hosted) localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
-    } catch {
-      // Keep the selection for the current session.
+  const server = useMemo(() => {
+    function select(value) {
+      setOrigin(value);
+      try {
+        if (value === hosted) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+      } catch {
+        // Keep the selection for the current session.
+      }
     }
-  }
 
-  return (
-    <Server.Provider value={{ origin, select, hosted }}>
-      {children}
-    </Server.Provider>
-  );
+    return { origin, select, hosted };
+  }, [origin, hosted]);
+
+  return <Server.Provider value={server}>{children}</Server.Provider>;
 }
 
 export function ServerUrl({ path }) {

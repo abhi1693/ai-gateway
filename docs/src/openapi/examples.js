@@ -66,8 +66,6 @@ function python({ method, url, headers, query, body, form }) {
             form.filter((f) => !f.file).map((f) => [f.name, f.value]),
           ),
         ),
-    );
-    args.push(
       "files={" +
         form
           .filter((f) => f.file)
@@ -214,6 +212,33 @@ function ruby({ method, url, headers, query, form, body }) {
   return lines.join("\n");
 }
 
+function addGoForm(form, add) {
+  add("var body bytes.Buffer", "writer := multipart.NewWriter(&body)");
+  for (const f of form) {
+    if (f.file)
+      add(
+        "file, err := os.Open(" + quote(f.value) + ")",
+        "check(err)",
+        "defer file.Close()",
+        "part, err := writer.CreateFormFile(" +
+          quote(f.name) +
+          ", filepath.Base(file.Name()))",
+        "check(err)",
+        "_, err = io.Copy(part, file)",
+        "check(err)",
+      );
+    else
+      add(
+        "check(writer.WriteField(" +
+          quote(f.name) +
+          ", " +
+          quote(f.value) +
+          "))",
+      );
+  }
+  add("check(writer.Close())");
+}
+
 function go({ method, url, headers, query, body, form }) {
   const imports = ["io", "net/http", "os"];
   if (body) imports.push("strings");
@@ -222,7 +247,9 @@ function go({ method, url, headers, query, body, form }) {
     "package main",
     "",
     "import (",
-    ...imports.sort((a, b) => a.localeCompare(b)).map((name) => "    " + quote(name)),
+    ...imports
+      .toSorted((a, b) => a.localeCompare(b))
+      .map((name) => "    " + quote(name)),
     ")",
     "",
     "func check(err error) {",
@@ -232,32 +259,8 @@ function go({ method, url, headers, query, body, form }) {
     "func main() {",
   ];
   const add = (...code) => lines.push(...code.map((line) => "    " + line));
-  if (form) {
-    add("var body bytes.Buffer", "writer := multipart.NewWriter(&body)");
-    for (const f of form) {
-      if (f.file)
-        add(
-          "file, err := os.Open(" + quote(f.value) + ")",
-          "check(err)",
-          "defer file.Close()",
-          "part, err := writer.CreateFormFile(" +
-            quote(f.name) +
-            ", filepath.Base(file.Name()))",
-          "check(err)",
-          "_, err = io.Copy(part, file)",
-          "check(err)",
-        );
-      else
-        add(
-          "check(writer.WriteField(" +
-            quote(f.name) +
-            ", " +
-            quote(f.value) +
-            "))",
-        );
-    }
-    add("check(writer.Close())");
-  }
+  if (form) addGoForm(form, add);
+  const bodyReader = body ? "body" : "nil";
   if (body) add("body := strings.NewReader(`" + pretty(body, 4) + "`)");
   add(
     "req, err := http.NewRequest(" +
@@ -265,7 +268,7 @@ function go({ method, url, headers, query, body, form }) {
       ", " +
       quote(url) +
       ", " +
-      (form ? "&body" : body ? "body" : "nil") +
+      (form ? "&body" : bodyReader) +
       ")",
     "check(err)",
   );
@@ -337,7 +340,7 @@ function java({ method, url, headers, query, body, form }) {
             quote('"\r\nContent-Type: application/octet-stream\r\n\r\n') +
             "),",
           "    BodyPublishers.ofFile(file),",
-          '    BodyPublishers.ofString("\\r\\n"),',
+          String.raw`    BodyPublishers.ofString("\r\n"),`,
         );
       else
         add(
@@ -346,7 +349,10 @@ function java({ method, url, headers, query, body, form }) {
             "),",
         );
     }
-    add('    BodyPublishers.ofString("--" + boundary + "--\\r\\n")', ");");
+    add(
+      String.raw`    BodyPublishers.ofString("--" + boundary + "--\r\n")`,
+      ");",
+    );
   }
   if (body)
     add(

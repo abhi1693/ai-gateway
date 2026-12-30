@@ -55,6 +55,7 @@ export default function ChoiceMenu({ id, label, value, options, onChange }) {
       </button>
       <div
         role="menu"
+        tabIndex={-1}
         aria-label={label}
         className="api-options"
         id={id}
