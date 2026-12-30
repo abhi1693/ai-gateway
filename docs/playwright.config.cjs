@@ -10,5 +10,6 @@ module.exports = defineConfig({
   webServer: {
     command: "npm run serve -- --host 127.0.0.1 --port 4282 --no-open",
     url: baseURL,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
   },
 });

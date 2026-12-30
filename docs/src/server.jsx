@@ -5,7 +5,6 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import CodeBlock from "@theme/CodeBlock";
 import useDocusaurusContext from "@docusaurus/useDocusaurusContext";
 import parseServer from "./parseServer";
 
@@ -58,11 +57,4 @@ export function ServerUrl({ path }) {
 export function GatewayLink({ children }) {
   const { origin } = useContext(Server);
   return <a href={origin + "/"}>{children}</a>;
-}
-
-export function ServerCode({ children, ...props }) {
-  const { origin } = useContext(Server);
-  return (
-    <CodeBlock {...props}>{children.replaceAll("{server}", origin)}</CodeBlock>
-  );
 }

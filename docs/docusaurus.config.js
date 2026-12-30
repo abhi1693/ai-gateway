@@ -28,6 +28,7 @@ module.exports = {
       "classic",
       {
         blog: false,
+        sitemap: { ignorePatterns: ["/ai-gateway/search"] },
         docs: {
           path: "content",
           routeBasePath: "/",

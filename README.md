@@ -1011,6 +1011,30 @@ Set `DOCS_GATEWAY_URL=http://192.168.1.101:4501` and
 This keeps localhost available and allows the specified LAN origin. Recreate the docs and router
 services after changing these settings. Use HTTPS on untrusted networks.
 
+Set `DOCS_URL` to the public docs origin before building if it differs from `https://docs.wardnai.dev`.
+The build uses this origin for canonical URLs, the sitemap and discovery links. Serve `docs/build/` at
+`/ai-gateway/`. Each guide and API operation has an `index.md` alongside its HTML, with a Markdown
+alternate link in the page head. The Markdown uses the configured gateway URL, independent of a
+reader’s browser settings.
+
+To preview the production build, run `npm --prefix docs run serve -- --port 3000`. Open
+[the index](http://localhost:3000/llms.txt) to choose a page or
+[the full text](http://localhost:3000/llms-full.txt) to read all pages together. These files are
+generated during the production build. The Compose development server uses hot reload instead.
+
+For static hosting, map the following paths on the docs origin. On a shared domain, merge the
+sitemap and resource entries into the existing root files to preserve other sites’ discovery rules.
+
+| Public path | File in `docs/build/` |
+| --- | --- |
+| `/robots.txt` | `robots.txt` |
+| `/llms.txt` | `llms.txt` |
+| `/llms-full.txt` | `llms-full.txt` |
+| `/.well-known/ai-catalog.json` | `ai-catalog.json` |
+
+Enable compression for text assets and serve `.md` files as `text/markdown`. Cache fingerprinted
+assets under `/ai-gateway/assets/` separately from HTML and discovery files.
+
 The API Reference uses [the inference OpenAPI document](docs/static/inference.openapi.json).
 It covers workspace API token requests to the gateway’s HTTP endpoints under `/v1`.
 The browser client uses a separate contract in `frontend/openapi.json`.

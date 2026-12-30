@@ -7,5 +7,6 @@ RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 \
 COPY --chown=node:node docusaurus.config.js sidebars.js ./
 COPY --chown=node:node content/ ./content/
 COPY --chown=node:node src/ ./src/
+COPY --chown=node:node scripts/*.cjs ./scripts/
 COPY --chown=node:node static/ ./static/
 CMD ["npm", "start", "--", "--host", "0.0.0.0", "--port", "3000", "--no-open"]

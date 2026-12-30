@@ -3,9 +3,9 @@
   "private": true,
   "scripts": {
     "start": "docusaurus start",
-    "build": "docusaurus build",
-    "serve": "docusaurus serve",
-    "ci:coverage": "DOCS_COVERAGE=1 DOCUSAURUS_NO_PERSISTENT_CACHE=1 npm run ci:test && node tests/report.cjs",
+    "build": "docusaurus build && node scripts/publish.cjs",
+    "serve": "node scripts/serve.cjs",
+    "ci:coverage": "DOCS_COVERAGE=1 DOCUSAURUS_NO_PERSISTENT_CACHE=1 c8 --include='scripts/*.cjs' --reporter=json --reports-dir=../artifacts/docs-node npm run ci:test && node tests/report.cjs",
     "ci:test": "npm run build && npm test",
     "test": "playwright test"
   },
@@ -19,14 +19,20 @@
     "@fontsource-variable/inter": "6.0.1",
     "@lobehub/icons-static-svg": "1.107.0",
     "@mdx-js/react": "^3.1.0",
+    "cheerio": "1.2.0",
+    "compression": "1.8.2",
+    "express": "5.3.0",
     "lucide-static": "1.96.0",
     "prism-react-renderer": "^2.4.1",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "turndown": "7.2.5",
+    "turndown-plugin-gfm": "1.0.2"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
     "babel-plugin-istanbul": "7.0.1",
+    "c8": "12.0.0",
     "istanbul-lib-coverage": "3.2.2",
     "istanbul-lib-report": "3.0.1",
     "istanbul-reports": "3.2.0"

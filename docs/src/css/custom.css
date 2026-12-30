@@ -7,8 +7,15 @@
     format("woff2");
 }
 
+/* Match Inter's line wrapping while the web font loads. */
+@font-face {
+  font-family: "Inter fallback";
+  src: local("Arial"), local("Liberation Sans");
+  size-adjust: 107%;
+}
+
 html:root {
-  --ifm-font-family-base: Inter, system-ui, sans-serif;
+  --ifm-font-family-base: Inter, "Inter fallback", system-ui, sans-serif;
   --ifm-font-color-base: #354052;
   --ifm-font-weight-bold: 630;
   --ifm-heading-font-weight: 660;
@@ -76,6 +83,7 @@ html:root[data-theme="dark"] {
   color: var(--ifm-heading-color);
 }
 .navbar__logo {
+  aspect-ratio: 1;
   margin-right: 0.625rem;
 }
 .navbar__link {
@@ -782,10 +790,10 @@ article .theme-doc-toc-mobile {
 }
 
 html[data-theme="light"] {
-  .theme-code-block .token:is(.function, .keyword) {
+  .theme-code-block .token:is(.function, .keyword, .attr-name, .selector, .tag) {
     color: #074f85 !important;
   }
-  .theme-code-block .token:is(.number, .variable, .constant, .property) {
+  .theme-code-block .token:is(.boolean, .number, .variable, .constant, .property, .url, .symbol, .regex) {
     color: #006860 !important;
   }
   .theme-code-block .token.string {
