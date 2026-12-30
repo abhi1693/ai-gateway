@@ -1,0 +1,38 @@
+---
+title: AI Gateway vs OmniRoute
+sidebar_label: OmniRoute
+sidebar_position: 7
+sidebar_class_name: doc-compare
+slug: /compare/omniroute/
+description: Compare routing around provider quotas with controlling consumption by application and workspace.
+---
+
+**Keep a coding assistant from using the last of your ChatGPT allowance or silently spending on a paid fallback.** AI Gateway can stop using a subscription at a chosen percentage of reported usage and separately cap API spending for each application.
+
+<div className="product-comparison">
+
+| Decision | AI Gateway | OmniRoute |
+| --- | --- | --- |
+| Capacity | Set separate five-hour and weekly ChatGPT limits | Pool eligible free tiers, subscriptions and paid keys |
+| Exhaustion | Enforce a threshold or track it without blocking | Route around exhausted quotas using eligible alternatives |
+| Paid fallback | Restrict accounts by token and set a USD budget | Configure the providers available to a routing combination |
+
+</div>
+
+See [OmniRoute’s routing and free-tier guidance](https://github.com/cheaper-inference/OmniRoute).
+
+## When to choose each
+
+**Choose AI Gateway** when the priority is reserving subscription capacity and making paid fallback an explicit decision per application.
+
+**Choose OmniRoute** when you want to explore its broader catalog of eligible free endpoints and route coding tools across them.
+
+## Reserve capacity for interactive work
+
+![The five-hour limit is enforced at 75 percent while the weekly limit tracks usage at 90 percent](../documentation/budgets-and-costs/images/subscription-editor.png)
+
+Set the [five-hour window](/budgets-and-costs/subscription-limits/) to **75% · Enforce** and the weekly window to **90% · Track only**. At 75% reported five-hour usage, direct calls to the account return HTTP 429 with `subscription_quota_limit`. An alias may still select another eligible account.
+
+For subscription-only work, exclude paid accounts from both the route and the [token’s grants](/access-control/manage-tokens/). For paid overflow, add a separate [USD budget](/budgets-and-costs/budget-scopes-and-policies/). Usage reports can lag, so a threshold cannot guarantee an exact amount of unused quota.
+
+[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](../documentation/benchmarks/results.mdx)

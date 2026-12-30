@@ -1,0 +1,38 @@
+---
+title: AI Gateway vs TensorZero
+sidebar_label: TensorZero
+sidebar_position: 5
+sidebar_class_name: doc-compare
+slug: /compare/tensorzero/
+description: Choose between a model rollout and a broader experiment covering prompts, models and evaluation metrics.
+---
+
+**Give a new model 10% of live traffic and let the gateway hold it back if answer quality drops.** AI Gateway can use application feedback, retries and failures to move candidate traffic back to the control. Applications keep calling the same alias.
+
+<div className="product-comparison">
+
+| Decision | AI Gateway | TensorZero |
+| --- | --- | --- |
+| Unit of change | Control and candidate models behind one alias | Variants that can change prompts, models and inference settings |
+| Evidence | Acceptance, retries, p95 latency and tokens per accepted answer | Feedback, evaluations and experiment results |
+| Release | Automatically hold a declining candidate or manually pause and promote | Run A/B experiments and optimize variants |
+
+</div>
+
+See [TensorZero’s experimentation and evaluation tools](https://github.com/tensorzero/tensorzero).
+
+## When to choose each
+
+**Choose AI Gateway** when the release decision is whether an existing workload can move to a different model. You can tell whether a candidate recovered through the control even when the application got a successful reply.
+
+**Choose TensorZero** when your team also needs to develop prompt variants, run offline evaluations or optimize inference configurations.
+
+## Measure what users accept
+
+![AI Gateway routes 10 percent of traffic to a candidate model and keeps the current model as control](../documentation/routing/images/controlled-rollout.png)
+
+Set up a [controlled rollout](/routing/controlled-rollout/) and [rate the final answers](/monitoring/application-feedback/). Check **Activity → Rollout results**. Each request runs on one assigned path. A candidate that falls back to the control still counts toward the candidate’s results.
+
+The gateway checks the latest 20 qualifying results per path for the same token, alias and policy. It holds candidate traffic when the candidate’s 95% acceptance interval falls entirely below the control’s. [Review which results count](/routing/controlled-rollout/#why-traffic-is-held) before interpreting a small sample.
+
+[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](../documentation/benchmarks/results.mdx)

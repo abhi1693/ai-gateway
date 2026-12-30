@@ -1,0 +1,38 @@
+---
+title: AI Gateway vs OpenRouter
+sidebar_label: OpenRouter
+sidebar_position: 10
+sidebar_class_name: doc-providers-openrouter
+slug: /compare/openrouter/
+description: Understand which routing decisions AI Gateway makes before a request reaches OpenRouter.
+---
+
+**Keep OpenRouter’s catalog and decide which requests should reach it.** AI Gateway can compare a named OpenRouter model with direct provider accounts and local servers. Your app sends one model ID even as the eligible targets change.
+
+<div className="product-comparison">
+
+| Decision | AI Gateway | OpenRouter |
+| --- | --- | --- |
+| Routing decision | Select a model and account across local and hosted targets | Select a provider that serves the requested model |
+| Price controls | Apply a per-request estimated cost ceiling before ranking | Set upstream provider preferences and maximum pricing |
+| Visibility | Trace the account, model and retries across gateway targets | Inspect the upstream behind an OpenRouter request |
+
+</div>
+
+See [OpenRouter provider selection](https://openrouter.ai/docs/guides/routing/provider-selection).
+
+## When to choose each
+
+**Use both** when you want OpenRouter as one option alongside your own credentials or infrastructure. Use a [local-only alias](/routing/nested-aliases/) for private workloads and a separate route with OpenRouter for other traffic.
+
+**Use OpenRouter directly** when its catalog covers the entire workload and you primarily need to choose among hosts for the same model.
+
+## Check how the output limit changes cost
+
+![AI Gateway model requirements with a maximum estimated cost of 0.003 USD](../documentation/routing/images/estimated-cost-limit.png)
+
+[Connect OpenRouter](/providers/openrouter/) and shortlist two priced models. Choose [Lowest cost](/routing/smart-routing/lowest-cost/) and compare the same prompt with short and long output limits. A model with cheaper input can lose when its output costs more. A cost ceiling can exclude both models.
+
+The ceiling filters estimates. For the amount billed, compare [provider calls](/monitoring/provider-calls/) with the OpenRouter statement. OpenRouter can make additional routing decisions within one gateway attempt.
+
+[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](../documentation/benchmarks/results.mdx)

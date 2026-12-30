@@ -1,0 +1,38 @@
+---
+title: AI Gateway vs Portkey
+sidebar_label: Portkey
+sidebar_position: 4
+sidebar_class_name: doc-compare
+slug: /compare/portkey/
+description: Compare a managed Portkey gateway with a self-hosted AI Gateway deployment and plan credential and billing checks.
+---
+
+**Explain the gap between the gateway’s estimate and the provider’s invoice.** AI Gateway lets you trace a charge to a provider call, preview a correction and recalculate selected calls using your negotiated rates. Your team runs the gateway and stores the billing records in its own deployment.
+
+<div className="product-comparison">
+
+| Decision | AI Gateway | Portkey |
+| --- | --- | --- |
+| Operations | Your team runs the gateway, sign-in and PostgreSQL | Hosted service or self-hosted gateway |
+| Traffic | Change targets and failover rules behind an alias | Gateway configs define routing, retries and fallbacks |
+| Investigation | Match a provider reference to a call and correct its charge | Use request logs and gateway analytics to inspect usage |
+
+</div>
+
+See [Portkey deployment options](https://portkey.ai/docs/introduction/what-is-portkey) and [gateway configs](https://portkey.ai/docs/product/ai-gateway).
+
+## When to choose each
+
+**Choose AI Gateway** when finance needs to reconcile charges by account and operations needs to explain individual differences. You can verify a correction before changing recorded spend.
+
+**Choose hosted Portkey** when the priority is to avoid operating the gateway service yourself. If you self-host either product, check which upstream services receive prompts and who retains logs.
+
+## Verify one billing day before switching
+
+![AI Gateway previews a charge correction from $0.10 to $0.15 before applying it](../documentation/budgets-and-costs/images/correction-preview.png)
+
+Start with a dedicated provider account. [Compare a statement](/budgets-and-costs/provider-statement-reconciliation/) for one full UTC day. If the amount differs, match a provider reference and [preview a correction or repricing](/budgets-and-costs/cost-corrections-and-repricing/). The preview above shows the five-cent change in spend.
+
+Owners and admins can correct settled API calls within the 35-day call history window. Include any other clients using that account in your reconciliation.
+
+[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](../documentation/benchmarks/results.mdx)

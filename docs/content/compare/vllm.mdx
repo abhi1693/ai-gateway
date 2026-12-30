@@ -1,0 +1,40 @@
+---
+title: AI Gateway vs vLLM
+sidebar_label: vLLM
+sidebar_position: 9
+sidebar_class_name: doc-providers-vllm
+slug: /compare/vllm/
+description: Decide when to call a vLLM server directly and when to place AI Gateway in front of local inference.
+---
+
+**Replace a GPU server once for every app that uses it.** Put your vLLM replicas behind a shared internal alias. Applications keep their public model names while you change the pool, adjust the traffic split or take a server out of rotation.
+
+<div className="product-comparison">
+
+| Decision | AI Gateway | vLLM |
+| --- | --- | --- |
+| Model execution | Sends requests to running inference servers | Loads model weights and runs inference |
+| Capacity | Routes across accounts and servers using weighted or equal shares | Serves requests on the compute assigned to the model |
+| Client access | Grant different model permissions and budgets per token | Clients can connect directly to an OpenAI-compatible server |
+
+</div>
+
+See the [vLLM server reference](https://docs.vllm.ai/en/latest/serving/online_serving/openai_compatible_server/).
+
+## When to choose each
+
+**Use both** when several teams share GPUs. A [nested alias](/routing/nested-aliases/) lets each team keep its own output limit while the infrastructure team manages a common pool.
+
+**Use vLLM directly** for a single trusted client and server when the extra routing hop offers little value. AI Gateway does not supply model weights or GPU capacity.
+
+## Verify a shared pool before moving traffic
+
+![The Used by list identifies both application aliases that depend on a shared pool](../documentation/routing/images/shared-alias.png)
+
+[Connect the replicas](/providers/vllm/) as separate accounts. For servers with different capacities, start with a [weighted split](/routing/load-balancing/) and inspect **Logs → Provider calls → Call details → Alias path**. Check the shared pool’s **Used by** list before changing a target.
+
+:::note[Local-only traffic]
+Check every nested target and the token’s allowed accounts. A cloud fallback can receive the original request if a local server fails.
+:::
+
+[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](../documentation/benchmarks/results.mdx)

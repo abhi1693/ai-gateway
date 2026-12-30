@@ -90,6 +90,13 @@ gtag('js', new Date());`,
           className: "nav-api-reference",
           position: "left",
         },
+        {
+          type: "docSidebar",
+          sidebarId: "compare",
+          label: "Compare",
+          className: "nav-compare",
+          position: "left",
+        },
         { type: "custom-server", position: "right" },
         { type: "search", position: "right" },
         {

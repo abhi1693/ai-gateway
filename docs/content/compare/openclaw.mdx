@@ -1,0 +1,38 @@
+---
+title: AI Gateway vs OpenClaw
+sidebar_label: OpenClaw
+sidebar_position: 8
+sidebar_class_name: doc-compare
+slug: /compare/openclaw/
+description: Separate assistant sessions and messaging channels from the credentials, model routes and budgets used for inference.
+---
+
+**Put a spending limit on one assistant without changing the model access of your other apps.** Give OpenClaw a dedicated AI Gateway token. If the assistant starts a costly loop, you can pause that token while other clients keep running.
+
+<div className="product-comparison">
+
+| Decision | AI Gateway | OpenClaw |
+| --- | --- | --- |
+| Responsibility | Restrict model access and account for inference spend | Run the assistant and maintain conversations |
+| Credentials | Store provider credentials and issue a restricted token | Configure the assistant’s model connection |
+| Troubleshooting | Inspect provider attempts, retries and cost | Inspect sessions, channel delivery and tool execution |
+
+</div>
+
+See [OpenClaw’s assistant and channel features](https://docs.openclaw.ai/concepts/features).
+
+## When to choose each
+
+**Use both** when an assistant shares provider accounts with other applications. A dedicated token gives it independent [rate and token limits](/access-control/rate-limits/) and a [daily spending budget](/budgets-and-costs/budget-scopes-and-policies/).
+
+**Use OpenClaw directly** when its provider connection already meets your needs and you do not need a separate control point. AI Gateway cannot replace the assistant runtime.
+
+## Check the boundary of a limit
+
+![A token limited to 30 requests per minute and 50,000 tokens per day](../documentation/access-control/images/usage-limits.png)
+
+Point an OpenAI-compatible model connection at the gateway with a [dedicated test token](/access-control/manage-tokens/). Send a follow-up message, pause the token and confirm the next inference request is blocked. Verify that a second application using its own token can still call the model.
+
+A tool that contacts a provider directly bypasses the gateway. Token budgets count usage after generation, so the last allowed request can cross the threshold.
+
+[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](../documentation/benchmarks/results.mdx)

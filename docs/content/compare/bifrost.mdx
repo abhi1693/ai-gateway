@@ -1,0 +1,39 @@
+---
+title: AI Gateway vs Bifrost
+sidebar_label: Bifrost
+sidebar_position: 3
+sidebar_class_name: doc-compare
+slug: /compare/bifrost/
+description: Compare Bifrost’s Go SDK and HTTP gateway with AI Gateway routing and request traces. Interpret published benchmarks.
+---
+
+**Decide what counts as a usable answer before you pay for another attempt.** AI Gateway can flag a schema mismatch even when the provider returns HTTP 200. You can let a failed check trigger escalation while keeping an outage from sending the request to another provider.
+
+<div className="product-comparison">
+
+| Decision | AI Gateway | Bifrost |
+| --- | --- | --- |
+| Deployment | Operate routes in a self-hosted workspace | Embed the Go SDK or run the HTTP gateway |
+| Recovery | Choose retry conditions, attempt limits and validation-only escalation | Retry transient errors and configure fallback providers |
+| Model choice | Filter by requirements, then weight five scoring metrics | Use provider-qualified names or resolve models through the catalog |
+| Investigation | Inspect the alias path, validation failure and final model in one trace | Inspect gateway logs and distributed traces |
+
+</div>
+
+See [Bifrost deployment options](https://github.com/maximhq/bifrost#getting-started-options), [model resolution](https://docs.getbifrost.ai/quickstart/gateway/setting-up) and [retry policies](https://docs.getbifrost.ai/features/fallbacks).
+
+## When to choose each
+
+**Choose AI Gateway** for extraction workflows where an invalid answer needs different handling from an unavailable provider. You can also [weight cost, quality, latency, reliability and throughput](/routing/smart-routing/custom-score/) for routes that compare multiple models.
+
+**Choose Bifrost** when a Go service needs an embedded gateway or you want model resolution through its catalog.
+
+## Test an invalid answer and an outage
+
+![AI Gateway records an HTTP 200 response as failed because the output violates the schema](../documentation/monitoring/images/call-details.png)
+
+Configure a test alias with an output check, a backup and [Stop unless a validation check fails](/routing/failover/#choose-how-backups-are-selected). Have a mock primary return an invalid object, then repeat with the primary unavailable. Check [provider calls](/monitoring/provider-calls/) for a backup attempt after the invalid answer and no backup after the outage.
+
+Our in-process timings exclude the HTTP server. To compare latency, [run both gateways over HTTP](../documentation/benchmarks/reproduce.mdx#compare-two-http-gateways) with the same client and mock provider.
+
+[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](../documentation/benchmarks/results.mdx)

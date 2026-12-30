@@ -3,12 +3,13 @@ const { test, expect } = require("./coverage.cjs");
 test("navigation tabs open their landing pages", async ({ page }) => {
   await page.goto("./");
   const nav = page.getByRole("navigation", { name: "Main" });
-  await expect(nav.getByRole("link", { name: /^(Documentation|Providers|API Reference)$/ })).toHaveText([
-    "Documentation", "Providers", "API Reference",
+  await expect(nav.getByRole("link", { name: /^(Documentation|Providers|API Reference|Compare)$/ })).toHaveText([
+    "Documentation", "Providers", "API Reference", "Compare",
   ]);
   for (const [name, path] of [
     ["Providers", /\/ai-gateway\/providers\/?$/],
     ["API Reference", /\/ai-gateway\/api-reference\/?$/],
+    ["Compare", /\/ai-gateway\/compare\/?$/],
     ["Documentation", /\/ai-gateway\/$/],
   ]) {
     await nav.getByRole("link", { name, exact: true }).click();
@@ -350,4 +351,81 @@ test("Tag Manager initializes once across docs navigation", async ({ page }) => 
   expect(await page.evaluate(() => window.dataLayer.map(
     ([event, time]) => [event, time instanceof Date],
   ))).toEqual([["js", true]]);
+});
+
+test("search opens a comparison and its benchmark evidence", async ({ page }) => {
+  await page.goto("./");
+  const search = page.getByLabel("Search", { exact: true });
+  await search.click();
+  await search.pressSequentially("bifrost");
+  await page.getByRole("option").filter({ hasText: "AI Gateway vs Bifrost" }).first().click();
+  const article = page.getByRole("article");
+  await expect(article.getByRole("heading", { level: 1 })).toHaveText("AI Gateway vs Bifrost");
+  await article.getByRole("link", { name: "Gateway benchmark", exact: true }).click();
+  await expect(article.getByRole("heading", { level: 1 })).toHaveText("Gateway benchmark");
+  await expect(article.getByRole("link", { name: "Raw timings" })).toBeVisible();
+});
+
+test("compare is reachable on a phone and at the desktop breakpoint", async ({ page }) => {
+  await page.setViewportSize({ width: 997, height: 768 });
+  await page.goto("./");
+  const tab = page.getByRole("link", { name: "Compare", exact: true });
+  await expect(tab).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("link", { name: "GitHub", exact: true }).first()).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.getByRole("button", { name: "Toggle navigation bar" }).click();
+  const menu = page.locator(".navbar-sidebar");
+  await menu.getByRole("button", { name: /Back to main menu/ }).click();
+  await menu.getByRole("link", { name: "Compare", exact: true }).click();
+  await page.getByRole("article").getByRole("link", { name: "LiteLLM", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("AI Gateway vs LiteLLM");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test("a custom server leaves the brand and Compare visible", async ({ page }) => {
+  await page.goto("./compare/");
+  await page.getByRole("button", { name: /^Server:/ }).click();
+  await page.getByLabel("Custom server URL").fill("https://inference.example.org:8443");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1121, 1300, 1366, 1440, 1500]) {
+    await page.setViewportSize({ width, height: 800 });
+    const title = page.locator(".navbar__title");
+    expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth), String(width)).toBe(true);
+    const compare = await page.getByRole("link", { name: "Compare", exact: true }).boundingBox();
+    const server = await page.getByRole("button", { name: /^Server:/ }).boundingBox();
+    expect(compare.x + compare.width).toBeLessThanOrEqual(server.x);
+  }
+});
+
+test("each comparison pairs the products and links to a hands-on check", async ({ page }) => {
+  await page.goto("./compare/");
+  const links = page.locator("article table a");
+  const guides = await links.evaluateAll((items) =>
+    items.map((link) => ({ name: link.innerText, url: link.href })),
+  );
+  expect(guides).toHaveLength(9);
+  await page.setViewportSize({ width: 360, height: 780 });
+  for (const { name, url } of guides) {
+    await page.goto(url);
+    const article = page.getByRole("article");
+    const comparison = article.getByRole("table").first();
+    await expect(comparison.getByRole("columnheader", { name: "AI Gateway" })).toBeVisible();
+    await expect(comparison.getByRole("columnheader", { name, exact: true })).toBeVisible();
+    await expect(article.getByRole("link", { name: "Quick Start", exact: true })).toBeVisible();
+    await expect(article.getByRole("link", { name: "Gateway benchmark", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), name).toBe(360);
+  }
+});
+
+test("Documentation opens the benchmark results and reproduction guide", async ({ page }) => {
+  await page.goto("./");
+  const sidebar = page.getByRole("navigation", { name: /Docs sidebar/i });
+  await sidebar.getByRole("link", { name: "Gateway benchmark", exact: true }).click({timeout: 5000});
+  await expect(page).toHaveURL(/\/benchmarks\/$/);
+  const article = page.getByRole("article");
+  await expect(article.getByRole("cell", { name: "137.45" })).toBeVisible();
+  await article.getByRole("link", { name: "Reproduce the benchmark", exact: true }).click();
+  await expect(article).toContainText("PROFILE_REQUESTS=200");
+  await expect(article).toContainText("scripts/test-postgres.sh --profile-responses");
 });

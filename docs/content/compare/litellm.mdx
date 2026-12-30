@@ -1,0 +1,46 @@
+---
+title: AI Gateway vs LiteLLM
+sidebar_label: LiteLLM
+sidebar_position: 2
+sidebar_class_name: doc-compare
+slug: /compare/litellm/
+description: Compare the LiteLLM Python SDK and proxy with workspace routing, scoped tokens and failover in AI Gateway.
+---
+
+**Change how every app picks a model without shipping a client update.** Keep a single model name for routine translations and complex debugging. AI Gateway can favor cost for the first task and quality for the second, then show which model actually answered.
+
+<div className="product-comparison">
+
+| Decision | AI Gateway | LiteLLM |
+| --- | --- | --- |
+| Integration | Self-hosted HTTP gateway with a workspace dashboard | Python SDK or a shared HTTP proxy |
+| Routing | [Intent routing](/routing/intent-routing/) changes scoring by task | Router selects deployments by strategies such as latency, cost or usage |
+| Access | [API tokens](/access-control/manage-tokens/) scoped to aliases, accounts and models | Virtual keys with model access and budgets |
+| Provider choice | [14 built-in connections](/providers/), including local servers | Broader provider catalog, including Bedrock and Azure |
+| Changing a route | Restore an alias revision in the dashboard | Manage proxy model deployments or change the SDK router configuration |
+
+</div>
+
+Compare [LiteLLM’s SDK and proxy](https://docs.litellm.ai/docs/), [routing strategies](https://docs.litellm.ai/docs/routing) and [virtual keys](https://docs.litellm.ai/docs/proxy/virtual_keys).
+
+## When to choose each
+
+**Choose AI Gateway** when several applications share a model ID and the team operating the gateway needs to tune it by task. If a change performs poorly, [restore a previous revision](/routing/model-aliases/#restore-a-previous-version) without redeploying those applications.
+
+**Keep LiteLLM** when you need a provider outside our catalog or rely on in-process Python calls. Switching an embedded SDK to a gateway adds a network hop.
+
+## Try one LiteLLM model group
+
+![Intent routing with two Mistral models behind one AI Gateway alias](../documentation/routing/images/intent-targets.png)
+
+1. Recreate one group as a [model alias](/routing/model-aliases/) with the same public name. Connect two eligible answer models and configure an Intent decision model.
+2. Give one test client a new gateway token and change its base URL. Recreate the key’s restrictions and budget. LiteLLM virtual keys and spend history do not transfer automatically.
+3. Send a short translation and a debugging task. In [provider calls](/monitoring/provider-calls/), compare the decision and answer calls, the selected model and the total cost. The same model can win both rankings.
+
+:::note[Account for classification]
+The decision call also counts toward the budget. If an application handles only one task, start with [direct routing](/routing/direct-routing/) to avoid that extra call.
+:::
+
+**Performance evidence.** In our [in-process test](../documentation/benchmarks/results.mdx#results), a direct JSON request at concurrency one took 13.78 ms at p50. The two-target failover alias took 16.70 ms. Neither test ran Intent classification or LiteLLM.
+
+[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](../documentation/benchmarks/results.mdx)
