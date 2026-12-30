@@ -17,6 +17,22 @@ module.exports = {
   url: process.env.DOCS_URL || "https://docs.wardnai.dev",
   baseUrl: "/ai-gateway/",
   favicon: "wardn-ai.svg",
+  headTags: process.env.NODE_ENV === "production" ? [
+    {
+      tagName: "script",
+      attributes: {
+        async: true,
+        src: "https://www.googletagmanager.com/gtm.js?id=GTM-MK5W8C29",
+      },
+    },
+    {
+      tagName: "script",
+      attributes: {},
+      innerHTML: `window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());`,
+    },
+  ] : [],
   onBrokenLinks: "throw",
   onBrokenAnchors: "throw",
   markdown: {
