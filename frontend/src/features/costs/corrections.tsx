@@ -131,10 +131,24 @@ export function Corrections({
               >
                 <option value="provider_evidence">Enter provider charge</option>
                 <option value="confirmed_no_charge">Confirm no charge</option>
+                {entry.state === "unknown" &&
+                  entry.success &&
+                  entry.channel === "api" &&
+                  !Number(entry.reserved) && (
+                    <option value="apply_catalog_rates">
+                      Apply historical catalog rates
+                    </option>
+                  )}
                 <option value="apply_private_rates">Apply private rates</option>
               </Select>
             )}
           </Field>
+        )}
+        {entry && choice === "apply_catalog_rates" && (
+          <p className="cost-note">
+            Uses recorded quantities and a retained catalog from the time of the
+            call. The account and workspace revision must still match.
+          </p>
         )}
         {entry && choice === "provider_evidence" && (
           <AmountField

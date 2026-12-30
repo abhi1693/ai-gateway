@@ -549,3 +549,34 @@ test("provider sorting puts connected accounts first and treats disabled provide
   await expect(header).toHaveAttribute("aria-sort", "ascending");
   await expect(table.getByRole("row").last()).toContainText("OpenAI");
 });
+
+test("an unsupported saved provider warns on the account without flagging a custom endpoint", async ({
+  page,
+  app,
+}) => {
+  app.data.providers.main = {
+    ...oauthAccount("openai"),
+    provider_id: "retired",
+    has_key: true,
+    oauth: null,
+  };
+  app.data.providers.lab = {
+    ...app.data.providers.main,
+    provider_id: "custom-0123456789abcdef",
+  };
+  await app.open("/providers/connections");
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "Provider not registered for main" }),
+  ).toContainText("not registered");
+  await expect(page.getByRole("alert").filter({ hasText: "lab" })).toHaveCount(
+    0,
+  );
+  await app.open("/providers/connections/provider-main");
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "Provider not registered for main" }),
+  ).toContainText("catalog rates");
+});

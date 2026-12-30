@@ -39,6 +39,8 @@ For `token_budget_exhausted`, `token_budget_pending` or `token_rate_limit`, chec
 
 ## A successful call has no price
 
+Check **Provider accounts** for a registration warning. If a different gateway build no longer recognizes a saved provider, restore a build with that provider before retrying. Operators can look for `event=missing_model_rate` and the trace ID in gateway logs. For a past call, check whether [historical catalog rates](./cost-corrections-and-repricing.mdx#recover-a-missing-charge) are available.
+
 Open **Overview → Costs → Provider calls**. Read **Pricing** beside **Outcome**. In this example, the Writer call succeeded, but the gateway lacked the text input rate.
 
 ![A successful Writer call showing Unknown pricing, Missing text input rate and a dash in the USD column](./images/missing-input-rate.png)

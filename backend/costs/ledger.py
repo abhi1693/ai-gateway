@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Callable, Sequence
 from decimal import Decimal
@@ -282,6 +283,8 @@ def prepare_intent(meter: Meter, now: float) -> CostCall | None:
             "creator": contract.creator if contract else None,
         },
     )
+    if binding and binding.unsupported:
+        item.details["unsupported_provider"] = True
     item.reserved = quote or ZERO
     return item
 
@@ -416,6 +419,22 @@ async def _apply_receipt(
 ) -> None:
     item = settlement.item
     obs = meter.observation
+    if (
+        bill.state in INCOMPLETE
+        and bill.details.get("units")
+        and not bill.details.get("rates")
+    ):
+        unsupported = item.details.get("unsupported_provider")
+        if unsupported:
+            bill.details["reason"] = (
+                "Provider not registered in this gateway build. "
+                + bill.details.get("reason", "")
+            )
+        logging.getLogger(__name__).warning(
+            "event=missing_model_rate trace_id=%s reason=%s",
+            item.trace_id,
+            "unsupported_provider" if unsupported else "missing_rates",
+        )
     await settlement.apply(bill, meter.stats, obs.success)
     if obs.images:
         item.operation = "image"

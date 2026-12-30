@@ -45,6 +45,7 @@ class Binding:
     index: dict[str, Contract]
     service: str | None = None
     local: bool = False
+    unsupported: bool = False
 
     def resolve(self, model: str) -> Contract | None:
         if self.provider is None:
@@ -114,6 +115,12 @@ async def bindings(
             subscription=path.subscription,
             index=index,
             service=path.service,
+            unsupported=bool(
+                path.service == "custom"
+                and (saved := row.config["providers"][name].get("provider_id"))
+                and not saved.startswith("custom-")
+                and builtin(saved) is None
+            ),
             local=path.local_id is not None,
         )
         for name, path in paths.items()
