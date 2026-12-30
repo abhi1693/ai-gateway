@@ -22,7 +22,7 @@
   anchor-name: --server-trigger;
 }
 .trigger span {
-  max-width: 8rem;
+  max-width: clamp(6rem, 100vw - 76rem, 8rem);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -74,6 +74,7 @@
   border-color: currentColor;
 }
 .option small {
+  overflow-wrap: anywhere;
   display: block;
   color: var(--gateway-muted);
 }
@@ -108,7 +109,7 @@
     padding: 0.55rem;
   }
 }
-@media (max-width: 996px) {
+@media (max-width: 576px) {
   .picker {
     margin-right: 3.5rem;
   }

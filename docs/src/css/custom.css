@@ -131,6 +131,7 @@ html:root[data-theme="dark"] {
   }
   .navbar__items--right {
     gap: 1.15rem;
+    margin-left: 1rem;
   }
   .navbar__search .navbar__search-input {
     border-radius: 0.55rem;
@@ -141,7 +142,6 @@ html:root[data-theme="dark"] {
 @media (min-width: 997px) and (max-width: 1299px) {
   .navbar__items--right {
     gap: 0.65rem;
-    margin-left: 1rem;
   }
   .navbar__items--right .nav-github {
     font-size: 0;
@@ -164,6 +164,27 @@ html:root[data-theme="dark"] {
     --ifm-navbar-padding-horizontal: 1rem;
     --ifm-navbar-height: 3.75rem;
   }
+}
+@media (min-width: 577px) and (max-width: 996px) {
+  /* Keep the expanded search field in the navbar's flex layout. */
+  .navbar__items--right > :has(> .navbar__search) {
+    position: static;
+  }
+  .navbar__search .navbar__search-input {
+    width: clamp(12rem, 32vw, 17rem);
+    height: 2.25rem;
+    border-radius: 0.55rem;
+  }
+}
+@media (max-width: 576px) {
+  .navbar__search:focus-within > svg {
+    display: none;
+  }
+  .navbar__search .navbar__search-input:focus {
+    width: min(16rem, 100vw - 12.75rem);
+    font-size: 1rem;
+    padding-inline: 0.5rem 2rem;
+  }
   .navbar__search .navbar__search-input:not(:focus) {
     border-color: transparent;
   }
@@ -171,9 +192,6 @@ html:root[data-theme="dark"] {
 @media (max-width: 360px) {
   .navbar__title {
     font-size: 1rem;
-  }
-  .navbar__search .navbar__search-input:focus {
-    width: 6.875rem;
   }
 }
 
@@ -734,6 +752,36 @@ article .theme-doc-toc-mobile {
   @media (max-width: 576px) {
     :is(th, td) {
       padding: 0.55rem 0.65rem;
+    }
+  }
+}
+
+/* Pair each setting with its explanation when columns would crowd the text. */
+@media (max-width: 520px) {
+  .theme-doc-markdown table:not(.provider-directory table, :has(th:nth-child(3))) {
+    width: 100%;
+    thead, tbody, tr, td {
+      display: block;
+    }
+    thead tr {
+      display: flex;
+      flex-wrap: wrap;
+      background: var(--gateway-bg);
+    }
+    th + th {
+      padding-inline-start: 0;
+    }
+    th + th::before {
+      content: "/ ";
+      color: var(--gateway-muted);
+    }
+    td:first-child {
+      white-space: normal;
+      font-weight: 600;
+      padding-bottom: 0.15rem;
+    }
+    td + td {
+      padding-top: 0;
     }
   }
 }

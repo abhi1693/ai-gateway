@@ -323,9 +323,11 @@ body:has(.doc-api-overview)
     margin-top: 1.35rem;
   }
   .api-examples {
-    position: sticky;
-    top: calc(var(--ifm-navbar-height) + 1.5rem);
     align-self: start;
+    @media (min-height: 550px) {
+      position: sticky;
+      top: calc(var(--ifm-navbar-height) + 1.5rem);
+    }
   }
 }
 
@@ -366,11 +368,15 @@ body:has(.doc-api-overview)
   font-size: 0.72rem;
 }
 @media (min-width: 1150px) {
+  .api-examples {
+    /* Split the remaining height after the navbar, toolbars and gaps. */
+    --example-height: max(10rem, 50dvh - 7rem);
+  }
   .api-examples .api-request pre {
-    max-height: clamp(12rem, 32vh, 24rem);
+    max-height: min(var(--example-height), 32dvh, 24rem);
   }
   .api-examples .response-example pre {
-    max-height: clamp(14rem, 40vh, 38rem);
+    max-height: min(var(--example-height), 40dvh, 38rem);
   }
 }
 @media (max-width: 520px) {
