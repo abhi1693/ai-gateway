@@ -504,6 +504,39 @@ test("an empty Ollama account explains that a model has to be installed", async 
   ).toBeVisible();
 });
 
+test("provider rates distinguish flat, missing and conditional token prices", async ({
+  page,
+  app,
+}) => {
+  app.data.providers.main = {
+    ...oauthAccount("openai"),
+    has_key: true,
+    oauth: null,
+  };
+  const data = models();
+  const chat = data[0].insights["vendor/chat"];
+  Object.assign(chat.values, { input_usd: 0, output_usd: 0.75 });
+  chat.sources.output_usd = "Registry";
+  chat.times.Registry = 1798588800;
+  await page.route("**/api/workspace/models?*", (route) =>
+    route.fulfill({ json: data }),
+  );
+  await app.open("/providers/connections/provider-main");
+  const table = page.getByRole("table", { name: "supported models" });
+  const row = (name) => table.getByRole("row").filter({ hasText: name });
+  await expect(table.getByText("Input / 1M")).toBeVisible();
+  await expect(table.getByText("Output / 1M")).toBeVisible();
+  await expect(row("vendor/chat")).toContainText("$0$0.75");
+  await expect(row("image")).toContainText("Unknown");
+  await expect(row("tiered")).toContainText("Tiered");
+  await expect(row("paid")).toContainText("$0.05 / request");
+  await page.route("**/api/workspace/models", (route) =>
+    route.fulfill({ json: data }),
+  );
+  await table.getByRole("link", { name: "vendor/chat" }).click();
+  await expect(page.getByText(/Registry · Reviewed/)).toBeVisible();
+});
+
 test("a catalog refresh failure identifies stale models and a later success restores the list", async ({
   page,
   app,
@@ -548,4 +581,27 @@ test("provider sorting puts connected accounts first and treats disabled provide
   await header.getByRole("button").click();
   await expect(header).toHaveAttribute("aria-sort", "ascending");
   await expect(table.getByRole("row").last()).toContainText("OpenAI");
+});
+
+test("a stale input price is not offered as a current rate", async ({
+  page,
+  app,
+}) => {
+  app.data.providers.main = {
+    ...oauthAccount("openai"),
+    has_key: true,
+    oauth: null,
+  };
+  const data = models();
+  const chat = data[0].insights["vendor/chat"];
+  chat.values.input_usd = 5;
+  chat.sources.input_usd = "Registry";
+  chat.stale = ["Registry"];
+  await page.route("**/api/workspace/models?*", (route) =>
+    route.fulfill({ json: data }),
+  );
+  await app.open("/providers/connections/provider-main");
+  const row = page.getByRole("row").filter({ hasText: "vendor/chat" });
+  await expect(row).toContainText("Stale");
+  await expect(row).not.toContainText("$5");
 });

@@ -6,6 +6,7 @@ import { ErrorToast } from "@/ui/organisms/notifications";
 import {
   modelLimit,
   contextColumn,
+  rateColumn,
   accessColumn,
 } from "@/features/models/model-columns";
 import { Box } from "lucide-react";
@@ -60,7 +61,7 @@ export function ProviderModels({
   if (accounts.length > 1)
     columns.push({ label: "Account", value: (m) => m.provider });
   if (models.some((m) => modelLimit(m) != null)) columns.push(contextColumn);
-  columns.push(accessColumn);
+  columns.push(rateColumn("input"), rateColumn("output"), accessColumn);
   if (!individual && accounts[0]?.id !== "typesafe")
     columns.push({
       label: "Direct model ID",
