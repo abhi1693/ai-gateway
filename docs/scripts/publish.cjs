@@ -103,6 +103,7 @@ function readPage(url, base) {
   prepareCode($);
   const operation = operations.get("/" + relative);
   prepareOperation($, operation);
+  article.find("button > img").unwrap();
   article
     .find(".hash-link, svg, button, [popover], .theme-doc-toc-mobile")
     .remove();

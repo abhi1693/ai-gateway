@@ -54,6 +54,7 @@ test("the Markdown index covers every sitemap page and preserves examples", asyn
     expect(full.includes(text.trim()), link).toBe(true);
   }
   expect(full).toContain("docker compose up");
+  expect(full).toContain("![Organization name set to Acme Studio");
   expect(full).toContain("Bearer <gateway-token>");
   expect(full).toMatch(/curl --request GET \\\n +--url '/);
 });
