@@ -26,6 +26,22 @@ Inside a workspace, open **Overview → Summary** for the same metrics scoped to
 
 When a percentage change appears below a metric, it compares the selected period with the preceding period of equal length. **No prior data** can also appear when the previous value was zero.
 
+## Compare workspace usage
+
+Open **Overview → Usage** in a workspace. Choose a time range and **Live traffic** or **Evaluations**. Switch between **Tokens**, **Costs** and **Requests** to see which models and projects account for the most usage.
+
+![Example workspace showing token usage by model and project, with provider and period selected for the breakdown](./images/workspace-usage.png)
+
+To find which project drove a cost increase, select **Costs**. Under **Breakdown**, set **Rows** to **Project**, **Columns** to **Period** and **Interval (UTC)** to **Daily**. Choose **Chart** to spot changes over time or **Table** for exact amounts.
+
+Open **Filters** to narrow the report by model, provider, project, API token, alias, operation, source or Playground chat ID. Select **Apply filters**. **Export CSV** downloads all metrics for the selected groups, including counts of missing token totals and incomplete prices. If the report exceeds 1,000 groups, narrow the filters before exporting.
+
+:::note[How calls affect totals]
+Usage covers recorded provider calls. A request that retries with another model counts once in the overall total and once under each model it used. A response served entirely from the gateway cache has no provider call. **Prompt cache reads** counts calls with cached input tokens. **Cache savings** includes only savings the gateway could calculate.
+:::
+
+Select a timestamp in **Request history** to inspect the [request trace](./request-traces.mdx). Select a recent Playground chat ID to see only that chat’s calls. **Cost per active Playground user** groups calls by recorded chat author within each UTC month of the selected window. The median and 90th percentile use fully priced user totals. Shared API tokens do not identify individual users.
+
 ## Investigate a spike
 
 1. Switch between **Tokens**, **Requests** and **API spend** above the model chart. If token volume rose while request count stayed flat, open **Trends → Token breakdown** to compare uncached input, cached input and output.

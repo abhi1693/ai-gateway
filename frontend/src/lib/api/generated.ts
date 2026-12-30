@@ -297,6 +297,14 @@ export interface AccountToken {
   workspace_id: string;
 }
 
+export interface ActiveSpend {
+  active: number;
+  median: number | null;
+  month: string;
+  p90: number | null;
+  priced: number;
+}
+
 export interface ActivityGroup {
   cache_input: number;
   cached_tokens: number;
@@ -2916,6 +2924,43 @@ export interface Trial {
   token_id: string;
 }
 
+export interface UsageCell {
+  cached: number | null;
+  calls: number;
+  column: string | null;
+  cost: string | null;
+  hits: number;
+  input_tokens: number | null;
+  label: string | null;
+  latest: number | null;
+  missing_tokens: number;
+  output_tokens: number | null;
+  requests: number;
+  saved: string | null;
+  tokens: number | null;
+  unpriced: number;
+}
+
+export type UsageReportChoices = {[key: string]: string[]};
+
+export type UsageReportTokenNames = {[key: string]: string};
+
+export interface UsageReport {
+  as_of: number;
+  cells: UsageCell[];
+  chats: UsageCell[];
+  choices: UsageReportChoices;
+  models: UsageCell[];
+  more: boolean;
+  projects: UsageCell[];
+  recent: UsageCell[];
+  start: number;
+  token_names: UsageReportTokenNames;
+  total: UsageCell;
+  truncated: boolean;
+  users: ActiveSpend[];
+}
+
 export interface VideoSetting {
   enabled: boolean;
   revision: number;
@@ -4058,6 +4103,82 @@ export type RenameToken200 = {[key: string]: string};
 export type UpdateToken200 = {[key: string]: string};
 
 export type SetTokenStatus200 = {[key: string]: string};
+
+export type GetWorkspaceUsageReportParams = {
+  period?: GetWorkspaceUsageReportPeriod;
+  mode?: GetWorkspaceUsageReportMode;
+  rows?: GetWorkspaceUsageReportRows;
+  columns?: GetWorkspaceUsageReportColumns;
+  interval?: GetWorkspaceUsageReportInterval;
+  model?: string | null;
+  provider?: string | null;
+  token?: string | null;
+  project?: string | null;
+  operation?: string | null;
+  alias?: string | null;
+  source?: string | null;
+  chat_id?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 1000000
+   */
+  page?: number;
+};
+
+export type GetWorkspaceUsageReportPeriod = typeof GetWorkspaceUsageReportPeriod[keyof typeof GetWorkspaceUsageReportPeriod];
+
+
+export const GetWorkspaceUsageReportPeriod = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+  '30d': '30d',
+} as const;
+
+export type GetWorkspaceUsageReportMode = typeof GetWorkspaceUsageReportMode[keyof typeof GetWorkspaceUsageReportMode];
+
+
+export const GetWorkspaceUsageReportMode = {
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type GetWorkspaceUsageReportRows = typeof GetWorkspaceUsageReportRows[keyof typeof GetWorkspaceUsageReportRows];
+
+
+export const GetWorkspaceUsageReportRows = {
+  model: 'model',
+  provider: 'provider',
+  token: 'token',
+  project: 'project',
+  operation: 'operation',
+  alias: 'alias',
+  source: 'source',
+  period: 'period',
+} as const;
+
+export type GetWorkspaceUsageReportColumns = typeof GetWorkspaceUsageReportColumns[keyof typeof GetWorkspaceUsageReportColumns] | null;
+
+
+export const GetWorkspaceUsageReportColumns = {
+  model: 'model',
+  provider: 'provider',
+  token: 'token',
+  project: 'project',
+  operation: 'operation',
+  alias: 'alias',
+  source: 'source',
+  period: 'period',
+} as const;
+
+export type GetWorkspaceUsageReportInterval = typeof GetWorkspaceUsageReportInterval[keyof typeof GetWorkspaceUsageReportInterval];
+
+
+export const GetWorkspaceUsageReportInterval = {
+  day: 'day',
+  week: 'week',
+  month: 'month',
+} as const;
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
@@ -13947,6 +14068,115 @@ export const useSetTokenStatus = <TError = ErrorDetail,
       > => {
       return useMutation(getSetTokenStatusMutationOptions(options), queryClient);
     }
+
+export const getGetWorkspaceUsageReportUrl = (params?: GetWorkspaceUsageReportParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/usage?${stringifiedParams}` : `/api/workspace/usage`
+}
+
+/**
+ * @summary Usage Report
+ */
+export const getWorkspaceUsageReport = async (params?: GetWorkspaceUsageReportParams, options?: Parameters<typeof request>[1]): Promise<UsageReport> => {
+
+  return request<UsageReport>(getGetWorkspaceUsageReportUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkspaceUsageReportQueryKey = (params?: GetWorkspaceUsageReportParams,) => {
+    const queryKey = [
+    `/api/workspace/usage`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceUsageReport>>, ErrorDetail>;
+    }
+
+
+export const getGetWorkspaceUsageReportQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError = ErrorDetail>(params?: GetWorkspaceUsageReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkspaceUsageReportQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkspaceUsageReport>>> = ({ signal }) => getWorkspaceUsageReport(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError> }
+}
+
+export type GetWorkspaceUsageReportQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceUsageReport>>>
+export type GetWorkspaceUsageReportQueryError = ErrorDetail
+
+
+/** @summary Usage Report */
+export function useGetWorkspaceUsageReport<TData = Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError = ErrorDetail>(
+ params: undefined |  GetWorkspaceUsageReportParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceUsageReport>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceUsageReport>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError> }
+/** @summary Usage Report */
+export function useGetWorkspaceUsageReport<TData = Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError = ErrorDetail>(
+ params?: GetWorkspaceUsageReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceUsageReport>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceUsageReport>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError> }
+/** @summary Usage Report */
+export function useGetWorkspaceUsageReport<TData = Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError = ErrorDetail>(
+ params?: GetWorkspaceUsageReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError> }
+/** @summary Usage Report */
+export function useGetWorkspaceUsageReport<TData = Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError = ErrorDetail>(
+ params?: GetWorkspaceUsageReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError> } {
+
+  const queryOptions = getGetWorkspaceUsageReportQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceUsageReport>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getCancelGrokUrl = (attempt: string,) => {
 

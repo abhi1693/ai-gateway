@@ -6,7 +6,7 @@ from api.errors import error_response
 from fastapi import Depends, FastAPI, Query, Response, params
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from . import calls, controls, reconcile, totals
+from . import calls, controls, reconcile, totals, usage
 
 type Context = tuple[AsyncEngine, str, str | None]
 type WorkspaceContext = tuple[AsyncEngine, str, str]
@@ -18,6 +18,15 @@ def install(
     account_session: params.Depends,
     engine: AsyncEngine,
 ) -> None:
+    @api.get("/api/workspace/usage", operation_id="getWorkspaceUsageReport")
+    async def usage_report(
+        filters: Annotated[usage.UsageFilters, Query()],
+        user: Annotated[dict[str, Any], session],
+        response: Response,
+    ) -> usage.UsageReport:
+        response.headers["Cache-Control"] = "no-store"
+        return await usage.report(engine, user["identity"], user["owner"], filters)
+
     _routes(api, engine, "account", account_session)
     _routes(api, engine, "workspace", session)
 

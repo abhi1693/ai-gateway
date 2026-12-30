@@ -1,5 +1,6 @@
 "use client";
 
+import { Dashboard } from "@/features/usage/dashboard";
 import { CostView } from "@/features/costs/report/cost-view";
 import { params as costParams } from "@/features/costs/shared";
 import { useState } from "react";
@@ -55,7 +56,12 @@ function initialFilters(ctx: Scope, profile: boolean): Filters {
 
 const accountViews = { summary: "Overview", trends: "Trends", costs: "Costs" };
 
-const workspaceViews = { ...accountViews, summary: "Summary" };
+const workspaceViews = {
+  summary: "Summary",
+  usage: "Usage",
+  trends: "Trends",
+  costs: "Costs",
+};
 
 function isWorkspace(ctx: Scope): ctx is Context {
   return "owner" in ctx.data;
@@ -88,7 +94,7 @@ export function Report({
   const query = useActivity(
     scoped,
     { ...filters, measure: metric },
-    view !== "costs",
+    view !== "costs" && view !== "usage",
   );
   const data = query.data;
   function update(patch: Filters, measure = metric, nextView = view) {
@@ -119,6 +125,18 @@ export function Report({
       }}
     />
   );
+  if (view === "usage" && scoped)
+    return (
+      <div className="usage-report">
+        {navigation}
+        <Dashboard
+          key={ctx.data.owner}
+          period={filters.period}
+          mode={filters.mode}
+          change={(patch) => update(patch)}
+        />
+      </div>
+    );
   if (view === "costs")
     return (
       <div className="usage-report">
