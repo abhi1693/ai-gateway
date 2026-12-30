@@ -445,6 +445,9 @@ html:root[data-theme="dark"] {
 .doc-providers-anthropic {
   --icon: url("@lobehub/icons-static-svg/icons/anthropic.svg");
 }
+.doc-providers-cerebras {
+  --icon: url("@lobehub/icons-static-svg/icons/cerebras-color.svg");
+}
 .doc-providers-deepseek {
   --icon: url("@lobehub/icons-static-svg/icons/deepseek.svg");
 }

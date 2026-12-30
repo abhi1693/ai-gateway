@@ -23,6 +23,12 @@ providers:
     docs: https://docs.x.ai/docs/models
     homepage: https://x.ai
     status: https://status.x.ai
+  cerebras:
+    kind: host
+    description: Low-latency text generation and reasoning through Cerebras Inference.
+    docs: https://inference-docs.cerebras.ai/models/overview
+    homepage: https://www.cerebras.ai
+    status: https://status.cerebras.ai
   deepseek:
     kind: direct
     description: DeepSeek language models for conversation, coding and reasoning.

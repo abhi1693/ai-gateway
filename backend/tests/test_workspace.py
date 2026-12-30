@@ -1491,6 +1491,7 @@ async def test_provider_choices_and_url_defaults(storage, monkeypatch):
     monkeypatch.setenv("PROVIDER_PRIVATE_HOSTS", '["192.168.30.0/24"]')
     hosted = [
         "anthropic",
+        "cerebras",
         "deepseek",
         "groq",
         "mistral",

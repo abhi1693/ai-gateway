@@ -1,0 +1,32 @@
+schema: 1
+provider: cerebras
+source: https://inference-docs.cerebras.ai/models/overview
+reviewed: "2026-12-30"
+defaults:
+  operation: chat
+  protocols: [chat-completions]
+  inputs: [text]
+  outputs: [text]
+  reasoning: true
+  structured: true
+  open_weights: true
+  context: 131072
+  output_limit: 40960
+models:
+  - extends: openai/gpt-oss-120b
+    upstream_id: gpt-oss-120b
+    source: https://inference-docs.cerebras.ai/models/openai-oss
+    efforts: [low, medium, high]
+    prices:
+      - {direction: input, usd: 0.35}
+      - {direction: output, usd: 0.75}
+  - model: qwen/qwen-3.8-27b
+    upstream_id: qwen-3.8-27b
+    name: Qwen 3.8 27B
+    family: Qwen
+    description: Text chat and optional reasoning on Cerebras Shared Inference.
+    source: https://inference-docs.cerebras.ai/models/qwen-3.8-27b
+    efforts: [none, low, medium, high]
+    prices:
+      - {direction: input, usd: 0.99}
+      - {direction: output, usd: 1.49}
