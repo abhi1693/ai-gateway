@@ -417,3 +417,15 @@ test("each comparison pairs the products and links to a hands-on check", async (
     expect(await page.evaluate(() => document.documentElement.scrollWidth), name).toBe(360);
   }
 });
+
+test("Documentation opens the benchmark results and reproduction guide", async ({ page }) => {
+  await page.goto("./");
+  const sidebar = page.getByRole("navigation", { name: /Docs sidebar/i });
+  await sidebar.getByRole("link", { name: "Gateway benchmark", exact: true }).click({timeout: 5000});
+  await expect(page).toHaveURL(/\/benchmarks\/$/);
+  const article = page.getByRole("article");
+  await expect(article.getByRole("cell", { name: "137.45" })).toBeVisible();
+  await article.getByRole("link", { name: "Reproduce the benchmark", exact: true }).click();
+  await expect(article).toContainText("PROFILE_REQUESTS=200");
+  await expect(article).toContainText("scripts/test-postgres.sh --profile-responses");
+});

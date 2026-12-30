@@ -214,6 +214,9 @@ html:root[data-theme="dark"] {
 .nav-compare, .doc-compare {
   --icon: url("lucide-static/icons/git-compare-arrows.svg");
 }
+.doc-benchmark-run {
+  --icon: url("lucide-static/icons/terminal.svg");
+}
 .doc-benchmark {
   --icon: url("lucide-static/icons/gauge.svg");
 }

@@ -1,0 +1,57 @@
+---
+title: Reproduce the benchmark
+sidebar_position: 2
+sidebar_class_name: doc-benchmark-run
+slug: /benchmarks/reproduce/
+description: Verify the published Responses measurements and rerun the same eight scenarios against a disposable PostgreSQL database.
+---
+
+You can check the [published results](./results.mdx) from the recorded timings or generate new measurements. Neither path needs a provider key. All inference calls use a mock.
+
+## Verify the published numbers
+
+From an AI Gateway Git checkout with uv installed, open the measured revision in a separate working directory. This leaves your current branch and local edits in place.
+
+```bash
+git fetch origin 464dfe81aeec566c20acce35e3415830d70abf5b
+git worktree add --detach ../gateway-benchmark 464dfe81aeec566c20acce35e3415830d70abf5b
+cd ../gateway-benchmark
+uv run --project backend --locked pytest -q backend/tests/test_benchmark_results.py
+```
+
+Expect four passing tests. They check the sample counts and throughput, recompute the latency percentiles and compare the per-run medians with the published table.
+
+## Run all eight scenarios
+
+Use Bash with Docker running and OpenSSL available. Run this block from the benchmark worktree. The script creates and removes a dedicated PostgreSQL container for each run.
+
+```bash
+set -euo pipefail
+mkdir -p artifacts/benchmarks
+export PROFILE_REQUESTS=200 PROFILE_SAMPLES=1 PROFILE_TOKENS=shared PROFILE_PRE_PING=1
+for run in 1 2 3; do
+  bash scripts/test-postgres.sh --profile-responses > "artifacts/benchmarks/run-$run.log"
+  grep '^{"model"' "artifacts/benchmarks/run-$run.log" > "artifacts/benchmarks/run-$run.jsonl"
+  test "$(wc -l < "artifacts/benchmarks/run-$run.jsonl")" -eq 8
+done
+```
+
+Each JSONL file should contain eight lines. Each line covers one combination of direct or alias routing, JSON or streaming output, and concurrency one or four. If a run stops, check its log for the failed assertion before interpreting any partial output.
+
+## Read a measurement
+
+- **Latency** — Each pair in `samples_ms` contains total milliseconds and milliseconds to first text. The second value is zero for JSON. Sort the 200 total times and take the 100th, 190th and 198th values for p50, p95 and p99.
+- **Throughput** — Divide `requests` by `elapsed_s`. The client waits for each group of requests to finish before starting another. The result depends on concurrency and does not establish maximum capacity.
+- **Variation** — Compare the three runs separately, then take the median of each metric. Five sequential warm-up requests per case are excluded. Keep every measured outlier.
+
+The verification tests read the published files. Your measurements stay in `artifacts/benchmarks/` in the new worktree. Keep that directory if you want to compare later runs.
+
+## Compare two HTTP gateways
+
+Run each gateway separately against the same mock backend. Keep the measurement boundaries identical.
+
+1. Pin the images, resource limits and mock response. Match authentication, logging, database use, caching and retry policies, and disclose any differences.
+2. Run the same HTTP client against the mock directly and through each gateway. Warm up at the concurrency being measured and rotate the order of runs.
+3. Record client-observed first text, complete latency, errors, throughput and memory use. Publish all runs, including failures and outliers.
+
+The in-process results above cannot substitute for this HTTP test.

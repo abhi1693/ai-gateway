@@ -34,6 +34,6 @@ See [Bifrost deployment options](https://github.com/maximhq/bifrost#getting-star
 
 Configure a test alias with an output check, a backup and [Stop unless a validation check fails](/routing/failover/#choose-how-backups-are-selected). Have a mock primary return an invalid object, then repeat with the primary unavailable. Check [provider calls](/monitoring/provider-calls/) for a backup attempt after the invalid answer and no backup after the outage.
 
-Our in-process timings exclude the HTTP server. To compare latency, [run both gateways over HTTP](./benchmark.mdx#compare-two-http-gateways) with the same client and mock provider.
+Our in-process timings exclude the HTTP server. To compare latency, [run both gateways over HTTP](../documentation/benchmarks/reproduce.mdx#compare-two-http-gateways) with the same client and mock provider.
 
-[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](./benchmark.mdx)
+[Quick Start](/) · [Send an API request](/getting-started/api-request/) · [Gateway benchmark](../documentation/benchmarks/results.mdx)
