@@ -219,12 +219,16 @@ test("an evaluation preserves scoped links, failures and delivery details when a
       /Fallback used · Invalid request · 48 ms before switching · Failed attempt cost \$0\.003/,
     ),
   ).toBeVisible();
-  await expect(page.getByLabel("Request ID", { exact: true })).toHaveValue(
-    "gateway-request",
-  );
-  await expect(
-    page.getByLabel("Provider request ID", { exact: true }),
-  ).toHaveValue("provider-request");
+  for (const [name, id] of [
+    ["Request ID", "gateway-request"],
+    ["Provider request ID", "provider-request"],
+  ]) {
+    const group = page.getByRole("group", { name, exact: true });
+    await expect(group).toContainText(id);
+    await expect(
+      group.getByRole("button", { name: "Copy " + name }),
+    ).toBeVisible();
+  }
   for (const value of [
     "Background job",
     "Worker response",
@@ -588,3 +592,83 @@ test("a failed filter lookup leaves the requested model and log rows usable", as
   ).toHaveValue("astra");
   await expect(link(page, "personal/astra")).toBeVisible();
 });
+
+for (const width of [390, 1440]) {
+  test(`compact direct request keeps diagnostics accessible at ${width}px`, async ({
+    app,
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const payload = detail(
+      {
+        outcome: "completed",
+        sent: true,
+        streaming: true,
+        request_id: "abcd1234abcd1234",
+        duration_ms: 1290,
+        status: 200,
+        http_status: 200,
+        tokens: 106,
+        revision: 3,
+        cache_status: "BYPASS",
+        cache_reason: "disabled",
+      },
+      [
+        call({
+          start_ms: 875,
+          duration_ms: 378,
+          first_token_ms: 377,
+          success: true,
+          provider_status: 200,
+          tokens: 106,
+        }),
+      ],
+    );
+    payload.first_output_ms = 1240;
+    payload.phases = [
+      ["discovery", 830, 0],
+      ["admission", 852, 22],
+      ["database_checkout", 853, 0],
+      ["authorization_query", 853, 3],
+      ["delivery", 1240, 50],
+      ["settlement", 1250, 27],
+    ].map(([name, start_ms, duration_ms]) => ({ name, start_ms, duration_ms }));
+    await page.route(logs, (r) => r.fulfill({ json: payload }));
+    await app.open(path + "?period=7d");
+    const timeline = page.getByRole("table", { name: "Request timeline" });
+    await expect(timeline).toBeVisible();
+    expect(
+      await text(page, trace).evaluate(
+        (el) =>
+          el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1,
+      ),
+    ).toBe(true);
+    if (process.env.TRACE_SHOTS)
+      await page.screenshot({
+        path: process.env.TRACE_SHOTS + "/" + width + ".png",
+        fullPage: true,
+      });
+    await expect(
+      page.getByRole("main").getByRole("link", { name: /^(Back to )?logs$/i }),
+    ).toHaveCount(1);
+    await expect(text(page, "Policy ID")).toHaveCount(0);
+    await expect(text(page, "Known spend")).toBeVisible();
+    await expect(
+      timeline.getByRole("row").filter({ hasText: "Discovery" }),
+    ).toContainText("0 ms");
+    if (width > 1000)
+      expect((await timeline.boundingBox()).height).toBeLessThan(300);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await app.button("Copy Trace ID").click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      trace,
+    );
+    await text(page, "View JSON").click();
+    const json = page.getByRole("textbox", { name: "Trace metadata" });
+    expect(JSON.parse(await json.inputValue())).toEqual(payload);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+  });
+}
