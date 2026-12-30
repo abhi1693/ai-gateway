@@ -576,3 +576,41 @@ test("deleted workspaces keep their breakdown without offering a raw call export
   });
   await expect(app.button("Export calls")).toBeEnabled();
 });
+
+test("preview historical catalog rates before confirming a missing charge", async ({
+  page,
+  app,
+}) => {
+  const row = charge({
+    state: "unknown",
+    usd: null,
+    provider: "custom",
+    reason: "Missing text input rate",
+  });
+  await page.route(workspace + "calls?*", (r) =>
+    r.fulfill({ json: charges([row]) }),
+  );
+  const posted = [];
+  await page.route(workspace + "corrections", (r) => {
+    const body = r.request().postDataJSON();
+    posted.push(body);
+    return r.fulfill({ json: proposal(!!body.confirm) });
+  });
+  await app.open("/overview?view=costs&section=calls");
+  await app.button(row.model).click();
+  await choose(
+    page.getByRole("combobox", { name: "Correct charge" }),
+    "apply_catalog_rates",
+  );
+  await app.button("Preview changes").click();
+  await expect(app.button("Confirm correction")).toBeVisible();
+  expect(posted).toEqual([
+    {
+      reason: "apply_catalog_rates",
+      entries: [{ call_id: row.id, revision: 1 }],
+    },
+  ]);
+  await app.button("Confirm correction").click();
+  await expect.poll(() => posted.length).toBe(2);
+  expect(posted[1].confirm).toBe(proposal(false).confirm);
+});

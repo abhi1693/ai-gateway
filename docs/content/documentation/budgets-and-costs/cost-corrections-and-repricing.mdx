@@ -24,6 +24,12 @@ The example increases recorded spend by **$0.05**. If the preview shows **Releas
 The gateway updates the charge and matching budget balances for the period when the call ran. Reopen **Call breakdown → Corrections** to see the previous amount, new amount, date and reason.
 :::
 
+## Recover a missing charge
+
+For a successful API call with **Unknown** spend, open **Correct charge** and choose **Apply historical catalog rates**. Select **Preview changes** to check the estimate. Only **Confirm correction** adjusts spend in the original budget period. The original receipt stays in the adjustment history.
+
+The gateway checks the recorded usage, account identity, workspace revision and trusted provider endpoint. It needs a retained catalog snapshot with matching rates valid at the time of the call. It refuses to replace existing rates or provider charges. If verification fails, use the provider’s statement to confirm the charge.
+
 ## Reprice calls with private rates
 
 For one call, choose **Apply private rates** under **Correct charge**. For several calls, use the **Reprice** checkboxes in **Provider calls**. Select the calls on the same page before choosing **Preview changes**. Moving to another page clears the selection.

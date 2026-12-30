@@ -1545,6 +1545,7 @@ export const CorrectionReason = {
   provider_evidence: 'provider_evidence',
   confirmed_no_charge: 'confirmed_no_charge',
   apply_private_rates: 'apply_private_rates',
+  apply_catalog_rates: 'apply_catalog_rates',
 } as const;
 
 export interface Evidence {

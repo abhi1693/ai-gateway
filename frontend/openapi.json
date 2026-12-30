@@ -3723,7 +3723,8 @@
             "enum": [
               "provider_evidence",
               "confirmed_no_charge",
-              "apply_private_rates"
+              "apply_private_rates",
+              "apply_catalog_rates"
             ],
             "title": "Reason",
             "type": "string"

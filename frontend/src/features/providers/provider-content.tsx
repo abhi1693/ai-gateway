@@ -85,6 +85,26 @@ function useAuthorizationNotice(view: View, data: Context["data"]) {
   }, [view, data]);
 }
 
+function RegistrationWarning({
+  data,
+  accounts,
+}: Readonly<{ data: Context["data"]; accounts: Connection[] }>) {
+  const missing = accounts.filter(
+    (c) =>
+      source(c) === "provider" &&
+      !c.id.startsWith("custom-") &&
+      !data.provider_catalog.some((choice) => choice.id === c.id),
+  );
+  if (!missing.length) return null;
+  return (
+    <p role="alert" className="detail-note">
+      Provider not registered for {missing.map((c) => c.name).join(", ")}. This
+      gateway build cannot apply native catalog rates. Restore provider support
+      before sending more requests.
+    </p>
+  );
+}
+
 export function ProviderContent({
   ctx,
   view,
@@ -148,11 +168,15 @@ export function ProviderContent({
     return (
       <>
         {group ? (
-          <ProviderAccounts
-            group={group}
-            data={data}
-            actions={(c) => actions(c, true)}
-          />
+          <>
+            {" "}
+            <RegistrationWarning data={data} accounts={group.accounts} />
+            <ProviderAccounts
+              group={group}
+              data={data}
+              actions={(c) => actions(c, true)}
+            />
+          </>
         ) : (
           <>
             <PageHeader
@@ -163,6 +187,7 @@ export function ProviderContent({
                 </Link>
               }
             />
+            <RegistrationWarning data={data} accounts={connections} />
             <ProviderDirectory data={data} />
           </>
         )}
@@ -234,6 +259,7 @@ function ProviderDetails({
         <span>{c.brand}</span>
         <span>{c.auth}</span>
       </DetailHeader>
+      <RegistrationWarning data={data} accounts={[c]} />
       {data.connection_ids?.[accountName] && (
         <CostSummary
           showTop

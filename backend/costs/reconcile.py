@@ -22,7 +22,8 @@ from storage import database as db
 
 from . import budgets, ledger, totals
 from .controls import USD, subjects
-from .corrections import PrivateRates, ProviderEvidence
+from .corrections import CorrectionPolicy, PrivateRates, ProviderEvidence
+from .historical import HistoricalRates
 from .models import CostAdjustment, CostCall, CostStatement
 from .pricing import ZERO, Receipt, money
 
@@ -35,12 +36,19 @@ class Evidence(Strict):
 
 
 class Correction(Strict):
-    reason: Literal["provider_evidence", "confirmed_no_charge", "apply_private_rates"]
+    reason: Literal[
+        "provider_evidence",
+        "confirmed_no_charge",
+        "apply_private_rates",
+        "apply_catalog_rates",
+    ]
     entries: list[Evidence] = Field(min_length=1, max_length=250)
     confirm: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def distinct(self) -> Self:
+        if self.reason == "apply_catalog_rates" and len(self.entries) != 1:
+            raise ValueError("Preview one historical call at a time.")
         if len({e.call_id for e in self.entries}) != len(self.entries):
             raise ValueError("Duplicate calls.")
         refs = [e.reference for e in self.entries if e.reference]
@@ -233,11 +241,13 @@ async def correct(
         rows = (await s.exec(q.with_for_update() if modifying else q)).all()
         if len(rows) != len(requests):
             raise HTTPException(404, "Call not found.")
-        policy = (
-            await PrivateRates.load(s, w, rows)
-            if body.reason == "apply_private_rates"
-            else ProviderEvidence()
-        )
+        policy: CorrectionPolicy
+        if body.reason == "apply_catalog_rates":
+            policy = await HistoricalRates.load(s, w, rows[0])
+        elif body.reason == "apply_private_rates":
+            policy = await PrivateRates.load(s, w, rows)
+        else:
+            policy = ProviderEvidence()
         now = int(time.time())
         changes = [(row, policy.propose(row, requests[row.id], now)) for row in rows]
         proposal = _proposal(owner, body, changes)
