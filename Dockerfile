@@ -22,7 +22,7 @@ LABEL org.opencontainers.image.version=$APP_VERSION
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
         bubblewrap ca-certificates curl font-dejavu git jq libatomic libpq \
-        libstdc++ python3 ripgrep tini tzdata \
+        libstdc++ python3 ripgrep 'sqlite-libs>=3.54.1-r2' tini tzdata \
     && ln -s /usr/bin/python3 /usr/local/bin/python \
     && addgroup -S -g 10001 codex \
     && adduser -S -D -H -u 10001 -G codex codex \
