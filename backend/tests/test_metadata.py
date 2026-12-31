@@ -14,7 +14,8 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
 
-CONFIG = SyncSettings(metadata_public_sync=True)
+# Exercise the standalone OpenRouter and legacy feed schedules.
+CONFIG = SyncSettings(metadata_public_sync=True, model_catalog_url="")
 MODEL = "gpt-sample"
 KEY = "openai/" + MODEL
 
@@ -254,6 +255,7 @@ async def test_mismatched_public_ids_wait_for_the_next_interval(storage, monkeyp
     transport = httpx.MockTransport(send)
     config = SyncSettings(
         metadata_public_sync=True,
+        model_catalog_url="",
         metadata_catalog_seconds=900,
         metadata_endpoint_seconds=300,
     )

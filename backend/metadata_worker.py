@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager, suppress
 from decimal import Decimal
 
 import httpx
+from catalog_sync import catalog_client, public_models
 from catalog_sync.model_facts import (
     GROK_FEED,
     GROK_STABLE,
@@ -27,7 +28,7 @@ from model_registry.store import synchronize
 from observability import rollups
 from price_feeds import FEEDS
 from protocols.router_json import unique_object
-from sqlalchemy import Delete, delete, select, text
+from sqlalchemy import Delete, delete, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlmodel import col
@@ -256,6 +257,46 @@ class _Refresh:
         self.retry_after = retry_after
         self.slots = asyncio.Semaphore(4)
 
+    async def refresh_catalog(self, conn: AsyncConnection) -> None:
+        origin = self.settings.model_catalog_url
+        if not origin:
+            return
+        feed = db.PublicFeed
+        key = public_models.SOURCE
+        try:
+            saved = (
+                await conn.execute(
+                    select(
+                        col(feed.checked),
+                        col(feed.data)[public_models.INDEX]["origin"].as_string(),
+                    ).where(col(feed.key) == key)
+                )
+            ).first()
+            if (
+                saved
+                and saved[1] == origin
+                and saved[0] > self.now - self.settings.metadata_catalog_seconds
+            ):
+                return
+            previous = (
+                await conn.scalar(select(col(feed.data)).where(col(feed.key) == key))
+                if saved
+                else {}
+            ) or {}
+            async with self.slots:
+                data = await catalog_client.refresh(
+                    self.client, origin, previous, self.now
+                )
+            if data is previous:
+                # A 304 updates the poll schedule, never the source checks.
+                await conn.execute(
+                    update(feed).where(col(feed.key) == key).values(checked=self.now)
+                )
+            else:
+                await save(self.engine, key, data, self.now)
+        except REFRESH_ERRORS as exc:
+            LOG.warning("Catalog refresh failed (%s)", type(exc).__name__)
+
     async def fetch(self, key: str, url: str, parse: Parser) -> None:
         async with self.slots:
             endpoint = key.startswith(ENDPOINT_PREFIX)
@@ -358,7 +399,9 @@ async def sync(
             timeout=12,
         ) as client:
             cycle = _Refresh(engine, client, settings, now, retry_after)
-            await asyncio.gather(*(cycle.fetch(*job) for job in jobs))
+            await asyncio.gather(
+                cycle.refresh_catalog(conn), *(cycle.fetch(*job) for job in jobs)
+            )
             await cycle.refresh_endpoints()
 
 

@@ -76,7 +76,24 @@ Prices are USD per million tokens by default. Characters are per million, search
 
 [Cost accounting](https://docs.wardnai.dev/api-gateway/budgets-and-costs/call-costs-and-pricing-details/) evaluates applicable rates at dispatch and preserves the evidence for each call. It excludes registry rates older than 30 days. A published rate alone cannot establish the quantity consumed, especially for media, search or hosted containers.
 
-### Add a public price source
+## Sync public model data
+
+The worker checks [AI Model Catalog](https://docs.wardnai.dev/models/gateway/) for new public prices, supported parameters, capabilities and shutdown notices. Use the catalog service for provider price corrections. Change these YAML files when adding a reviewed listing, protocol or adapter feature.
+
+Set the same values on the router and metadata worker.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `MODEL_CATALOG_URL` | `https://models-api.wardnai.dev` | HTTPS origin without a path or credentials. Set it to an empty string to use only the existing feeds. |
+| `METADATA_CATALOG_SECONDS` | `900` | Interval between successful checks of the catalog index and the OpenRouter model list. |
+| `METADATA_PRICE_SECONDS` | `21600` | Maximum age of an upstream check and refresh interval for the other pricing feeds. |
+| `METADATA_PUBLIC_SYNC` | `true` | Set to `false` to disable online public reference lookups. |
+
+The [catalog client](../backend/catalog_sync/catalog_client.py) sends the saved ETag to `/v1/index.json`, then downloads changed files from `/v1/shards/{provider}.json` for built-in hosted providers. It verifies the schema version, byte count, SHA-256 digest and listing identities before publishing a single PostgreSQL snapshot. No account credentials, workspace names or private model IDs go into these requests.
+
+A failed download leaves the previous snapshot in place. A `304` advances the poll time only. Stale sources, expired corrections and unsupported conditions cannot supply a new catalog rate. The router checks local data at dispatch, so a catalog outage adds no external request to inference. Private overrides, provider charges, permissions and the installed registry revision remain independent.
+
+### Add a fallback price source
 
 Keep downloaded prices in the worker's PostgreSQL snapshots. To add a source, register its fixed HTTPS URL and parser in [price_feeds](../backend/price_feeds/__init__.py) in fallback order. Map its provider names to trusted gateway IDs and use the [shared rate helpers](../backend/price_feeds/rates.py) to validate units and exact model IDs. Each entry gets its own refresh timestamp and freshness metric. Exercise unit conversion, ambiguous IDs and any thresholds with synthetic data in [the feed tests](../backend/tests/test_price_feeds.py). See [Model details](https://docs.wardnai.dev/api-gateway/models/model-details/) to inspect the public and private rates for a model.
 

@@ -92,6 +92,9 @@ spec:
             - name: METADATA_PUBLIC_SYNC
               valueFrom:
                 secretKeyRef: {name: ai-gateway-env, key: METADATA_PUBLIC_SYNC, optional: true}
+            - name: MODEL_CATALOG_URL
+              valueFrom:
+                secretKeyRef: {name: ai-gateway-env, key: MODEL_CATALOG_URL, optional: true}
             - name: METADATA_CATALOG_SECONDS
               valueFrom:
                 secretKeyRef: {name: ai-gateway-env, key: METADATA_CATALOG_SECONDS, optional: true}

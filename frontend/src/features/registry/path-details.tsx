@@ -21,6 +21,7 @@ import { Availability } from "./availability";
 import { durations } from "./profile";
 import { MediaPaths } from "./media-paths";
 import { RetirementNotice } from "./retirement-notice";
+import { ProviderSpecifications } from "@/features/models/provider-specifications";
 
 export function PathDetails({
   ctx,
@@ -30,6 +31,7 @@ export function PathDetails({
   offer: Offer;
 }>) {
   const f = offer.facts;
+  const status = offer.catalog?.status ?? f.status;
   const options: [string, boolean | null | undefined][] = [
     ["Reasoning", f.reasoning],
     ["Structured output", f.structured],
@@ -84,7 +86,7 @@ export function PathDetails({
           </Link>{" "}
           <span>{access(offer)}</span>
         </h3>
-        {f.status && <Badge muted>{f.status}</Badge>}
+        {status && <Badge muted>{status}</Badge>}
         <Badge muted={!offer.implemented}>
           {offer.implemented ? "Gateway supported" : "Reference only"}
         </Badge>
@@ -112,9 +114,15 @@ export function PathDetails({
               ) : null,
             )}
           </dl>
+          {offer.catalog && <ProviderSpecifications listing={offer.catalog} />}
         </div>
         <div className="catalog-prices">
-          <h4>Pricing</h4>
+          <h4>
+            Pricing
+            {offer.public_prices && (
+              <small> · {offer.public_prices.source}</small>
+            )}
+          </h4>
           <Rates offer={offer} />
           {f.notes && <p>{f.notes}</p>}
           <MediaPaths offer={offer} />

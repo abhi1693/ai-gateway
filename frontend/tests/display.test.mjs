@@ -32,6 +32,7 @@ import {
   number as catalogNumber,
   page,
   providerName,
+  retirementLabel,
   reviewed,
   shortDate,
   textRate,
@@ -160,6 +161,30 @@ test("model catalog paths distinguish account and workspace scopes", () => {
   assert.equal(page({}, "models", "id"), "/models/id");
   assert.equal(page({ workspace: {} }, "models", "id"), "/models/catalog/id");
   assert.equal(page({ workspace: {} }, "providers", "id"), "/providers/id");
+});
+
+test("a retirement warning applies only to the affected listings in a model row", () => {
+  const active = { facts: {}, catalog: { status: "active" } };
+  const deprecated = { facts: {}, catalog: { status: "deprecated" } };
+  const scheduled = {
+    facts: {},
+    catalog: { status: "deprecated", retirement: "2031-04-12" },
+  };
+  const reviewedNotice = { facts: { retirement: { shutdown: "2030-02-25" } } };
+  const retired = { facts: {}, catalog: { status: "retired" } };
+  assert.equal(retirementLabel([active]), "");
+  assert.equal(retirementLabel([deprecated]), "Deprecated");
+  assert.equal(
+    retirementLabel([active, deprecated]),
+    "Some listings deprecated",
+  );
+  assert.equal(
+    retirementLabel([scheduled, reviewedNotice]),
+    "Scheduled for retirement",
+  );
+  assert.equal(retirementLabel([active, scheduled]), "Some listings retiring");
+  assert.equal(retirementLabel([retired, scheduled]), "Some listings retired");
+  assert.equal(retirementLabel([retired]), "Retired");
 });
 
 test("catalog prices distinguish subscriptions, tiers and billing units", () => {

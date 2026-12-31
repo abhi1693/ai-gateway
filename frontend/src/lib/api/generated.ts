@@ -1135,6 +1135,45 @@ export interface Capacity {
   quota: Quota | null;
 }
 
+export type CatalogDetailsStatus = typeof CatalogDetailsStatus[keyof typeof CatalogDetailsStatus];
+
+
+export const CatalogDetailsStatus = {
+  active: 'active',
+  preview: 'preview',
+  listed: 'listed',
+  deprecated: 'deprecated',
+  retired: 'retired',
+  missing: 'missing',
+} as const;
+
+export interface CatalogDetails {
+  canonical_id?: string | null;
+  /**
+     * @maxItems 96
+     * @items.pattern ^[a-z0-9][a-z0-9_+./-]{0,63}$
+     */
+  capabilities: string[];
+  checked?: number | null;
+  /**
+     * @maxItems 96
+     * @items.pattern ^[a-z0-9][a-z0-9_+./-]{0,63}$
+     */
+  parameters: string[];
+  /**
+     * @maxItems 96
+     * @items.pattern ^[a-z0-9][a-z0-9_+./-]{0,63}$
+     */
+  reasoning_efforts: string[];
+  /**
+     * @maxItems 32
+     * @items.pattern ^[A-Za-z0-9_~][A-Za-z0-9_.~:/-]{0,255}$
+     */
+  replacements: string[];
+  retirement?: string | null;
+  status: CatalogDetailsStatus;
+}
+
 export type PriceDirection = typeof PriceDirection[keyof typeof PriceDirection];
 
 
@@ -1202,8 +1241,27 @@ export interface Overrides {
   rates?: Price[] | null;
 }
 
+export type PublicPricesOperation = typeof PublicPricesOperation[keyof typeof PublicPricesOperation] | null;
+
+
+export const PublicPricesOperation = {
+  chat: 'chat',
+  image: 'image',
+  video: 'video',
+  speech: 'speech',
+  audio: 'audio',
+  transcription: 'transcription',
+  realtime: 'realtime',
+  embedding: 'embedding',
+  reranking: 'reranking',
+  decision: 'decision',
+  extraction: 'extraction',
+  moderation: 'moderation',
+} as const;
+
 export interface PublicPrices {
   expires: number;
+  operation?: PublicPricesOperation;
   rates: Price[];
   source: string;
 }
@@ -1219,6 +1277,7 @@ export type InsightValues = {[key: string]: number | boolean};
 export type InsightWindows = {[key: string]: {[key: string]: number}};
 
 export interface Insight {
+  catalog?: CatalogDetails | null;
   endpoints: InsightEndpoints;
   expires?: number[];
   image_profile?: ImageProfile | null;
@@ -1229,6 +1288,7 @@ export interface Insight {
   sources: InsightSources;
   stale: string[];
   subscription: boolean;
+  tier_prices?: PublicPrices[];
   times: InsightTimes;
   values: InsightValues;
   windows: InsightWindows;
@@ -2225,12 +2285,14 @@ export const PublishedOfferingChannel = {
 } as const;
 
 export interface PublishedOffering {
+  catalog?: CatalogDetails | null;
   channel: PublishedOfferingChannel;
   facts: Facts;
   id: string;
   implemented: boolean;
   media: MediaWorkflow[];
   provider: string;
+  public_prices?: PublicPrices | null;
   reviewed: string;
   source: string;
   upstream_id: string;

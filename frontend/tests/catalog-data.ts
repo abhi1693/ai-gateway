@@ -1,6 +1,7 @@
 import type {
   AccountModel,
   Catalog,
+  CatalogDetails,
   Insight,
   Revision,
   Overrides,
@@ -9,6 +10,7 @@ import type {
   LocalModel,
   ModelRegistry,
   PublishedOffering,
+  PublicPrices,
   RegisteredModel,
   RegisteredProvider,
   WorkspaceCatalog,
@@ -17,6 +19,33 @@ import { registry, workspace } from "./app-data";
 
 const source = "https://docs.example.org/models";
 const checked = registry.published;
+export const publicListing: CatalogDetails = {
+  checked,
+  status: "deprecated",
+  canonical_id: "vendor/dialog",
+  retirement: "2031-04-12",
+  replacements: ["canvas", "dialog-next"],
+  capabilities: ["reasoning", "structured_outputs", "tools"],
+  parameters: ["temperature", "max_completion_tokens"],
+  reasoning_efforts: ["low", "high"],
+};
+export const publishedPrices: PublicPrices = {
+  source: "AI Model Catalog",
+  expires: checked + 21600,
+  operation: "chat",
+  rates: [
+    { direction: "input", usd: 0.19 },
+    { direction: "output", usd: 1.5 },
+  ],
+};
+export const batchPrices: PublicPrices = {
+  ...publishedPrices,
+  source: "genai-prices",
+  rates: [
+    { direction: "input", usd: 0.08, tier: "batch" },
+    { direction: "output", usd: 0.7, tier: "batch" },
+  ],
+};
 const image: ImageProfile = {
   image_backend: "openai_images",
   image_editing: true,

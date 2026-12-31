@@ -440,6 +440,8 @@ async def test_worker_snapshots_are_independent_and_scoped(storage, monkeypatch)
         assert request.method == "GET"
         assert "authorization" not in request.headers
         url = str(request.url)
+        if url == "https://models-api.wardnai.dev/v1/index.json":
+            return httpx.Response(503)
         if url == worker.BASE:
             return httpx.Response(
                 200, json={"data": [{"id": "openai/x", "context_length": 100}]}
@@ -517,7 +519,7 @@ async def test_worker_snapshots_are_independent_and_scoped(storage, monkeypatch)
     labels = {
         sample.labels["feed"] for sample in observer.signals.feeds.collect()[0].samples
     }
-    assert labels == set(FEEDS) | {"openrouter"}
+    assert labels == set(FEEDS) | {"openrouter", "AI Model Catalog"}
 
 
 async def test_price_from_worker_reaches_real_ledger(storage, monkeypatch):

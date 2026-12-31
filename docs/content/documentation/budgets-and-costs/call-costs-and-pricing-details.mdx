@@ -34,6 +34,16 @@ Together, the three components account for the full **$0.15** charge.
 **Charge** is the recorded cost. **Admission quote** is the estimate the gateway used before starting the call. **Reserved** shows funds still held against a budget. Don’t add either figure to the charge.
 :::
 
+## How the gateway selects a price
+
+A charge reported by the provider takes precedence. For estimates, a matching private override takes priority over published rates. The gateway also keeps prices supplied directly by the connected provider.
+
+For public prices, the gateway checks [AI Model Catalog](https://models.wardnai.dev/) first. It matches the provider, API access and exact upstream model ID. A rate for the same model at another provider cannot fill a gap. Subscription and local usage stay separate.
+
+If a table is missing, stale or has rules the gateway cannot apply, the gateway checks its reviewed prices and other public feeds. A complete service tier, such as Batch, can come from a different feed. Check **Source** on the call for the rate that applied. If the gateway cannot verify a rate, the charge can be **Partial** or **Unknown**.
+
+The worker checks the catalog every 15 minutes by default. Calls read a local snapshot. A successful poll leaves the original source timestamps intact, and rates expire after six hours by default. Updates apply to future calls. See [Models Troubleshooting](../models/troubleshooting.mdx#the-public-price-is-missing-or-outdated) if a price looks wrong.
+
 ## Compare the call with the request
 
 Select **Request total** to see spending for the same trace grouped by **Call role**. A retry or a routing decision can add another provider call to the request. Use **Open log** when available to [compare the calls](../monitoring/provider-calls.mdx#compare-calls-for-one-request) and see which one returned the answer.

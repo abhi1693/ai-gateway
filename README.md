@@ -48,6 +48,7 @@ Choose which models your applications can use, what counts as a valid answer and
 - **[Budgets](https://docs.wardnai.dev/api-gateway/budgets-and-costs/budget-scopes-and-policies/)** enforce spending limits across workspaces and individual apps. Set separate [ChatGPT subscription limits](https://docs.wardnai.dev/api-gateway/budgets-and-costs/subscription-limits/) for each usage window.
 - **[Response caching](https://docs.wardnai.dev/api-gateway/caching/response-caching/)** reuses answers and combines identical requests arriving together. **[Provider prompt caching](https://docs.wardnai.dev/api-gateway/caching/provider-prompt-caching/)** reuses shared instructions across different requests.
 - **[Cost accounting](https://docs.wardnai.dev/api-gateway/budgets-and-costs/call-costs-and-pricing-details/)** breaks down charges by provider call. [Reprice usage at negotiated rates](https://docs.wardnai.dev/api-gateway/budgets-and-costs/cost-corrections-and-repricing/) and [reconcile totals against provider statements](https://docs.wardnai.dev/api-gateway/budgets-and-costs/provider-statement-reconciliation/).
+- **[Model details](https://docs.wardnai.dev/api-gateway/models/model-details/)** show public prices, supported parameters and retirement notices. The worker checks [AI Model Catalog](https://models.wardnai.dev/) every 15 minutes by default and keeps other price feeds available for gaps. See the [sync settings](catalog/README.md#sync-public-model-data) to use your own catalog or disable it.
 
 ### Build and test in the same workspace
 

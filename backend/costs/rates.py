@@ -111,7 +111,10 @@ def _provider_rates(
 
 
 def price_book(
-    contract: Contract | None, insight: dict[str, Any], at: float
+    contract: Contract | None,
+    insight: dict[str, Any],
+    at: float,
+    operation: str | None = None,
 ) -> list[Rate]:
     """Keep a small, immutable copy. Stale/missing metadata grants no rate."""
     rows = [
@@ -119,17 +122,26 @@ def price_book(
         for r in reviewed_rates(contract, at)
         if contract is not None
     ]
-    public = insight.get("public_prices")
-    if (
-        public
-        and at < public["expires"]
-        and public["source"] not in insight.get("stale", ())
-    ):
+    primary = insight.get("public_prices")
+    for public in (primary, *insight.get("tier_prices", ())):
+        if (
+            not public
+            or at >= public["expires"]
+            or public["source"] in insight.get("stale", ())
+            or (
+                operation
+                and public.get("operation")
+                and public["operation"] != operation
+            )
+        ):
+            continue
         source = public["source"]
         for r in public["rates"]:
             snapshot = {**r, "source": source, "checked": insight["times"][source]}
             if r.get("tier"):
                 snapshot["variant"] = True
+                if primary and primary is not public:
+                    snapshot["replaces"] = primary["source"]
             rows.append(snapshot)
     rows.extend(_provider_rates(contract, insight))
     rows.extend(
@@ -236,8 +248,15 @@ def rates_for(
         for r in rows
         if r.get("variant") and r.get("tier") == options.get("tier")
     }
+    # A separately sourced tier replaces the whole standard public table,
+    # including its context selectors. Private and provider evidence still win.
+    superseded = {
+        r["replaces"]
+        for r in rows
+        if "replaces" in r and r.get("tier") == options.get("tier")
+    }
     for r in rows:
-        if not applies(r, day, inputs, options):
+        if r["source"] in superseded or not applies(r, day, inputs, options):
             continue
         key = (r["medium"], r["direction"])
         if not r.get("variant") and (r["source"], *key) in replaced:

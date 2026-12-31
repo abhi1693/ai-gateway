@@ -12,6 +12,8 @@ import {
 } from "@/ui/organisms/detail";
 import { imageSummary } from "@/lib/image-features";
 import { display, usd, fields } from "./specifications";
+import { ProviderSpecifications } from "./provider-specifications";
+import { RetirementNotice } from "@/features/registry/retirement-notice";
 
 import { date } from "@/ui/date";
 
@@ -92,7 +94,7 @@ export function ModelInsights({
   const updated = Object.entries(info?.times ?? {});
   const renderDetails = () => {
     if (items.length) return <DetailList items={items} />;
-    return !info?.public_prices ? (
+    return !info?.public_prices && !info?.catalog ? (
       <p className="detail-note">No specifications reported for this model.</p>
     ) : null;
   };
@@ -114,7 +116,9 @@ export function ModelInsights({
             Stale data from {info.stale.join(", ")}.
           </p>
         ) : null}
+        {info?.catalog && <RetirementNotice listing={info.catalog} />}
         {renderDetails()}
+        {info?.catalog && <ProviderSpecifications listing={info.catalog} />}
         {info?.public_prices && (
           <Disclosure
             className="detail-more"
@@ -123,6 +127,15 @@ export function ModelInsights({
             <Rates rates={info.public_prices.rates} />
           </Disclosure>
         )}
+        {info?.tier_prices?.map((table) => (
+          <Disclosure
+            key={table.source}
+            className="detail-more"
+            summary={<>Additional service tiers · {table.source}</>}
+          >
+            <Rates rates={table.rates} />
+          </Disclosure>
+        ))}
         {info?.overrides?.rates?.length ? (
           <Disclosure
             className="detail-more"

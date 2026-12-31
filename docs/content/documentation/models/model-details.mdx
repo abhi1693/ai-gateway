@@ -24,7 +24,15 @@ If you plan to change access, check **Referenced by** first. Open any listed [mo
 
 Under **Specifications**, check **Context tokens** and any separate input and output limits. For example, a model with a 128,000-token context and an 8,192-token output limit can generate at most 8,192 tokens in one response.
 
-Expand **Public rates** or **Private rates** when available to inspect pricing tiers. To enter negotiated prices, use [Metadata Overrides](./metadata-overrides.mdx). To verify what a past request cost, open its [pricing details](../budgets-and-costs/call-costs-and-pricing-details.mdx).
+Expand **Public rates** to check the source, unit and context thresholds. **Additional service tiers** shows a separate source when it supplies a missing rate, such as OpenAI Batch. **Private rates** shows any negotiated prices you entered in [Metadata Overrides](./metadata-overrides.mdx).
+
+For example, at $0.19 per million input tokens and $1.50 per million output tokens, 10,000 input tokens and 2,000 output tokens cost $0.0049. To verify the rates used for an earlier call, open its [pricing details](../budgets-and-costs/call-costs-and-pricing-details.mdx).
+
+## Check provider support and retirement
+
+Expand **Provider specifications** to see the public listing’s status, canonical ID, capabilities, supported parameters and reasoning levels when available. A parameter can appear here even if the gateway adapter or your account restricts it. Check **Workspace permissions** before using it.
+
+If a provider announces a shutdown, check the date and **Provider recommendations** above the specifications. Confirm that your account can access a replacement and test it in Playground before changing your application or aliases. The gateway keeps your current targets until you change them.
 
 ## Read workspace performance
 

@@ -7,7 +7,7 @@ from typing import Any
 from config.settings import Environment
 from models.facts import clean, common_facts, number
 from providers.registry import builtin, connection_target
-from pydantic import Field
+from pydantic import Field, HttpUrl, field_validator
 
 # Grok Build's stable channel is a plain version string. Accept no other
 # header content, even from a previously stored public feed.
@@ -26,9 +26,27 @@ def grok_version(value: object) -> dict[str, str]:
 class SyncSettings(Environment):
     grok_client_version: str = Field(default="", pattern=rf"^({VERSION})?$")
     metadata_public_sync: bool = True
+    model_catalog_url: str = "https://models-api.wardnai.dev"
     metadata_catalog_seconds: int = Field(default=900, ge=300, le=86400)
     metadata_price_seconds: int = Field(default=21600, ge=900, le=86400)
     metadata_endpoint_seconds: int = Field(default=300, ge=60, le=86400)
+
+    @field_validator("model_catalog_url")
+    @classmethod
+    def catalog_origin(cls, value: str) -> str:
+        if not value:
+            return ""
+        url = HttpUrl(value)
+        if (
+            url.scheme != "https"
+            or url.username is not None
+            or url.password is not None
+            or url.path != "/"
+            or url.query is not None
+            or url.fragment is not None
+        ):
+            raise ValueError("Expected an HTTPS catalog origin without credentials")
+        return str(url).rstrip("/")
 
 
 # Exact provider keys and exact model names only. Never approximate aliases.

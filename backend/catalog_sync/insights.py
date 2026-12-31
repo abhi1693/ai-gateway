@@ -5,6 +5,7 @@ import time
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, overload
 
+from catalog_sync import public_models
 from catalog_sync.model_facts import PRICES, SyncSettings, identity, public_id
 from concurrency.async_work import compute
 from config.settings import Strict
@@ -13,7 +14,7 @@ from fastapi import HTTPException
 from model_registry.resolve import adapter
 from model_registry.schema import Price, offering_id
 from observability import measurements
-from price_feeds import FEEDS, select_prices
+from price_feeds import FEEDS, select_prices, supplemental_tiers
 from price_feeds.rates import price_id
 from providers import ImageProfile
 from providers.transport import FactMap
@@ -46,14 +47,10 @@ class OverrideInput(Strict):
     values: Overrides
 
 
-class PublicPrices(Strict):
-    source: str
-    expires: int
-    rates: list[Price]
-
-
 class Insight(Strict):
-    public_prices: PublicPrices | None = None
+    catalog: public_models.CatalogDetails | None = None
+    public_prices: public_models.PublicPrices | None = None
+    tier_prices: list[public_models.PublicPrices] = Field(default_factory=list)
     model_id: str | None = None
     image_profile: ImageProfile | None = None
     reasoning_efforts: list[str] | None = None
@@ -228,6 +225,13 @@ async def projected_feeds(
         filters.append(
             col(feed.key).in_(tuple(FEEDS))
             & (entry.c.key == any_(cast(sorted(prices), ARRAY(String))))
+        )
+        filters.append(
+            (col(feed.key) == public_models.SOURCE)
+            & (
+                entry.c.key
+                == any_(cast([public_models.INDEX, *sorted(prices)], ARRAY(String)))
+            )
         )
     query = (
         select(
@@ -454,7 +458,10 @@ class _Projection:
         source = public["source"]
         self._track(source, checked, public["expires"])
         for key in PRICES & self.sources.keys():
-            if self.sources[key] in self.stale:
+            if self.sources[key] in self.stale or (
+                source == public_models.SOURCE
+                and self.sources[key] in ("Registry", "OpenRouter")
+            ):
                 del self.sources[key], self.values[key]
         # Keep the entire table for billing, but compare only flat text prices.
         for rate in public["rates"]:
@@ -469,9 +476,17 @@ class _Projection:
 
 
 def _batch_prices(
-    feeds: dict[str, Any], key: str, now: int, ttl: int
+    feeds: dict[str, Any],
+    key: str,
+    now: int,
+    ttl: int,
+    reference: public_models.Reference | None,
 ) -> dict[str, Any] | None:
-    table = select_prices(feeds, key, now, ttl)
+    if reference and not any(
+        block.get("tier") == "batch" for block in reference.blocks
+    ):
+        reference = None
+    table = select_prices(feeds, key, now, ttl, reference=reference)
     if not table:
         return None
     rates = [r for r in table["rates"] if r.get("tier") == "batch"]
@@ -485,23 +500,41 @@ def _public_prices(
     feeds: dict[str, Any],
     entry: RegistryHint | None,
     ttl: int,
+    reference: public_models.Reference | None,
 ) -> dict[str, Any] | None:
     operation = entry.operation if entry else "chat"
-    if projection.subscription or operation not in ("chat", "decision", "image"):
+    if projection.subscription or operation not in (
+        "chat",
+        "decision",
+        "image",
+        "embedding",
+    ):
         return None
     key = price_id(provider, model)
     if not key:
         return None
     now = projection.now
-    if not projection.has_native_prices():
+    if not projection.has_native_prices() or (
+        reference
+        and reference.blocks
+        and projection.sources.get("input_usd") == "OpenRouter"
+    ):
         # Variable and decision rates may have no flat registry hints.
         reviewed = entry.prices if entry and entry.checked + REVIEW_TTL > now else ()
-        table = select_prices(feeds, key, now, ttl, reviewed or (), operation=operation)
+        table = select_prices(
+            feeds,
+            key,
+            now,
+            ttl,
+            reviewed or (),
+            operation=operation,
+            reference=reference,
+        )
         if table or not reviewed:
             return table
     # Native or reviewed standard prices do not cover asynchronous Batch.
     if provider == "openai" and operation == "chat":
-        return _batch_prices(feeds, key, now, ttl)
+        return _batch_prices(feeds, key, now, ttl, reference)
     return None
 
 
@@ -549,6 +582,24 @@ def combine(
     )
     if entry:
         projection.add("Registry", entry.hints, entry.checked, REVIEW_TTL)
+    feed = feeds.get(public_models.SOURCE)
+    reference = (
+        None
+        if sub or not feed
+        else public_models.lookup(feed.data, price_id(provider, model), now, settings)
+    )
+    if reference:
+        hints = {
+            k: v
+            for k, v in reference.facts.items()
+            if k not in projection.values or projection.sources[k] in projection.stale
+        }
+        projection.add(
+            public_models.SOURCE,
+            hints,
+            reference.checked,
+            reference.expires - reference.checked,
+        )
     _add_reference_data(projection, provider, key, feeds, settings)
     endpoint = feeds.get("endpoint/" + key) if key else None
     if endpoint:
@@ -566,10 +617,31 @@ def combine(
         failed=failed,
     )
     public = _public_prices(
-        projection, provider, model, feeds, entry, settings.metadata_price_seconds
+        projection,
+        provider,
+        model,
+        feeds,
+        entry,
+        settings.metadata_price_seconds,
+        reference,
     )
+    tiers = []
     if public:
-        projection.add_public(public, feeds[public["source"]].checked)
+        checked = (
+            reference.price_checked
+            if reference and public["source"] == public_models.SOURCE
+            else feeds[public["source"]].checked
+        )
+        projection.add_public(public, checked)
+        tiers = supplemental_tiers(
+            feeds,
+            price_id(provider, model),
+            now,
+            settings.metadata_price_seconds,
+            public,
+        )
+        for table in tiers:
+            projection.add_public(table, feeds[table["source"]].checked)
     over = overrides.get((name, model))
     if over:
         projection.add(
@@ -580,7 +652,9 @@ def combine(
     stats = windows.get((name, model), {})
     return {
         "model_id": entry.model_id if entry else None,
+        "catalog": reference.details if reference else None,
         "public_prices": public,
+        "tier_prices": tiers,
         "reasoning_efforts": efforts,
         "image_profile": image_profile,
         "values": projection.values,

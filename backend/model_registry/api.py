@@ -1,14 +1,19 @@
 """Read the installation catalog and a separately authorized workspace overlay."""
 
+import json
 import time
 from collections.abc import Sequence
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, NamedTuple, TypedDict
 
+from catalog_sync import public_models
+from catalog_sync.model_facts import SyncSettings
 from concurrency.async_work import compute
 from config.settings import Strict
 from fastapi import FastAPI, Response
 from fastapi.params import Depends
 from models import MediaWorkflow
+from price_feeds import select_prices
+from price_feeds.rates import price_id
 from providers import Method, ProviderChoice
 from providers.profile import Profile
 from pydantic import TypeAdapter
@@ -55,6 +60,8 @@ class PublishedOffering(Strict):
     implemented: bool
     facts: Facts
     media: list[MediaWorkflow]
+    catalog: public_models.CatalogDetails | None = None
+    public_prices: public_models.PublicPrices | None = None
 
 
 class RegisteredModel(Strict):
@@ -99,13 +106,26 @@ type OfferingRow = Row[
 ]
 
 
+class PublishedDocument(NamedTuple):
+    revision: str
+    checked: int | None
+    expires: int | None
+    body: bytes
+
+
 def document(
     revision: str,
     published: int,
     profiles: Sequence[Row[str, str, dict[str, object]]],
     rows: Sequence[OfferingRow],
     choices: Sequence[ProviderChoice],
-) -> bytes:
+    settings: SyncSettings,
+    checked: int | None,
+    raw: str | None,
+    now: int,
+) -> PublishedDocument:
+    snapshot_data = json.loads(raw) if raw else {}
+    deadlines: list[int] = []
     methods = {p.id: p.methods for p in choices}
     providers = [
         RegisteredProvider(
@@ -145,8 +165,31 @@ def document(
         )
         if offer.implemented:
             offer.media = media_paths(offer)
+        if snapshot_data and r.channel == "api":
+            key = price_id(r.provider, r.upstream_id)
+            if key and (
+                entry := public_models.lookup(snapshot_data, key, now, settings)
+            ):
+                offer.catalog = public_models.CatalogDetails.model_validate(
+                    entry.details
+                )
+                deadlines.append(entry.expires)
+                table = select_prices(
+                    {},
+                    key,
+                    now,
+                    settings.metadata_price_seconds,
+                    r.facts.get("prices") or (),
+                    operation=offer.facts.operation,
+                    reference=entry,
+                )
+                if table:
+                    offer.public_prices = public_models.PublicPrices.model_validate(
+                        table
+                    )
+                    deadlines.append(table["expires"])
         models[r.model_id].offerings.append(offer)
-    return (
+    body = (
         ModelRegistry(
             revision=revision,
             published=published,
@@ -156,6 +199,7 @@ def document(
         .model_dump_json(exclude_unset=True)
         .encode()
     )
+    return PublishedDocument(revision, checked, min(deadlines, default=None), body)
 
 
 async def snapshot(session: AsyncSession) -> Row[str, int]:
@@ -245,7 +289,8 @@ def install(
 ) -> None:
     headers = {"Cache-Control": "no-store"}
     # Only immutable, validated public bytes are shared, never inventory or activity.
-    cached: tuple[str, bytes] | None = None
+    cached: PublishedDocument | None = None
+    settings = SyncSettings()
 
     @api.get(
         "/api/account/catalog",
@@ -256,8 +301,26 @@ def install(
         nonlocal cached
         async with AsyncSession(engine) as session:
             revision, published = await snapshot(session)
-            if cached and cached[0] == revision:
-                return Response(cached[1], media_type=JSON_MEDIA_TYPE, headers=headers)
+            now = int(time.time())
+            feed = db.PublicFeed
+            source = col(feed.key) == public_models.SOURCE
+            checked = None
+            if settings.metadata_public_sync and settings.model_catalog_url:
+                checked = await session.scalar(select(col(feed.checked)).where(source))
+            if (
+                cached
+                and cached.revision == revision
+                and cached.checked == checked
+                and (cached.expires is None or now < cached.expires)
+            ):
+                return Response(
+                    cached.body, media_type=JSON_MEDIA_TYPE, headers=headers
+                )
+            raw = (
+                await session.scalar(select(cast(col(feed.data), Text)).where(source))
+                if checked
+                else None
+            )
             profiles = await provider_profiles(session)
             conn = await session.connection()
             rows = (
@@ -273,9 +336,19 @@ def install(
                     parameters={"rev": revision},
                 )
             ).all()
-        body = await compute(document, revision, published, profiles, rows, choices)
-        cached = revision, body
-        return Response(body, media_type=JSON_MEDIA_TYPE, headers=headers)
+        cached = await compute(
+            document,
+            revision,
+            published,
+            profiles,
+            rows,
+            choices,
+            settings,
+            checked,
+            raw,
+            now,
+        )
+        return Response(cached.body, media_type=JSON_MEDIA_TYPE, headers=headers)
 
     @api.get(
         "/api/account/catalog/local",

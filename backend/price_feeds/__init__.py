@@ -1,7 +1,10 @@
 """Public price downloads, in fallback order. Each has an independent snapshot."""
 
+from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any
+
+from catalog_sync import public_models
 
 from .base import Feed
 from .genai import GenAIPrices
@@ -9,7 +12,7 @@ from .litellm import LiteLLM
 from .llm_prices import LLMPrices
 from .models_dev import ModelsDev
 from .portkey import PROVIDERS, Portkey
-from .rates import Block, Rate, effective
+from .rates import Block, Rate, complete, effective
 
 FEEDS: dict[str, Feed] = {
     "genai-prices": GenAIPrices(),
@@ -46,8 +49,23 @@ def select_prices(
     reviewed: Sequence[dict[str, Any]] = (),
     *,
     operation: str = "chat",
+    reference: public_models.Reference | None = None,
 ) -> dict[str, Any] | None:
     """Take one whole table, preferring fresh data. No blending across vendors."""
+    if (
+        reference
+        and reference.blocks
+        and reference.blocks[0].get("operation", "chat") == operation
+    ):
+        rates, expires = effective(reference.blocks, now, reference.price_expires)
+        variable = [r for r in reviewed if r.get("variable")]
+        if now < expires and covers_variable_prices(reference.blocks, rates, variable):
+            return {
+                "source": public_models.SOURCE,
+                "rates": rates,
+                "expires": expires,
+                "operation": operation,
+            }
     if any(not r.get("variable") for r in reviewed):
         return None
     # Decisions use the ordinary text token table. Image-only rates may be
@@ -68,3 +86,52 @@ def select_prices(
             return result
         stale = stale or result
     return stale
+
+
+def supplemental_tiers(
+    feeds: dict[str, Any],
+    key: str | None,
+    now: float,
+    ttl: int,
+    primary: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Fill missing service tiers with complete, independently expiring tables."""
+    if (
+        not key
+        or primary["source"] != public_models.SOURCE
+        or primary["operation"] != "chat"
+    ):
+        return []
+    provider = key.partition("/")[0]
+    covered = {r.get("tier") for r in primary["rates"]}
+    remaining = 96 - len(primary["rates"])
+    extra = []
+    for source in FEEDS:
+        feed = feeds.get(source)
+        if not feed or feed.checked + ttl <= now or not (blocks := feed.data.get(key)):
+            continue
+        if blocks[0].get("operation", "chat") != "chat" or not any(
+            b.get("tier") for b in blocks
+        ):
+            continue
+        rows, expires = effective(blocks, now, feed.checked + ttl)
+        groups: defaultdict[str, list[Rate]] = defaultdict(list)
+        for row in rows:
+            if (tier := row.get("tier")) and tier not in covered:
+                groups[tier].append(row)
+        rates = []
+        for tier, group in groups.items():
+            if len(group) <= remaining and complete(provider, group):
+                rates.extend(group)
+                remaining -= len(group)
+                covered.add(tier)
+        if rates:
+            extra.append(
+                {
+                    "source": source,
+                    "operation": "chat",
+                    "rates": rates,
+                    "expires": expires,
+                }
+            )
+    return extra

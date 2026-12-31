@@ -7,10 +7,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from catalog_sync import public_models
 from catalog_sync.insights import projected_feeds
 from catalog_sync.model_facts import SyncSettings
 from observability.usage import Usage, valid_count
-from price_feeds import select_prices
+from price_feeds import select_prices, supplemental_tiers
 from price_feeds.rates import price_id
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
@@ -134,16 +135,36 @@ class Socket:
             if key is None:
                 return info
             feeds = await projected_feeds(s, set(), {key})
+            feed = feeds.get(public_models.SOURCE)
+            reference = (
+                public_models.lookup(feed.data, key, now, self.sync) if feed else None
+            )
             public = select_prices(
                 feeds,
                 key,
                 now,
                 self.sync.metadata_price_seconds,
                 reviewed_rates(contract, now),
+                reference=reference,
             )
             if public:
                 source = public["source"]
-                info.update(public_prices=public, times={source: feeds[source].checked})
+                checked = (
+                    reference.price_checked
+                    if reference and source == public_models.SOURCE
+                    else feeds[source].checked
+                )
+                tiers = supplemental_tiers(
+                    feeds, key, now, self.sync.metadata_price_seconds, public
+                )
+                times = {
+                    table["source"]: feeds[table["source"]].checked for table in tiers
+                }
+                info.update(
+                    public_prices=public,
+                    tier_prices=tiers,
+                    times={source: checked, **times},
+                )
         return info
 
     def _intent(

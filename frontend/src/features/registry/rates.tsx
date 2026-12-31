@@ -1,14 +1,14 @@
 "use client";
 
 import { rateKey, terms } from "@/features/costs/rates/pricing";
-import { format, units, usd, type Offer } from "./format";
+import { format, pricesFor, units, usd, type Offer } from "./format";
 
 export function Rates({ offer }: Readonly<{ offer: Offer }>) {
   if (offer.channel === "subscription")
     return (
       <p>Subscription quota applies. Check usage on the provider account.</p>
     );
-  const prices = offer.facts.prices ?? [];
+  const prices = pricesFor(offer);
   if (!prices.length)
     return (
       <p className="catalog-muted">

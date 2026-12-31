@@ -17,6 +17,14 @@ Open **Models → Workspace models** and select the account under **All provider
 
 If you see **Catalog refresh failed. Saved rules are still available.**, retry **Refresh** before changing any rules. A saved rule can keep a row visible even when the gateway can’t load the provider’s model list.
 
+## The public price is missing or outdated
+
+1. Open [Model Details](./model-details.mdx#check-limits-and-rates) for the affected account. Check the exact upstream ID, price source, unit and **Last updated** time. A private rate can explain a difference from the public listing.
+2. Compare the same provider and model in [AI Model Catalog](https://models.wardnai.dev/). A regional surcharge or a cache price that depends on storage duration can prevent the gateway from using that table.
+3. If you run the gateway, check the metadata worker and its access to the [catalog index and provider files](https://docs.wardnai.dev/models/gateway/). **Refresh** on **Workspace models** checks your account inventory. The public price check runs on its own schedule.
+
+The worker and router should use the same settings. `MODEL_CATALOG_URL` defaults to `https://models-api.wardnai.dev`. An empty value disables this source and keeps the other feeds. `METADATA_PUBLIC_SYNC=false` disables all public price feeds.
+
 ## The model is enabled but outside the current catalog
 
 Select the model name and check **Model IDs**. In this example, the workspace allows `main/motion`, but the latest catalog for `main` doesn’t include `motion`.

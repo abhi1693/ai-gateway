@@ -1,5 +1,11 @@
 const { test, expect } = require("./screen.cjs");
-const { models, saved } = require("./catalog-data.ts");
+const {
+  models,
+  saved,
+  publicListing,
+  publishedPrices,
+  batchPrices,
+} = require("./catalog-data.ts");
 const { choose } = require("./combobox.cjs");
 const { oauthAccount, error } = require("./app-data.ts");
 
@@ -26,6 +32,37 @@ function setup(app, page, overrides = {}) {
 const combo = (page, name) => page.getByRole("combobox", { name, exact: true });
 const toast = (page, text) =>
   page.locator("[data-sonner-toast]").filter({ hasText: text });
+
+test("provider specifications keep lifecycle notices visible on a narrow workspace screen", async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  app.data.providers.main = oauthAccount("openai");
+  const data = models();
+  Object.assign(data[0].insights[chat], {
+    catalog: publicListing,
+    public_prices: publishedPrices,
+    tier_prices: [batchPrices],
+  });
+  await page.route(collection, (route) => route.fulfill({ json: data }));
+  await app.open(detail());
+  await expect(page.getByText("dialog-next", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Scheduled shutdown.*2031/)).toBeVisible();
+  const toggle = page.getByText("Provider specifications", { exact: true });
+  const parameters = page.getByText("temperature, max_completion_tokens");
+  await expect(parameters).not.toBeVisible();
+  await toggle.press("Enter");
+  await expect(parameters).toBeVisible();
+  await expect(page.getByText("low, high", { exact: true })).toBeVisible();
+  await page.getByText("Public rates · AI Model Catalog").click();
+  await expect(page.getByText(/0\.19 .*1M tokens/)).toBeVisible();
+  await page.getByText("Additional service tiers · genai-prices").click();
+  await expect(page.getByText(/0\.08 .*1M tokens/)).toContainText("Tier batch");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+});
 
 test("model access requires a connected provider", async ({ page, app }) => {
   app.data.subscriptions = [];

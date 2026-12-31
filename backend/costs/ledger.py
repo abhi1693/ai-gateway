@@ -58,7 +58,7 @@ def calculator(
         channel = "local" if binding and binding.local else "api"
     rates = [
         r
-        for r in price_book(contract, info, at)
+        for r in price_book(contract, info, at, operation)
         if (r.get("tier") == "batch") == (protocol == "openai_batch")
     ]
     return Pricing(

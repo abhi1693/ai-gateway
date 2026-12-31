@@ -12,6 +12,7 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 import httpx
 from api import console
+from catalog_sync import public_models
 from catalog_sync.model_facts import SyncSettings
 from concurrency.async_work import TLS, compute, limits
 from config.settings import MonitoringSettings
@@ -832,6 +833,8 @@ class Observer:
                     "openrouter": config.metadata_catalog_seconds,
                     **dict.fromkeys(FEEDS, config.metadata_price_seconds),
                 }
+                if config.model_catalog_url:
+                    intervals[public_models.SOURCE] = config.metadata_catalog_seconds
                 checked: dict[str, float] = dict(
                     (
                         await conn.execute(
