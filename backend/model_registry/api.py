@@ -175,13 +175,10 @@ def document(
                 )
                 deadlines.append(entry.expires)
                 table = select_prices(
-                    {},
-                    key,
+                    entry,
                     now,
-                    settings.metadata_price_seconds,
                     r.facts.get("prices") or (),
                     operation=offer.facts.operation,
-                    reference=entry,
                 )
                 if table:
                     offer.public_prices = public_models.PublicPrices.model_validate(

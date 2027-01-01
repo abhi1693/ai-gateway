@@ -18,7 +18,6 @@ from concurrency.async_work import TLS, compute, limits
 from config.settings import MonitoringSettings
 from fastapi import FastAPI, Request, Response
 from observability.timeline import CallLink, Step, Timeline
-from price_feeds import FEEDS
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -828,27 +827,15 @@ class Observer:
             signals.worker.labels("catalog").set(registry[0])
             signals.catalog_failed.set(int(registry[1]))
             signals.catalog_offerings.set(registry[2])
-            if config.metadata_public_sync:
-                intervals = {
-                    "openrouter": config.metadata_catalog_seconds,
-                    **dict.fromkeys(FEEDS, config.metadata_price_seconds),
-                }
-                if config.model_catalog_url:
-                    intervals[public_models.SOURCE] = config.metadata_catalog_seconds
-                checked: dict[str, float] = dict(
-                    (
-                        await conn.execute(
-                            text(
-                                "SELECT key, checked FROM publicfeed WHERE key=ANY(:keys)"
-                            ),
-                            {"keys": list(intervals)},
-                        )
-                    ).all()
+            if config.metadata_public_sync and config.model_catalog_url:
+                checked = await conn.scalar(
+                    text("SELECT checked FROM publicfeed WHERE key = :key"),
+                    {"key": public_models.SOURCE},
                 )
-                for key, interval in intervals.items():
-                    signals.feeds.labels(key).set(
-                        max(0, now - checked.get(key, self.started)) / interval
-                    )
+                signals.feeds.labels(public_models.SOURCE).set(
+                    max(0, now - (checked or self.started))
+                    / config.metadata_catalog_seconds
+                )
             else:
                 signals.feeds.clear()
         signals.database.set(1)

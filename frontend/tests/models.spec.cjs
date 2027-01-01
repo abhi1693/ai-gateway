@@ -4,7 +4,6 @@ const {
   saved,
   publicListing,
   publishedPrices,
-  batchPrices,
 } = require("./catalog-data.ts");
 const { choose } = require("./combobox.cjs");
 const { oauthAccount, error } = require("./app-data.ts");
@@ -43,7 +42,9 @@ test("provider specifications keep lifecycle notices visible on a narrow workspa
   Object.assign(data[0].insights[chat], {
     catalog: publicListing,
     public_prices: publishedPrices,
-    tier_prices: [batchPrices],
+    // A tab can still hold the previous workspace response during a rollout.
+    endpoints: { previous: { latency_p50: 1 } },
+    windows: { "24h": { first_ms: 410, requests: 2 } },
   });
   await page.route(collection, (route) => route.fulfill({ json: data }));
   await app.open(detail());
@@ -57,7 +58,10 @@ test("provider specifications keep lifecycle notices visible on a narrow workspa
   await expect(page.getByText("low, high", { exact: true })).toBeVisible();
   await page.getByText("Public rates · AI Model Catalog").click();
   await expect(page.getByText(/0\.19 .*1M tokens/)).toBeVisible();
-  await page.getByText("Additional service tiers · genai-prices").click();
+  await expect(page.getByText(/OpenRouter endpoint comparisons/)).toHaveCount(
+    0,
+  );
+  await expect(page.getByText("410 ms", { exact: true })).toBeVisible();
   await expect(page.getByText(/0\.08 .*1M tokens/)).toContainText("Tier batch");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     360,

@@ -5228,23 +5228,6 @@
               }
             ]
           },
-          "endpoints": {
-            "additionalProperties": {
-              "additionalProperties": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "boolean"
-                  }
-                ]
-              },
-              "type": "object"
-            },
-            "title": "Endpoints",
-            "type": "object"
-          },
           "expires": {
             "items": {
               "type": "integer"
@@ -5318,13 +5301,6 @@
             "title": "Subscription",
             "type": "boolean"
           },
-          "tier_prices": {
-            "items": {
-              "$ref": "#/components/schemas/PublicPrices"
-            },
-            "title": "Tier Prices",
-            "type": "array"
-          },
           "times": {
             "additionalProperties": {
               "type": "integer"
@@ -5364,7 +5340,6 @@
           "stale",
           "overrides",
           "windows",
-          "endpoints",
           "subscription"
         ],
         "title": "Insight",

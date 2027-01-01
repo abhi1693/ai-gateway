@@ -56,9 +56,18 @@ def calculator(
         channel = "subscription"
     else:
         channel = "local" if binding and binding.local else "api"
+    # Speech syntheses are recorded as audio, with distinct catalog prices.
+    rate_operation = (
+        "speech" if operation == "audio" and protocol == "speech" else operation
+    )
+    # Published tables assume the catalog's default global route.
+    regional = any(
+        data.get(key) not in (None, "global") for key in ("region", "inference_geo")
+    )
     rates = [
         r
-        for r in price_book(contract, info, at, operation)
+        for r in price_book(contract, info, at, rate_operation)
+        if not (regional and r.get("public"))
         if (r.get("tier") == "batch") == (protocol == "openai_batch")
     ]
     return Pricing(

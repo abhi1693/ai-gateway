@@ -52,6 +52,8 @@ def listing(model=MODEL, **fields):
         "capabilities": {"tools": True, "reasoning": True, "streaming": False},
         "parameters": {"temperature": True, "top_k": False},
         "reasoning_efforts": ["low", "high"],
+        "pricing_status": "complete",
+        "has_rates": True,
         "prices": {"input": "0.19", "output": "1.50", "tiers": []},
         "source": SOURCE,
         "price_source": SOURCE,
@@ -61,7 +63,7 @@ def listing(model=MODEL, **fields):
 
 
 class Publisher:
-    """A public HTTP boundary. Other independently scheduled feeds are offline."""
+    """An isolated Wardn index and provider shard publisher."""
 
     def __init__(self, checked):
         self.calls = []
@@ -102,8 +104,6 @@ class Publisher:
         assert not {"authorization", "cookie", "x-api-key"}.intersection(
             request.headers
         )
-        if str(request.url) in {worker.BASE, *(f.url for f in worker.FEEDS.values())}:
-            return httpx.Response(503)
         assert request.method == "GET"
         assert str(request.url) == ORIGIN + request.url.path
         self.calls.append(request.url.path)
@@ -543,3 +543,213 @@ async def test_invalid_source_times_reject_the_publication(entry):
     async with httpx.AsyncClient(transport=httpx.MockTransport(server.send)) as client:
         with pytest.raises(ValueError):
             await catalog_client.refresh(client, ORIGIN, {}, now)
+
+
+@pytest.mark.parametrize("origin", [ORIGIN, ""])
+async def test_only_configured_catalog_can_supply_public_pricing(storage, origin):
+    await account(storage, MODEL)
+    now = int(time.time())
+    key = "cerebras/" + MODEL
+    for source in (
+        "models.dev",
+        "genai-prices",
+        "litellm",
+        "portkey-cerebras",
+        "llm-prices",
+    ):
+        await worker.save(
+            storage,
+            source,
+            {
+                key: [
+                    {
+                        "rates": [
+                            {
+                                "medium": "text",
+                                "direction": side,
+                                "unit": "token",
+                                "usd": 7,
+                            }
+                            for side in ("input", "output")
+                        ]
+                    }
+                ]
+            },
+            now,
+        )
+    calls = []
+
+    def send(request):
+        calls.append(str(request.url))
+        return httpx.Response(503)
+
+    config = SyncSettings(metadata_public_sync=True, model_catalog_url=origin)
+    await worker.sync(storage, config, httpx.MockTransport(send))
+    assert calls == ([ORIGIN + INDEX] if origin else [])
+    item = await inspect_account(storage, settings=config)
+    assert item["public_prices"] is None
+    assert "input_usd" not in item["values"]
+
+
+async def test_catalog_rate_limit_defers_next_poll_without_dropping_saved_prices(
+    storage, monkeypatch
+):
+    now = int(time.time())
+    await account(storage, MODEL)
+    clock = SimpleNamespace(time=lambda: now)
+    monkeypatch.setattr(worker, "time", clock)
+    server = Publisher(now - 60)
+    server.publish("cerebras", listing())
+    await server.sync(storage)
+    now += CONFIG.metadata_catalog_seconds
+    calls = []
+    retry = {}
+
+    def limit(request):
+        if request.url.host == "models-api.wardnai.dev":
+            calls.append(request.url.path)
+        return httpx.Response(429, headers={"Retry-After": "180"})
+
+    async def poll():
+        await worker.sync(
+            storage, CONFIG, httpx.MockTransport(limit), retry_after=retry
+        )
+
+    await poll()
+    now += 179
+    await poll()
+    assert calls == [INDEX]
+    assert (await inspect_account(storage))["public_prices"]["source"] == LABEL
+    now += 1
+    await poll()
+    assert calls == [INDEX, INDEX]
+
+
+async def test_compact_changes_accelerate_only_verified_catalog_revisions(
+    storage, monkeypatch
+):
+    now = int(time.time())
+    start = now
+    await account(storage, MODEL)
+    monkeypatch.setattr(worker, "time", SimpleNamespace(time=lambda: now))
+    server = Publisher(now - 60)
+    server.publish("cerebras", listing())
+    await server.sync(storage)
+    server.calls.clear()
+    provider = "other"
+
+    def respond(request):
+        if request.url.path != "/v1/changes":
+            return server.send(request)
+        assert request.url.host == "models-api.wardnai.dev"
+        assert request.url.params["compact"] == "true"
+        assert datetime.fromisoformat(request.url.params["since"]).timestamp() == start
+        assert MODEL not in str(request.url)
+        server.calls.append(request.url.path)
+        return httpx.Response(
+            200,
+            json={
+                "items": [{"provider": provider, "id": 7}],
+                "has_more": False,
+                "latest_id": 7,
+            },
+        )
+
+    delays = {}
+
+    async def poll():
+        await worker.sync(
+            storage, CONFIG, httpx.MockTransport(respond), retry_after=delays
+        )
+
+    now += 300
+    await poll()
+    now += 60
+    await poll()
+    assert server.calls == ["/v1/changes"]
+    now += 240
+    provider = "cerebras"
+    server.publish("cerebras", listing(prices={"input": "0.31", "output": "1.2"}))
+    server.etag = '"two"'
+    await poll()
+    assert server.calls == [
+        "/v1/changes",
+        "/v1/changes",
+        INDEX,
+        "/v1/shards/cerebras.json",
+    ]
+    assert (await inspect_account(storage))["values"]["input_usd"] == 0.31
+
+
+async def test_price_deadline_prompts_an_index_check_even_before_the_next_poll(
+    storage, monkeypatch
+):
+    now = int(time.time())
+    monkeypatch.setattr(worker, "time", SimpleNamespace(time=lambda: now))
+    server = Publisher(now)
+    server.publish(
+        "cerebras",
+        listing(valid_until=datetime.fromtimestamp(now + 60, UTC).isoformat()),
+    )
+    await server.sync(storage)
+    server.calls.clear()
+    now += 60
+    await server.sync(storage)
+    assert server.calls == [INDEX]
+    now += 60
+    await server.sync(storage)
+    assert server.calls == [INDEX]
+
+
+async def test_truncated_changes_trigger_an_index_check_without_trusting_the_event(
+    storage, monkeypatch
+):
+    now = int(time.time())
+    monkeypatch.setattr(worker, "time", SimpleNamespace(time=lambda: now))
+    await account(storage, MODEL)
+    server = Publisher(now)
+    server.publish("cerebras", listing())
+    await server.sync(storage)
+    server.calls.clear()
+
+    def respond(request):
+        if request.url.path == "/v1/changes":
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {"provider": "other", "after": {"prices": {"input": "0"}}}
+                    ],
+                    "has_more": True,
+                },
+            )
+        return server.send(request)
+
+    now += 300
+    await worker.sync(storage, CONFIG, httpx.MockTransport(respond))
+    assert server.calls == [INDEX]
+    assert (await inspect_account(storage))["values"]["input_usd"] == 0.19
+
+
+async def test_monitoring_tracks_only_enabled_wardn_sync(storage):
+    from observability.telemetry import Observer
+
+    observer = Observer(storage)
+    await worker.save(
+        storage, LABEL, {}, int(time.time()) - CONFIG.metadata_catalog_seconds
+    )
+    await worker.save(storage, "openrouter", {}, 1)
+    await observer.sample(CONFIG)
+
+    def samples():
+        return {
+            x.labels["feed"]: x.value
+            for metric in observer.signals.feeds.collect()
+            for x in metric.samples
+        }
+
+    values = samples()
+    assert set(values) == {LABEL}
+    assert 1 <= values[LABEL] < 1.1
+    await observer.sample(CONFIG.model_copy(update={"model_catalog_url": ""}))
+    assert samples() == {}

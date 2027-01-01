@@ -20,10 +20,12 @@ If you see **Catalog refresh failed. Saved rules are still available.**, retry *
 ## The public price is missing or outdated
 
 1. Open [Model Details](./model-details.mdx#check-limits-and-rates) for the affected account. Check the exact upstream ID, price source, unit and **Last updated** time. A private rate can explain a difference from the public listing.
-2. Compare the same provider and model in [AI Model Catalog](https://models.wardnai.dev/). A regional surcharge or a cache price that depends on storage duration can prevent the gateway from using that table.
-3. If you run the gateway, check the metadata worker and its access to the [catalog index and provider files](https://docs.wardnai.dev/models/gateway/). **Refresh** on **Workspace models** checks your account inventory. The public price check runs on its own schedule.
+2. Match the provider and upstream ID in [AI Model Catalog](https://models.wardnai.dev/). Check the operation and billing unit. A missing Batch price or a cache write with an unknown duration can leave part of a call unpriced.
+3. If you run the gateway, check the metadata worker and its access to the [index and provider files](https://docs.wardnai.dev/models/gateway/). **Refresh** on **Workspace models** updates your account inventory. It does not trigger a public price download.
 
-The worker and router should use the same settings. `MODEL_CATALOG_URL` defaults to `https://models-api.wardnai.dev`. An empty value disables this source and keeps the other feeds. `METADATA_PUBLIC_SYNC=false` disables all public price feeds.
+By default the worker checks for changes every five minutes and verifies the index every 15 minutes. A rate expires after six hours without a successful upstream check, or sooner if its validity, review or retirement date arrives. A failed download preserves the last verified snapshot. On HTTP 429, wait for the catalog’s `Retry-After` interval.
+
+Use the same `MODEL_CATALOG_URL` on the worker and router. The default is `https://models-api.wardnai.dev`. An empty value or `METADATA_PUBLIC_SYNC=false` disables public catalog prices. You can still enter a [private rate](./metadata-overrides.mdx) for your account.
 
 ## The model is enabled but outside the current catalog
 

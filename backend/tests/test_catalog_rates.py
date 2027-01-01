@@ -6,17 +6,49 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from catalog_sync import catalog_client
+from catalog_sync import catalog_client, insights
 from costs import ledger
 from costs.rates import price_book
 from model_registry.schema import offering_id
 from price_feeds.rates import rate
 from test_model_catalog_sync import CONFIG, LABEL, MODEL, ORIGIN, Publisher, listing
-from test_price_feeds import feed, info
 
 NOW = int(datetime(2026, 12, 1, 12, tzinfo=UTC).timestamp())
 KEY = "cerebras/" + MODEL
-FALLBACK = {
+
+
+def feed(data, checked=NOW):
+    return SimpleNamespace(data=data, checked=checked)
+
+
+def info(
+    feeds,
+    now=NOW,
+    *,
+    name="m",
+    provider="openai",
+    sub=False,
+    native=None,
+    overrides=None,
+    failed=False,
+):
+    return insights.combine(
+        provider,
+        sub,
+        name,
+        native or {},
+        SimpleNamespace(checked=now),
+        feeds,
+        overrides or {},
+        {},
+        "a",
+        now,
+        CONFIG,
+        failed,
+    )
+
+
+OBSOLETE = {
     "models.dev": feed({KEY: [{"rates": [rate("input", 7), rate("output", 9)]}]})
 }
 
@@ -73,8 +105,8 @@ def rich(**fields):
     )
 
 
-async def test_public_catalog_precedes_other_feeds_and_flat_registry_prices():
-    feeds = FALLBACK | await published(rich())
+async def test_catalog_ignores_old_feeds_and_precedes_flat_registry_prices():
+    feeds = OBSOLETE | await published(rich())
     registry = SimpleNamespace(
         id="r",
         provider="cerebras",
@@ -139,7 +171,7 @@ async def test_cache_and_context_boundary_apply_to_the_entire_call():
             {"above_tokens": 1000, "input": "3", "output": "7", "cache_read": "0.4"}
         ],
     }
-    result = display(FALLBACK | await published(row))
+    result = display(OBSOLETE | await published(row))
     assert "input_usd" not in result["values"]
     calculator = bill(result)
     assert calculator.calculate(
@@ -194,7 +226,7 @@ async def test_distinct_service_and_batch_prices_cannot_leak_into_standard_reque
         rich(rates=[unit("input", "1", quantity=100), unit("output", "2")]),
         rich(
             rates=[
-                unit("input", "0.19", cache={"write": {"5m": "1", "1h": "2"}}),
+                unit("input", "0.19", cache={"write": {"5m": "1", "1h": "invalid"}}),
                 unit("output", "1.5"),
             ]
         ),
@@ -222,12 +254,10 @@ async def test_distinct_service_and_batch_prices_cannot_leak_into_standard_reque
         ),
     ],
 )
-async def test_unusable_rate_uses_an_entire_fallback_table(row):
-    detail = display(FALLBACK | await published(row))
-    assert detail["public_prices"]["source"] == "models.dev"
-    assert bill(detail).calculate({"input": 1000, "output": 1000}).amount == Decimal(
-        "0.016"
-    )
+async def test_unusable_rate_stays_unpriced_despite_cached_feeds(row):
+    detail = display(OBSOLETE | await published(row))
+    assert detail["public_prices"] is None
+    assert bill(detail).calculate({"input": 1000, "output": 1000}).amount is None
 
 
 async def test_freshness_is_independent_for_prices_metadata_and_notices():
@@ -251,8 +281,8 @@ async def test_freshness_is_independent_for_prices_metadata_and_notices():
     assert detail["catalog"]["retirement"] == "2026-12-05"
     assert detail["catalog"]["replacements"] == ["replacement-1"]
     fresh[1]["stale"] = True
-    detail = display(FALLBACK | await published(row, checks=fresh))
-    assert detail["public_prices"]["source"] == "models.dev"
+    detail = display(OBSOLETE | await published(row, checks=fresh))
+    assert detail["public_prices"] is None
     assert detail["catalog"]["retirement"] == "2026-12-05"
     fresh[1]["stale"] = False
     fresh[2]["stale"] = fresh[3]["stale"] = True
@@ -280,7 +310,7 @@ async def test_correction_never_outlives_its_review_even_in_cached_quotes():
     assert display(feeds, now=midnight)["public_prices"] is None
 
 
-async def test_fallback_batch_rate_has_its_own_provenance_and_expiry():
+async def test_uncovered_batch_never_uses_another_feed():
     row = listing(provider="openai")
     feeds = await published(row)
     feeds["genai-prices"] = feed(
@@ -298,18 +328,16 @@ async def test_fallback_batch_rate_has_its_own_provenance_and_expiry():
     assert bill(detail).calculate(usage).amount == Decimal("0.0049")
     batch = ledger.calculator(None, MODEL, detail, "chat", {}, "openai_batch", NOW)
     charge = batch.calculate(usage)
-    assert charge.amount == Decimal("0.014")
-    assert {r["source"] for r in charge.details["lines"]} == {"genai-prices"}
-    expires = NOW - 600 + CONFIG.metadata_price_seconds
-    assert expires in detail["expires"]
-    assert {r["source"] for r in price_book(None, detail, expires)} == {LABEL}
+    assert charge.amount is None
+    assert not batch.rates
+    assert {r["source"] for r in price_book(None, detail, NOW)} == {LABEL}
 
 
 async def test_an_explicitly_stale_index_invalidates_active_rates():
     feeds = await published(listing(), checks=[Publisher.source(NOW - 60, stale=True)])
-    detail = display(FALLBACK | feeds)
+    detail = display(OBSOLETE | feeds)
     assert detail["catalog"] is None
-    assert detail["public_prices"]["source"] == "models.dev"
+    assert detail["public_prices"] is None
 
 
 @pytest.mark.parametrize(
@@ -360,10 +388,7 @@ async def test_operation_specific_catalog_prices_need_an_exact_installed_operati
     ],
 )
 async def test_inconsistent_details_never_flatten_to_a_standard_price(row):
-    assert (
-        display(FALLBACK | await published(row))["public_prices"]["source"]
-        == "models.dev"
-    )
+    assert display(OBSOLETE | await published(row))["public_prices"] is None
 
 
 async def test_inclusive_context_rules_take_effect_at_the_exact_threshold():
@@ -385,7 +410,7 @@ async def test_inclusive_context_rules_take_effect_at_the_exact_threshold():
             {"when": {"service_tier": {"equals": "priority"}}, "factor": {"text": 2}}
         ],
     )
-    detail = display(FALLBACK | await published(row))
+    detail = display(OBSOLETE | await published(row))
     assert detail["public_prices"]["source"] == LABEL
     assert bill(detail).calculate({"input": 1999, "output": 100}).amount == Decimal(
         "0.00052981"
@@ -403,6 +428,7 @@ async def test_typed_tariffs_and_secondary_rate_sources_must_be_checked():
     row = listing(
         metadata_source=secondary,
         tariff={
+            "currency": "USD",
             "rates": [
                 unit("input", "0.19"),
                 unit("output", "1.5"),
@@ -428,8 +454,8 @@ async def test_typed_tariffs_and_secondary_rate_sources_must_be_checked():
         {"input": 10000, "output": 2000, "searches": 2}
     ).amount == Decimal("0.0149")
     sources[1]["stale"] = True
-    fallback = display(FALLBACK | await published(row, checks=sources))
-    assert fallback["public_prices"]["source"] == "models.dev"
+    fallback = display(OBSOLETE | await published(row, checks=sources))
+    assert fallback["public_prices"] is None
 
 
 @pytest.mark.parametrize(
@@ -470,8 +496,8 @@ async def test_typed_tariffs_and_secondary_rate_sources_must_be_checked():
     ],
 )
 async def test_detailed_pricing_is_never_silently_ignored(fields):
-    detail = display(FALLBACK | await published(listing(**fields)))
-    assert detail["public_prices"]["source"] == "models.dev"
+    detail = display(OBSOLETE | await published(listing(**fields)))
+    assert detail["public_prices"] is None
 
 
 async def test_catalog_target_isolation_and_retirement_expiry():
@@ -489,7 +515,7 @@ async def test_catalog_target_isolation_and_retirement_expiry():
     assert display(feeds, now=midnight - 1)["catalog"] is None
 
 
-async def test_a_missing_priority_tier_falls_back_without_mixing_sources_or_billing_partial_data():
+async def test_only_the_catalog_can_supply_a_missing_priority_tier():
     row = listing(
         prices={
             "input": "1",
@@ -516,10 +542,8 @@ async def test_a_missing_priority_tier_falls_back_without_mixing_sources_or_bill
     assert standard_bill.amount == Decimal("0.0044")
     assert {r["source"] for r in standard_bill.details["lines"]} == {LABEL}
     priority = bill(detail, service_tier="priority").calculate(usage)
-    assert priority.amount == Decimal("0.0066")
-    assert {r["source"] for r in priority.details["lines"]} == {"litellm"}
-    assert bill(detail).quote(2000, 100) == Decimal("0.0066")
-    # A later complete catalog publication replaces the fallback tier as well.
+    assert priority.amount is None
+    assert bill(detail).quote(2000, 100) == Decimal("0.0044")
     row["details"] = {
         "multipliers": [
             {"when": {"service_tier": {"equals": "priority"}}, "factor": "2"}
@@ -534,10 +558,7 @@ async def test_a_missing_priority_tier_falls_back_without_mixing_sources_or_bill
 async def test_summary_and_secondary_audio_rates_cannot_disagree():
     row = rich(rates=[unit("input", "1", modality="audio")])
     row["prices"]["input_audio"] = "2"
-    assert (
-        display(FALLBACK | await published(row))["public_prices"]["source"]
-        == "models.dev"
-    )
+    assert display(OBSOLETE | await published(row))["public_prices"] is None
 
 
 async def test_stale_catalog_data_cannot_displace_fresh_limits_and_provider_hints():
@@ -570,7 +591,7 @@ async def test_native_standard_rates_do_not_mask_a_catalog_batch_offer():
     assert batch.calculate(usage).amount == Decimal("0.00245")
 
 
-async def test_openrouter_reference_feed_only_fills_an_uncovered_catalog_rate():
+async def test_openrouter_public_snapshot_cannot_fill_a_catalog_gap():
     external = feed({"x/y": {"input_usd": 6, "output_usd": 7}})
     row = listing("x/y", provider="openrouter")
     feeds = {"openrouter": external} | await published(row)
@@ -579,5 +600,492 @@ async def test_openrouter_reference_feed_only_fills_an_uncovered_catalog_rate():
     assert bill(detail).quote(10_000, 2_000) == Decimal("0.0049")
     row.pop("prices")
     detail = display(feeds | await published(row), provider="openrouter", name="x/y")
-    assert detail["sources"]["input_usd"] == "OpenRouter"
-    assert bill(detail).quote(10_000, 2_000) == Decimal("0.074")
+    assert "input_usd" not in detail["values"]
+    assert bill(detail).quote(10_000, 2_000) is None
+
+
+def wardn(*rates, **fields):
+    return listing(
+        tariff={
+            "currency": "USD",
+            "rates": list(rates),
+            "multipliers": [],
+            "notes": [],
+        },
+        **fields,
+    )
+
+
+async def test_usd_tariff_works_until_its_exact_deadline():
+    row = wardn(
+        unit("input", "0.19"), unit("output", "1.5"), valid_until="2026-12-01T12:01:00Z"
+    )
+    feeds = await published(row)
+    detail = display(feeds)
+    assert bill(detail).quote(10000, 2000) == Decimal("0.0049")
+    assert detail["public_prices"]["expires"] == NOW + 60
+    assert not price_book(None, detail, NOW + 60)
+    assert display(feeds, now=NOW + 60)["public_prices"] is None
+    row["tariff"]["currency"] = "EUR"
+    assert display(await published(row))["public_prices"] is None
+
+
+async def test_input_only_embedding_without_token_summary_is_scoped_to_embeddings():
+    row = wardn(
+        unit("input", "0.13"),
+        provider="openai",
+        model_type="embedding",
+        outputs=["embedding"],
+        prices=None,
+    )
+    feeds = await published(row)
+    assert display(feeds, provider="openai")["public_prices"] is None
+    entry = SimpleNamespace(
+        checked=NOW, operation="embedding", model_id="r", hints={}, prices=[]
+    )
+    feeds["registry"] = {offering_id("openai", False, MODEL): entry}
+    detail = display(feeds, provider="openai")
+    assert detail["public_prices"]["source"] == LABEL
+    calc = ledger.calculator(None, MODEL, detail, "embedding", {}, None, NOW)
+    assert calc.quote(1000, 0) == Decimal("0.00013")
+    assert bill(detail).quote(1000, 100) is None
+
+
+async def test_public_ttl_rates_never_invent_a_cache_duration():
+    row = wardn(
+        unit(
+            "input",
+            "0.19",
+            cache={"read": "0.05", "write": {"5m": "0.25", "1h": "0.5"}},
+        ),
+        unit("output", "1.50"),
+        prices={"input": "0.19", "output": "1.5", "cache_read": "0.05"},
+    )
+    detail = display(await published(row))
+    assert bill(detail).calculate(
+        {"input": 1000, "output": 10, "cache_read": 100}
+    ).amount == Decimal("0.000191")
+    partial = bill(detail).calculate({"input": 1000, "output": 10, "cache_write": 100})
+    assert partial.state == "partial"
+    assert partial.amount == Decimal("0.000186")
+    assert partial.details["reason"] == "Missing text cache write rate"
+    assert not any(
+        line["item"] == "text cache write" for line in partial.details["lines"]
+    )
+
+
+async def test_wardn_tier_overrides_replace_standard_rates():
+    batch = {"batch": {"equals": True}}
+    fast = {"service_tier": {"equals": "fast"}}
+    row = wardn(
+        unit(
+            "input",
+            "0.19",
+            overrides=[
+                {"when": batch, "price": "0.11", "replace_cache": True, "cache": {}},
+                {"when": fast, "price": "0.35"},
+            ],
+        ),
+        unit(
+            "output",
+            "1.5",
+            overrides=[{"when": batch, "price": "0.6"}, {"when": fast, "price": "2.1"}],
+        ),
+    )
+    detail = display(await published(row))
+    usage = {"input": 10000, "output": 2000}
+    assert bill(detail).calculate(usage).amount == Decimal("0.0049")
+    assert bill(detail, service_tier="fast").calculate(usage).amount == Decimal(
+        "0.0077"
+    )
+    batch_bill = ledger.calculator(None, MODEL, detail, "chat", {}, "openai_batch", NOW)
+    assert batch_bill.calculate(usage).amount == Decimal("0.0023")
+
+
+async def test_old_snapshots_never_supply_missing_public_rates():
+    assert display(OBSOLETE)["public_prices"] is None
+    assert bill(display(OBSOLETE)).quote(1000, 1000) is None
+    detail = display(
+        {"openrouter": feed({"x/y": {"input_usd": 8, "output_usd": 9}})},
+        provider="openrouter",
+        name="x/y",
+    )
+    assert "input_usd" not in detail["values"]
+
+
+def test_turn_usage_advances_cached_and_reasoning_counters_once():
+    from costs.socket import TurnUsage
+
+    previous = {"cachedInputTokens": 3, "reasoningOutputTokens": 5}
+    usage = TurnUsage()
+    counts = {"cachedInputTokens": 10, "reasoningOutputTokens": 8}
+    usage.observe(counts, previous)
+    usage.observe(counts, previous)
+    usage.observe({"cachedInputTokens": 1, "reasoningOutputTokens": 7}, previous)
+    assert usage["prompt_tokens_details"] == {"cached_tokens": 7}
+    assert usage["completion_tokens_details"] == {"reasoning_tokens": 3}
+    usage.advance(previous)
+    assert previous == counts
+
+
+def test_stale_provider_keeps_reviewed_prices_and_private_override():
+    entry = SimpleNamespace(
+        prices=[{"direction": "input", "usd": 5}],
+        operation="chat",
+        hints={"input_usd": 5, "output_usd": 8},
+        checked=NOW,
+        model_id="id",
+    )
+    feeds = {"registry": {offering_id("openai", False, "m"): entry}}
+    result = info(
+        feeds,
+        native={"input_usd": 1, "output_usd": 2},
+        failed=True,
+        overrides={("a", "m"): feed({"output_usd": 0})},
+    )
+    assert result["values"] == {"input_usd": 5, "output_usd": 0}
+    assert result["sources"] == {"input_usd": "Registry", "output_usd": "Override"}
+    assert result["stale"] == ["Provider"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"pricing_status": "variable"},
+        {"pricing_status": "unknown"},
+        {"has_rates": False},
+        {"valid_until": "2026-12-18T00:00:00"},
+        {"valid_until": "not-a-time"},
+        {"missing_components": ["text_output"]},
+    ],
+)
+async def test_uncertain_or_expired_tariff_keeps_only_metadata(fields):
+    row = listing(**fields)
+    detail = display(await published(row))
+    assert detail["catalog"]["status"] == "preview"
+    assert detail["public_prices"] is None
+
+
+async def test_image_fee_is_per_image_and_never_per_token():
+    row = wardn(
+        unit("input", "0.19"),
+        unit("output", "1.5"),
+        unit("input", "0.02", modality="image", unit="image", quantity=1),
+    )
+    detail = display(await published(row))
+    image = {"type": "image_url", "image_url": {"url": "https://example.org/image.png"}}
+    calc = bill(detail, messages=[{"role": "user", "content": [image, image]}])
+    assert calc.calculate({"input": 10000, "output": 2000}).amount == Decimal("0.0449")
+    row["tariff"]["rates"][-1]["quantity"] = 10
+    assert display(await published(row))["public_prices"] is None
+
+
+async def test_typed_context_override_inherits_cache_unless_replaced():
+    row = wardn(
+        unit(
+            "input",
+            "1",
+            cache={"read": "0.1"},
+            overrides=[
+                {"when": {"context": {"gt": 1000}}, "price": "3"},
+                {
+                    "when": {"context": {"gt": 2000}},
+                    "price": "5",
+                    "replace_cache": True,
+                    "cache": {"read": "0.5"},
+                },
+            ],
+        ),
+        unit(
+            "output",
+            "2",
+            overrides=[
+                {
+                    "when": {"context": {"gt": 1000}},
+                    "price": "4",
+                    "replace_reasoning": True,
+                }
+            ],
+        ),
+        prices={"input": "1", "output": "2", "cache_read": "0.1"},
+    )
+    detail = display(await published(row))
+    calc = bill(detail)
+    assert calc.calculate(
+        {"input": 2000, "cache_read": 1000, "output": 10}
+    ).amount == Decimal("0.00314")
+    assert calc.calculate(
+        {"input": 2001, "cache_read": 1000, "output": 10}
+    ).amount == Decimal("0.005545")
+
+
+async def test_catalog_variable_rate_needs_the_same_unit_and_direction():
+    row = listing()
+    entry = SimpleNamespace(
+        checked=NOW,
+        operation="chat",
+        model_id="r",
+        hints={},
+        prices=[{"variable": True, "direction": "output"}],
+    )
+    registry = {"registry": {offering_id("cerebras", False, MODEL): entry}}
+    assert display(registry | await published(row))["public_prices"] is None
+    row["prices"]["tiers"] = [{"above_tokens": 100, "input": "2", "output": "3"}]
+    result = display(registry | await published(row))
+    assert bill(result).quote(101, 1) == Decimal("0.000205")
+    entry.prices = [{"variable": True, "direction": "cache_read"}]
+    assert display(registry | await published(row))["public_prices"] is None
+
+
+async def test_time_resolved_rates_replace_original_rates_only_until_the_next_boundary():
+    row = wardn(
+        unit(
+            "input",
+            "1",
+            overrides=[{"when": {"date": {"gte": "2026-12-01"}}, "price": "0.19"}],
+        ),
+        unit("output", "1.5"),
+        valid_until="2026-12-01T12:01:00Z",
+        current_rates=[unit("input", "0.19"), unit("output", "1.5")],
+        applied_rules=[{"date": {"gte": "2026-12-01"}}],
+    )
+    feeds = await published(row)
+    detail = display(feeds)
+    assert bill(detail).quote(10_000, 2000) == Decimal("0.0049")
+    assert bill(detail, service_tier="priority").quote(10_000, 2000) is None
+    assert not price_book(None, detail, NOW + 60)
+    assert display(feeds, now=NOW + 60)["public_prices"] is None
+    for fields in (
+        {"valid_until": None},
+        {"current_rates": []},
+        {"current_rates": [unit("input", "3")]},
+        {"applied_rules": [{"context": {"gt": 100}}]},
+        {"applied_rules": [{"any": [{"batch": {"equals": True}}]}]},
+    ):
+        assert display(await published({**row, **fields}))["public_prices"] is None
+
+
+async def test_batch_cache_override_runs_before_the_tier_multiplier():
+    batch = {"batch": {"equals": True}}
+    row = wardn(
+        unit(
+            "input",
+            "1",
+            cache={"read": "0.1"},
+            overrides=[{"when": batch, "cache": {"read": "0.04"}}],
+        ),
+        unit("output", "2"),
+        prices={"input": "1", "output": "2", "cache_read": "0.1"},
+    )
+    row["tariff"]["multipliers"] = [{"when": batch, "factor": {"text": "0.5"}}]
+    detail = display(await published(row))
+    usage = {"input": 1000, "cache_read": 500, "output": 100}
+    assert bill(detail).calculate(usage).amount == Decimal("0.00075")
+    assert ledger.calculator(
+        None, MODEL, detail, "chat", {}, "openai_batch", NOW
+    ).calculate(usage).amount == Decimal("0.00036")
+
+
+async def test_global_catalog_prices_are_never_assumed_for_regional_requests():
+    row = wardn(
+        unit("input", "0.19", cache={"write": {"30m": "1", "12h": "2"}}),
+        unit("output", "1.5"),
+    )
+    row["tariff"]["multipliers"] = [
+        {"when": {"not": {"region": {"equals": "global"}}}, "factor": {"text": "1.1"}},
+        {"when": {"region": {"in": ["us", "eu"]}}, "factor": {"text": "1.2"}},
+        {"when": {"region": {"equals": "us"}}, "factor": {"text": "1.1"}},
+        {"when": {"region": {"equals": "ap-south-1"}}, "factor": "1.3"},
+        {"when": {"region": {"in": ["eu", "us", "ap-south-1"]}}, "factor": "1.2"},
+    ]
+    detail = display(await published(row))
+    assert bill(detail).quote(10000, 2000) == Decimal("0.0049")
+    assert bill(detail, region="us").quote(10000, 2000) is None
+    assert bill(detail, inference_geo="us").quote(10000, 2000) is None
+    row["tariff"]["multipliers"][0]["when"] = {"region": {"equals": "global"}}
+    assert display(await published(row))["public_prices"] is None
+
+
+@pytest.mark.parametrize(
+    (
+        "operation",
+        "protocol",
+        "medium",
+        "side",
+        "basis",
+        "quantity",
+        "usd",
+        "usage",
+        "expected",
+    ),
+    [
+        (
+            "image",
+            "openai_images",
+            "image",
+            "output",
+            "image",
+            1,
+            "0.04",
+            {"images": 2},
+            "0.08",
+        ),
+        (
+            "video",
+            "openrouter_video",
+            "video",
+            "output",
+            "second",
+            1,
+            "0.11",
+            {"seconds": 6},
+            "0.66",
+        ),
+        (
+            "transcription",
+            "transcription",
+            "audio",
+            "input",
+            "minute",
+            1,
+            "0.006",
+            {"seconds": 30},
+            "0.003",
+        ),
+        (
+            "speech",
+            "speech",
+            "text",
+            "input",
+            "character",
+            1000000,
+            "12",
+            {"characters": 500},
+            "0.006",
+        ),
+    ],
+)
+async def test_fixed_media_prices_require_the_installed_operation_and_real_counter(
+    operation, protocol, medium, side, basis, quantity, usd, usage, expected
+):
+    rate_row = unit(side, usd, modality=medium, unit=basis, quantity=quantity)
+    row = wardn(rate_row, model_type=operation, outputs=[operation], prices=None)
+    entry = SimpleNamespace(
+        checked=NOW, operation=operation, model_id="r", hints={}, prices=[]
+    )
+    registry = {"registry": {offering_id("cerebras", False, MODEL): entry}}
+    detail = display(registry | await published(row))
+    assert detail["public_prices"]["operation"] == operation
+    assert "input_usd" not in detail["values"]
+    gateway_operation = "audio" if operation == "speech" else operation
+    calc = ledger.calculator(None, MODEL, detail, gateway_operation, {}, protocol, NOW)
+    receipt = calc.calculate(usage)
+    assert receipt.state == "estimated"
+    assert receipt.amount == Decimal(expected)
+    assert receipt.details["lines"][0]["unit"] == basis
+    assert calc.calculate({}).state == "unknown"
+    assert not bill(detail).rates
+    row["tariff"]["rates"][0]["minimum"] = "10"
+    assert display(registry | await published(row))["public_prices"] is None
+
+
+@pytest.mark.parametrize("field", ["pricing_status", "has_rates"])
+async def test_an_undeclared_price_status_is_not_a_confirmed_tariff(field):
+    row = wardn(unit("input", "0.19"), unit("output", "1.5"))
+    del row[field]
+    detail = display(await published(row))
+    assert detail["catalog"]["status"] == "preview"
+    assert detail["public_prices"] is None
+
+
+async def test_primary_tier_multiplier_does_not_change_a_secondary_charge():
+    secondary = "https://models.example/search"
+    row = wardn(
+        unit("input", "0.19"),
+        unit("output", "1.5"),
+        {
+            "modality": "web_search",
+            "direction": "request",
+            "unit": "search",
+            "quantity": 1000,
+            "price": "5",
+            "source": secondary,
+        },
+    )
+    row["tariff"]["multipliers"] = [
+        {"when": {"service_tier": {"equals": "priority"}}, "factor": "2"}
+    ]
+    checks = [Publisher.source(NOW), Publisher.source(NOW, secondary)]
+    detail = display(await published(row, checks=checks))
+    usage = {"input": 10000, "output": 2000, "searches": 2}
+    assert bill(detail).calculate(usage).amount == Decimal("0.0149")
+    assert bill(detail, service_tier="priority").calculate(usage).amount == Decimal(
+        "0.0198"
+    )
+
+
+@pytest.mark.parametrize(
+    ("basis", "allowance"),
+    [("search", "included_monthly"), ("grounded_prompt", "included_daily")],
+)
+async def test_storage_and_search_allowances_are_not_per_request_token_charges(
+    basis, allowance
+):
+    cache = {"read": "0.01", "write": "0.1"}
+    row = wardn(
+        unit("input", "0.1", cache={**cache, "storage": "1", "explicit": cache}),
+        unit("output", "0.4"),
+        *[
+            {
+                "modality": name,
+                "direction": "request",
+                "unit": basis,
+                "quantity": 1000,
+                "price": "14",
+                allowance: 5000,
+            }
+            for name in ("web_search", "maps_search")
+        ],
+        provider="gemini",
+        prices={
+            "input": "0.1",
+            "output": "0.4",
+            "cache_read": "0.01",
+            "cache_write": "0.1",
+        },
+    )
+    detail = display(await published(row), provider="gemini")
+    usage = {"input": 10000, "cache_read": 1000, "output": 2000}
+    plain = bill(detail).calculate(usage)
+    assert plain.state == "estimated"
+    assert plain.amount == Decimal("0.00171")
+    searched = bill(detail).calculate({**usage, "searches": 1})
+    assert searched.state == "partial"
+    assert searched.amount == plain.amount
+    assert "web_search" in searched.details["reason"]
+    # Without the cache kind, different rates make the charge ambiguous.
+    cache["read"] = "0.02"
+    assert display(await published(row), provider="gemini")["public_prices"] is None
+
+
+async def test_current_schedule_does_not_reapply_a_rates_own_timed_multiplier():
+    clock = {"date": {"gte": "2026-12-01"}}
+    batch = {"batch": {"equals": True}}
+    rules = [{"when": clock, "factor": "2"}, {"when": batch, "factor": "0.5"}]
+    row = wardn(
+        unit("input", "0.1", multipliers=rules),
+        unit("output", "1.5"),
+        valid_until="2026-12-01T12:01:00Z",
+        current_rates=[
+            unit("input", "0.2", multipliers=rules),
+            unit("output", "1.5"),
+        ],
+        prices={"input": "0.2", "output": "1.5"},
+        applied_rules=[clock],
+    )
+    detail = display(await published(row))
+    assert bill(detail).quote(10000, 2000) == Decimal("0.005")
+    batch_bill = ledger.calculator(None, MODEL, detail, "chat", {}, "openai_batch", NOW)
+    assert batch_bill.quote(10000, 2000) is None
+    rules.append({"when": {"context": {"gt": 1000}}, "factor": "3"})
+    assert display(await published(row))["public_prices"] is None

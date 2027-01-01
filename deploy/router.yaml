@@ -101,9 +101,6 @@ spec:
             - name: METADATA_PRICE_SECONDS
               valueFrom:
                 secretKeyRef: {name: ai-gateway-env, key: METADATA_PRICE_SECONDS, optional: true}
-            - name: METADATA_ENDPOINT_SECONDS
-              valueFrom:
-                secretKeyRef: {name: ai-gateway-env, key: METADATA_ENDPOINT_SECONDS, optional: true}
             - name: CATALOG_REFRESH_SECONDS
               valueFrom:
                 secretKeyRef: {name: ai-gateway-env, key: CATALOG_REFRESH_SECONDS, optional: true}

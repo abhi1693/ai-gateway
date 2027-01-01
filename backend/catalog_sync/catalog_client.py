@@ -12,7 +12,7 @@ import httpx
 from concurrency.async_work import compute
 from model_registry.schema import Identifier
 from price_feeds.rates import HOSTED, price_id
-from price_feeds.wardn import token_blocks
+from price_feeds.wardn import price_blocks
 from protocols.router_json import loads, unique_object
 from pydantic import BaseModel, TypeAdapter
 
@@ -86,8 +86,16 @@ def _listing(row: dict[str, Any]) -> dict[str, Any]:
         "notice_source": listing.notice_source,
         "details": details.model_dump(exclude_none=True),
         "facts": facts,
-        "blocks": token_blocks(row),
+        "blocks": price_blocks(row),
     }
+    if row.get("valid_until") is not None:
+        try:
+            deadline = datetime.fromisoformat(row["valid_until"])
+            if deadline.tzinfo is None:
+                raise ValueError("Naive price deadline")
+            result["valid_until"] = int(deadline.timestamp())
+        except (ValueError, TypeError, OverflowError):
+            result["blocks"] = []
     if details.retirement:
         result["shutdown"] = _midnight(details.retirement)
     if result["blocks"]:
@@ -212,6 +220,19 @@ async def _read(
         return content, tag if re.fullmatch(r'(?:W/)?"[!#-~]{1,128}"', tag) else None
 
 
+async def has_changes(client: httpx.AsyncClient, origin: str, checked: int) -> bool:
+    """A compact hint only. Never install prices from an event or page past a gap."""
+    params = httpx.QueryParams(
+        since=datetime.fromtimestamp(checked, UTC).isoformat(), compact=True, limit=20
+    )
+    async with asyncio.timeout(12):
+        raw, _ = await _read(client, f"{origin}/v1/changes?{params}", MAX_INDEX)
+    page = await compute(loads, raw, object_pairs_hook=unique_object)
+    return bool(page["has_more"]) or any(
+        row["provider"] in HOSTED for row in page["items"]
+    )
+
+
 async def refresh(
     client: httpx.AsyncClient,
     origin: str,
@@ -248,5 +269,13 @@ async def refresh(
         "etag": tag,
         "providers": providers,
         "sources": checks,
+        "next_change": min(
+            (
+                item["valid_until"]
+                for item in result.values()
+                if item.get("valid_until", 0) > now and item["blocks"]
+            ),
+            default=None,
+        ),
     }
     return result

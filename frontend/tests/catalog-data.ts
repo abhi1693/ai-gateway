@@ -36,12 +36,6 @@ export const publishedPrices: PublicPrices = {
   rates: [
     { direction: "input", usd: 0.19 },
     { direction: "output", usd: 1.5 },
-  ],
-};
-export const batchPrices: PublicPrices = {
-  ...publishedPrices,
-  source: "genai-prices",
-  rates: [
     { direction: "input", usd: 0.08, tier: "batch" },
     { direction: "output", usd: 0.7, tier: "batch" },
   ],
@@ -352,7 +346,6 @@ function facts(changes: Partial<Insight> = {}): Insight {
     times: {},
     windows: {},
     stale: [],
-    endpoints: {},
     overrides: {},
     subscription: false,
     ...changes,

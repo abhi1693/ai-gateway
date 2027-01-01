@@ -38,11 +38,11 @@ Together, the three components account for the full **$0.15** charge.
 
 A charge reported by the provider takes precedence. For estimates, a matching private override takes priority over published rates. The gateway also keeps prices supplied directly by the connected provider.
 
-For public prices, the gateway checks [AI Model Catalog](https://models.wardnai.dev/) first. It matches the provider, API access and exact upstream model ID. A rate for the same model at another provider cannot fill a gap. Subscription and local usage stay separate.
+The gateway downloads public prices only from [AI Model Catalog](https://models.wardnai.dev/). It matches the provider, API access, upstream ID and operation. A price for another provider or a standard rate for a Batch job cannot fill a gap. Subscription and local usage stay separate.
 
-If a table is missing, stale or has rules the gateway cannot apply, the gateway checks its reviewed prices and other public feeds. A complete service tier, such as Batch, can come from a different feed. Check **Source** on the call for the rate that applied. If the gateway cannot verify a rate, the charge can be **Partial** or **Unknown**.
+Check **Source** on the call to see which rates applied. A reviewed gateway rate can still be available when the public table is missing or expired. If only part of the usage can be priced, **Partial** shows the known subtotal. For example, a provider may report how many tokens it wrote to cache without specifying which storage duration it charged. **Unknown** means the gateway could not calculate a charge.
 
-The worker checks the catalog every 15 minutes by default. Calls read a local snapshot. A successful poll leaves the original source timestamps intact, and rates expire after six hours by default. Updates apply to future calls. See [Models Troubleshooting](../models/troubleshooting.mdx#the-public-price-is-missing-or-outdated) if a price looks wrong.
+Calls use a local snapshot. Updates apply to future calls. See [Models Troubleshooting](../models/troubleshooting.mdx#the-public-price-is-missing-or-outdated) for the refresh schedule and expiry rules.
 
 ## Compare the call with the request
 

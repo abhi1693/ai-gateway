@@ -11,7 +11,7 @@ from catalog_sync import public_models
 from catalog_sync.insights import projected_feeds
 from catalog_sync.model_facts import SyncSettings
 from observability.usage import Usage, valid_count
-from price_feeds import select_prices, supplemental_tiers
+from price_feeds import select_prices
 from price_feeds.rates import price_id
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
@@ -130,40 +130,22 @@ class Socket:
             and binding.provider == "openai"
             and not binding.subscription
             and self.sync.metadata_public_sync
+            and self.sync.model_catalog_url
         ):
             key = price_id(binding.provider, model)
             if key is None:
                 return info
-            feeds = await projected_feeds(s, set(), {key})
+            feeds = await projected_feeds(s, {key})
             feed = feeds.get(public_models.SOURCE)
             reference = (
                 public_models.lookup(feed.data, key, now, self.sync) if feed else None
             )
-            public = select_prices(
-                feeds,
-                key,
-                now,
-                self.sync.metadata_price_seconds,
-                reviewed_rates(contract, now),
-                reference=reference,
-            )
-            if public:
-                source = public["source"]
-                checked = (
-                    reference.price_checked
-                    if reference and source == public_models.SOURCE
-                    else feeds[source].checked
-                )
-                tiers = supplemental_tiers(
-                    feeds, key, now, self.sync.metadata_price_seconds, public
-                )
-                times = {
-                    table["source"]: feeds[table["source"]].checked for table in tiers
-                }
+            if reference and (
+                public := select_prices(reference, now, reviewed_rates(contract, now))
+            ):
                 info.update(
                     public_prices=public,
-                    tier_prices=tiers,
-                    times={source: checked, **times},
+                    times={public_models.SOURCE: reference.price_checked},
                 )
         return info
 

@@ -90,6 +90,8 @@ def lookup(
     for source in item.get("rate_sources", ()):
         price_checked = min(price_checked, checks.get(source, 0))
         price_expires = min(price_expires, price_checked + ttl)
+    if "valid_until" in item:
+        price_expires = min(price_expires, item["valid_until"])
     if retirement := item.get("shutdown"):
         price_expires = min(price_expires, retirement)
         if now >= retirement and details.get("retirement"):

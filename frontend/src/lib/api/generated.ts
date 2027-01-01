@@ -1266,8 +1266,6 @@ export interface PublicPrices {
   source: string;
 }
 
-export type InsightEndpoints = {[key: string]: {[key: string]: number | boolean}};
-
 export type InsightSources = {[key: string]: string};
 
 export type InsightTimes = {[key: string]: number};
@@ -1278,7 +1276,6 @@ export type InsightWindows = {[key: string]: {[key: string]: number}};
 
 export interface Insight {
   catalog?: CatalogDetails | null;
-  endpoints: InsightEndpoints;
   expires?: number[];
   image_profile?: ImageProfile | null;
   model_id?: string | null;
@@ -1288,7 +1285,6 @@ export interface Insight {
   sources: InsightSources;
   stale: string[];
   subscription: boolean;
-  tier_prices?: PublicPrices[];
   times: InsightTimes;
   values: InsightValues;
   windows: InsightWindows;

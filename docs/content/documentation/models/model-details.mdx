@@ -24,7 +24,7 @@ If you plan to change access, check **Referenced by** first. Open any listed [mo
 
 Under **Specifications**, check **Context tokens** and any separate input and output limits. For example, a model with a 128,000-token context and an 8,192-token output limit can generate at most 8,192 tokens in one response.
 
-Expand **Public rates** to check the source, unit and context thresholds. **Additional service tiers** shows a separate source when it supplies a missing rate, such as OpenAI Batch. **Private rates** shows any negotiated prices you entered in [Metadata Overrides](./metadata-overrides.mdx).
+Expand **Public rates** to see the unit, context thresholds and any service tiers that [AI Model Catalog](https://models.wardnai.dev/) publishes for this provider and model. For a Batch job, look for **Tier batch**. **Private rates** shows any negotiated prices you entered in [Metadata Overrides](./metadata-overrides.mdx).
 
 For example, at $0.19 per million input tokens and $1.50 per million output tokens, 10,000 input tokens and 2,000 output tokens cost $0.0049. To verify the rates used for an earlier call, open its [pricing details](../budgets-and-costs/call-costs-and-pricing-details.mdx).
 
@@ -36,7 +36,7 @@ If a provider announces a shutdown, check the date and **Provider recommendation
 
 ## Read workspace performance
 
-**Workspace performance** opens on the last **24h**. Switch to **5m** or **1h** to investigate a recent slowdown, or **7d** or **30d** to compare against a longer period. The measurements exclude batch jobs.
+**Workspace performance** opens on the last **24h**. Switch to **5m** or **1h** to investigate a recent slowdown, or **7d** or **30d** to compare against a longer period. These figures come from requests through this workspace. They exclude batch jobs and external provider benchmarks.
 
 ![Sample workspace performance showing 120 successful requests and 95% structured output validity](./images/workspace-performance.png)
 

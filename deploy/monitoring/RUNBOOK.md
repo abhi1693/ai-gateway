@@ -14,11 +14,11 @@ Check `docker compose logs worker`, database connectivity, schema version, clean
 
 ## Public catalogs
 
-Inspect `ai_gateway_feed_age_ratio` by `feed` for AI Model Catalog, OpenRouter, genai-prices, LiteLLM, models.dev, llm-prices and each Portkey file. A ratio of 1 means the refresh interval elapsed. The example warns after two missed intervals.
+Inspect `ai_gateway_feed_age_ratio{feed="AI Model Catalog"}`. A ratio of 1 means the regular index interval elapsed. The example warns after two missed intervals. The series is absent when catalog sync is disabled.
 
-For **AI Model Catalog**, check the worker logs for `Catalog refresh failed`. Confirm that the worker can reach `/v1/index.json` and the listed provider files on the configured HTTPS origin. A digest mismatch can occur during a publication. The worker keeps the prior snapshot and retries from the index. Never include private model names, connection URLs or keys in these checks.
+Check worker logs for `Catalog refresh failed`. Confirm the worker can reach `/v1/index.json`, `/v1/changes` and the provider files on the configured HTTPS origin. HTTP 429 pauses requests for the server’s `Retry-After` interval. A digest mismatch can happen during publication. The worker keeps the prior snapshot and retries from the index. Keep private names, connection URLs and credentials out of these checks.
 
-The metric tracks successful polls, including `304` responses. If the poll is recent but a rate is missing, check `sources[].stale` and `sources[].checked_at` in the index. Compare [sync settings](../../catalog/README.md#sync-public-model-data) on the router and worker. Leave intentionally disabled sources disabled.
+The metric tracks successful index polls, including `304` responses. A compact change check cannot renew the snapshot. For a missing rate, inspect `sources[].stale` and `sources[].checked_at` in the index, then check `pricing_status`, `valid_until`, retirement and any correction expiry on the exact provider listing. Compare [sync settings](../../catalog/README.md#sync-public-model-data) on the worker and router.
 
 ## Database connections
 

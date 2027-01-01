@@ -14,12 +14,11 @@ from identity.token_policy import Policy
 from inference.service import Router
 from jobs import openai_batch
 from model_registry.schema import offering_id
-from price_feeds import FEEDS
 from sqlmodel import select
 from storage import database as db
 from storage import job_store
 from test_alias_execution import DIRECT, TRACE
-from test_price_feeds import NOW, dataset, feed, info, model
+from test_catalog_rates import NOW, info, published, unit, wardn
 from test_routing import DATA, seed
 
 BATCH = {"X-AI-Processing": "batch"}
@@ -170,27 +169,23 @@ async def test_batch_job(storage, monkeypatch, payload, wrong):
         assert (await c.get(path + "/result")).status_code == 410
 
 
-def test_batch_rates():
-    m = model(
-        price_variants=[
-            {
-                "when": {"processing": "batch"},
-                "prices": {"input_mtok": 1, "output_mtok": 5},
-            }
-        ]
+async def test_batch_rates():
+    row = wardn(
+        unit("input", "2"),
+        unit("output", "10"),
+        provider="openai",
+        upstream_id="m",
+        prices={"input": "2", "output": "10"},
     )
-    feeds = {"genai-prices": feed(FEEDS["genai-prices"].parse(dataset(m)))}
+    row["tariff"]["multipliers"] = [
+        {"when": {"batch": {"equals": True}}, "factor": "0.5"}
+    ]
+    feeds = await published(row)
     snapshot = info(feeds)
-    broken = model(
-        price_variants=[
-            {"when": {"processing": "batch"}, "prices": {"unknown_mtok": 5}}
-        ]
-    )
-    safe = info({"genai-prices": feed(FEEDS["genai-prices"].parse(dataset(broken)))})
-    assert safe["values"]["input_usd"] == 2
-    assert len(safe["public_prices"]["rates"]) == 2
+    row["tariff"]["multipliers"][0]["factor"] = {"unknown": "5"}
+    assert info(await published(row))["public_prices"] is None
     entry = SimpleNamespace(
-        prices=[{"direction": "input", "usd": 8}],
+        prices=[{"direction": "input", "variable": True}],
         operation="chat",
         hints={"input_usd": 8},
         checked=NOW,
