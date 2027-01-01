@@ -1089,3 +1089,45 @@ async def test_current_schedule_does_not_reapply_a_rates_own_timed_multiplier():
     assert batch_bill.quote(10000, 2000) is None
     rules.append({"when": {"context": {"gt": 1000}}, "factor": "3"})
     assert display(await published(row))["public_prices"] is None
+
+
+async def test_resolved_clock_price_covers_only_its_matching_variable_charge():
+    # A checked-in off-peak rate is variable. Wardn has resolved this hour's
+    # input price. Other units and directions still need their own schedule.
+    when = {
+        "utc_days": {"in": ["tue"]},
+        "all": [{"utc_hours": {"gte": "12:00"}}, {"utc_hours": {"lt": "13:00"}}],
+    }
+    row = wardn(
+        unit("input", "0.1", overrides=[{"when": when, "price": "0.2"}]),
+        unit("output", "1"),
+        prices={"input": "0.2", "output": "1"},
+        current_rates=[unit("input", "0.2"), unit("output", "1")],
+        valid_until="2026-12-01T13:00:00Z",
+        applied_rules=[when],
+    )
+    entry = SimpleNamespace(
+        checked=NOW,
+        operation="chat",
+        model_id="r",
+        hints={},
+        prices=[{"direction": "input", "variable": True}],
+    )
+    feeds = await published(row)
+    feeds["registry"] = {offering_id("cerebras", False, MODEL): entry}
+    detail = display(feeds)
+    assert bill(detail).quote(10000, 2000) == Decimal("0.004")
+    assert detail["public_prices"]["expires"] == NOW + 3600
+    assert not price_book(None, detail, NOW + 3600)
+    entry.prices = [{"direction": "input", "variable": True, "unit": "character"}]
+    assert display(feeds)["public_prices"] is None
+    entry.prices = [{"direction": "output", "variable": True}]
+    assert display(feeds)["public_prices"] is None
+    entry.prices = [{"direction": "input", "variable": True}]
+    for change in (
+        {"when": when, "cache": {"read": "0.03"}},
+        {"when": {**when, "context": {"gt": 5000}}, "price": "0.4"},
+    ):
+        row["tariff"]["rates"][0]["overrides"] = [change]
+        other = await published(row)
+        assert display({**feeds, **other})["public_prices"] is None

@@ -378,6 +378,18 @@ def _resolved(item: dict[str, Any]) -> dict[str, Any]:
     return current
 
 
+def _timed_charges(rates: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    """Only a clock-dependent base price can resolve a reviewed variable rate."""
+    charges = []
+    for item in rates:
+        changes = item.get("overrides", [])
+        if not all(_clock_rule(change["when"]) for change in changes):
+            continue
+        if any(change.get("price") is not None for change in changes):
+            charges.append((item["modality"], item["direction"], item["unit"]))
+    return charges
+
+
 def _tariff(row: dict[str, Any]) -> dict[str, Any]:
     details: dict[str, Any] = row.get("details") or {}
     tariff = row.get("tariff")
@@ -487,6 +499,9 @@ def price_blocks(row: dict[str, Any]) -> list[Block]:
             return []
         if any(not _usable(row, v["rates"], operation) for v in variants):
             return []
-        return [{"operation": operation, "rates": rows}, *variants]
+        standard: Block = {"operation": operation, "rates": rows}
+        if row.get("current_rates"):
+            standard["timed"] = _timed_charges(row["tariff"]["rates"])
+        return [standard, *variants]
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         return []

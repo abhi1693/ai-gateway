@@ -5,21 +5,20 @@ from typing import Any
 
 from catalog_sync import public_models
 
-from .rates import Rate
+from .rates import Block
 
 
-def covers_variable_prices(
-    rates: list[Rate], reviewed: Sequence[dict[str, Any]]
-) -> bool:
-    # A context tier on a different unit (e.g. cached input) cannot
-    # establish the price of a variable output token.
-    tiered = {
+def covers_variable_prices(standard: Block, reviewed: Sequence[dict[str, Any]]) -> bool:
+    # Match the exact charge for both context tiers and time-limited prices.
+    # A deadline alone could describe a review or retirement.
+    covered = {
         (r["medium"], r["direction"], r["unit"])
-        for r in rates
-        if "max_context" in r and "tier" not in r
+        for r in standard["rates"]
+        if "max_context" in r
     }
+    covered.update(tuple(charge) for charge in standard.get("timed", []))
     return all(
-        (r.get("medium", "text"), r["direction"], r.get("unit", "token")) in tiered
+        (r.get("medium", "text"), r["direction"], r.get("unit", "token")) in covered
         for r in reviewed
         if r.get("variable")
     )
@@ -36,7 +35,7 @@ def select_prices(
         return None
     standard, *tiers = reference.blocks
     if standard["operation"] != operation or not covers_variable_prices(
-        standard["rates"], reviewed
+        standard, reviewed
     ):
         return None
     rates = [*standard["rates"]]
