@@ -239,11 +239,21 @@ def _token_schedule(item: dict[str, Any], tier: str | None) -> list[Rate]:
     if len(thresholds) > 16:
         raise ValueError("Too many context tiers")
 
+    gaps: set[int] = set()
+
     def components(limit: int) -> dict[tuple[str, str], Decimal]:
         active = item
+        selectors: list[set[str]] = []
         for size, change in changes:
-            if size is None or limit > size:
-                active = _override(active, change)
+            if size is not None and limit <= size:
+                continue
+            active = _override(active, change)
+            if change.get("price") is not None:
+                selectors.append(set(change["when"]))
+        # Separate absolute prices for a long prompt and a service tier
+        # cannot establish their combined price. Keep the other intervals.
+        if selectors and set.union(*selectors) not in selectors:
+            gaps.add(limit)
         return _components(active, item["modality"], item["direction"])
 
     base = components(0)
@@ -256,6 +266,7 @@ def _token_schedule(item: dict[str, Any], tier: str | None) -> list[Rate]:
         for row in context_rates(
             key[1], price, [(size, v[key]) for size, v in steps], key[0]
         )
+        if row.get("min_context", 0) not in gaps
     ]
 
 

@@ -21,7 +21,8 @@ If you see **Catalog refresh failed. Saved rules are still available.**, retry *
 
 1. Open [Model Details](./model-details.mdx#check-limits-and-rates) for the affected account. Check the exact upstream ID, price source, unit and **Last updated** time. A private rate can explain a difference from the public listing.
 2. Match the provider and upstream ID in [AI Model Catalog](https://models.wardnai.dev/). Check the operation and billing unit. A missing Batch price or a cache write with an unknown duration can leave part of a call unpriced.
-3. If you run the gateway, check the metadata worker and its access to the [index and provider files](https://docs.wardnai.dev/models/gateway/). **Refresh** on **Workspace models** updates your account inventory. It does not trigger a public price download.
+3. For a long prompt, check the context threshold for the requested tier. If the catalog lists separate replacement prices for long prompts and Batch or a service tier, the gateway needs a price for that combination. Shorter prompts can still use the tier price.
+4. If you run the gateway, check the metadata worker and its access to the [index and provider files](https://docs.wardnai.dev/models/gateway/). **Refresh** on **Workspace models** updates your account inventory. It does not trigger a public price download.
 
 By default the worker checks for changes every five minutes and verifies the index every 15 minutes. A rate expires after six hours without a successful upstream check, or sooner if its validity, review or retirement date arrives. A failed download preserves the last verified snapshot. On HTTP 429, wait for the catalog’s `Retry-After` interval.
 

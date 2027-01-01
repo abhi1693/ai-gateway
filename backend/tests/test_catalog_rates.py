@@ -865,6 +865,55 @@ async def test_time_resolved_rates_replace_original_rates_only_until_the_next_bo
         assert display(await published({**row, **fields}))["public_prices"] is None
 
 
+@pytest.mark.parametrize("tier", ["fast", "batch"])
+async def test_context_and_tier_prices_need_an_explicit_combined_rate(tier):
+    context = {"context": {"gt": 1000}}
+    batch = tier == "batch"
+    selector = (
+        {"batch": {"equals": True}} if batch else {"service_tier": {"equals": tier}}
+    )
+    row = wardn(
+        unit(
+            "input",
+            "1",
+            overrides=[
+                {"when": context, "price": "3"},
+                {"when": selector, "price": "4"},
+            ],
+        ),
+        unit(
+            "output",
+            "2",
+            overrides=[
+                {"when": selector, "price": "5"},
+                {"when": context, "price": "7"},
+            ],
+        ),
+        prices=None,
+    )
+
+    def selected(detail):
+        if batch:
+            return ledger.calculator(
+                None, MODEL, detail, "chat", {}, "openai_batch", NOW
+            )
+        return bill(detail, service_tier=tier)
+
+    detail = display(await published(row))
+    usage = {"input": 1001, "output": 100}
+    assert bill(detail).calculate(usage).amount == Decimal("0.003703")
+    variant = selected(detail)
+    assert variant.quote(1000, 100) == Decimal("0.0045")
+    assert variant.quote(1001, 100) is None
+    assert variant.calculate(usage).amount is None
+
+    for charge, price in zip(row["tariff"]["rates"], ("6", "9"), strict=True):
+        charge["overrides"].append({"when": {**context, **selector}, "price": price})
+    combined = selected(display(await published(row)))
+    assert combined.quote(1001, 100) == Decimal("0.006906")
+    assert combined.calculate(usage).amount == Decimal("0.006906")
+
+
 async def test_batch_cache_override_runs_before_the_tier_multiplier():
     batch = {"batch": {"equals": True}}
     row = wardn(
