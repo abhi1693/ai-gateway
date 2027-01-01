@@ -76,9 +76,26 @@ Prices are USD per million tokens by default. Characters are per million, search
 
 [Cost accounting](https://docs.wardnai.dev/api-gateway/budgets-and-costs/call-costs-and-pricing-details/) evaluates applicable rates at dispatch and preserves the evidence for each call. It excludes registry rates older than 30 days. A published rate alone cannot establish the quantity consumed, especially for media, search or hosted containers.
 
-### Add a public price source
+## Sync public model data
 
-Keep downloaded prices in the worker's PostgreSQL snapshots. To add a source, register its fixed HTTPS URL and parser in [price_feeds](../backend/price_feeds/__init__.py) in fallback order. Map its provider names to trusted gateway IDs and use the [shared rate helpers](../backend/price_feeds/rates.py) to validate units and exact model IDs. Each entry gets its own refresh timestamp and freshness metric. Exercise unit conversion, ambiguous IDs and any thresholds with synthetic data in [the feed tests](../backend/tests/test_price_feeds.py). See [Model details](https://docs.wardnai.dev/api-gateway/models/model-details/) to inspect the public and private rates for a model.
+[AI Model Catalog](https://models.wardnai.dev/) is the gateway’s only online source for public rates. It also supplies capabilities, supported parameters and retirement notices. Correct public prices and add upstream sources in the catalog service. Edit the local YAML files to change a reviewed offering, protocol or adapter feature.
+
+Set the same values on the router and metadata worker. The hosted API allows free personal use. [Commercial use of the hosted catalog requires an agreement](https://docs.wardnai.dev/models/legal/terms/#commercial-access).
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `MODEL_CATALOG_URL` | `https://models-api.wardnai.dev` | HTTPS catalog API origin without a path or credentials. Leave it empty to disable catalog downloads and ignore saved public rates. |
+| `METADATA_CATALOG_SECONDS` | `900` | Interval between regular index checks, in seconds. |
+| `METADATA_PRICE_SECONDS` | `21600` | Maximum age of the upstream checks that support a public rate, in seconds. |
+| `METADATA_PUBLIC_SYNC` | `true` | Set to `false` to disable public sync, including the optional Grok CLI version check. |
+
+The [worker](../backend/metadata_worker.py) refreshes one shared PostgreSQL snapshot outside the inference path. It sends no account credentials, workspace names or private model IDs to the catalog.
+
+1. The [catalog client](../backend/catalog_sync/catalog_client.py) requests `/v1/index.json` with the saved ETag. Between regular polls it checks [compact changes](https://docs.wardnai.dev/models/api-reference/models/list-changes/) every five minutes. A change for a supported provider, a truncated page or an upcoming price deadline can prompt an earlier index check. The regular poll catches changes to source freshness even when no model event appears.
+2. For each changed hosted provider, the client downloads `/v1/shards/{provider}.json`. It checks the decompressed byte count, SHA-256 digest, schema version, model count and exact listing identities before publishing the snapshot. A failed download leaves the previous snapshot in place. On HTTP 429, the worker waits for `Retry-After` before contacting the catalog again.
+3. The router matches the provider, API access, upstream ID and operation. A `304` advances the poll time only. The router checks source age, `valid_until`, review expiry and retirement before using a rate. It never reads a cached third-party price feed.
+
+Account discovery and [workspace performance](https://docs.wardnai.dev/api-gateway/models/model-details/#read-workspace-performance) remain independent. Provider-reported charges, private rates and reviewed gateway prices still apply. See [pricing details](https://docs.wardnai.dev/api-gateway/budgets-and-costs/call-costs-and-pricing-details/) for missing charges and [the runbook](../deploy/monitoring/RUNBOOK.md#public-catalogs) for refresh failures.
 
 ## Validate, publish and recover
 

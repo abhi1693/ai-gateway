@@ -2977,6 +2977,102 @@
         "title": "Catalog",
         "type": "object"
       },
+      "CatalogDetails": {
+        "additionalProperties": false,
+        "properties": {
+          "canonical_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_~][A-Za-z0-9_.~:/-]{0,255}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
+          "capabilities": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9_+./-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 96,
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "checked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked"
+          },
+          "parameters": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9_+./-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 96,
+            "title": "Parameters",
+            "type": "array"
+          },
+          "reasoning_efforts": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9_+./-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 96,
+            "title": "Reasoning Efforts",
+            "type": "array"
+          },
+          "replacements": {
+            "items": {
+              "pattern": "^[A-Za-z0-9_~][A-Za-z0-9_.~:/-]{0,255}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Replacements",
+            "type": "array"
+          },
+          "retirement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retirement"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "preview",
+              "listed",
+              "deprecated",
+              "retired",
+              "missing"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "capabilities",
+          "parameters",
+          "reasoning_efforts",
+          "replacements"
+        ],
+        "title": "CatalogDetails",
+        "type": "object"
+      },
       "Challenge": {
         "additionalProperties": false,
         "properties": {
@@ -5122,22 +5218,15 @@
       "Insight": {
         "additionalProperties": false,
         "properties": {
-          "endpoints": {
-            "additionalProperties": {
-              "additionalProperties": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "boolean"
-                  }
-                ]
+          "catalog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogDetails"
               },
-              "type": "object"
-            },
-            "title": "Endpoints",
-            "type": "object"
+              {
+                "type": "null"
+              }
+            ]
           },
           "expires": {
             "items": {
@@ -5251,7 +5340,6 @@
           "stale",
           "overrides",
           "windows",
-          "endpoints",
           "subscription"
         ],
         "title": "Insight",
@@ -8748,6 +8836,31 @@
             "title": "Expires",
             "type": "integer"
           },
+          "operation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "chat",
+                  "image",
+                  "video",
+                  "speech",
+                  "audio",
+                  "transcription",
+                  "realtime",
+                  "embedding",
+                  "reranking",
+                  "decision",
+                  "extraction",
+                  "moderation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
           "rates": {
             "items": {
               "$ref": "#/components/schemas/Price"
@@ -8771,6 +8884,16 @@
       "PublishedOffering": {
         "additionalProperties": false,
         "properties": {
+          "catalog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "channel": {
             "enum": [
               "api",
@@ -8800,6 +8923,16 @@
           "provider": {
             "title": "Provider",
             "type": "string"
+          },
+          "public_prices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicPrices"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reviewed": {
             "title": "Reviewed",

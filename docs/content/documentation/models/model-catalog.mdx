@@ -29,6 +29,7 @@ Read the unit below **API price (USD)**. In this example, `$0.75 / $2.50` means 
 | Label | What it means |
 | --- | --- |
 | **Varies by listing** | Matching API listings have different prices or billing units. Select the model to compare them. |
+| **Tiered rates** | Open the listing to see which prices apply at your input length. |
 | **partial** | Some matching API listings lack a price for the selected task. The displayed rate applies only to listings with a known price. |
 | **—** | No matching API price is available. Don’t assume the model is free. |
 | **Subscription** | Check the account’s [subscription limits](../budgets-and-costs/subscription-limits.mdx). |
@@ -39,6 +40,8 @@ Select the model name. Compare **Published support** with the accounts marked **
 
 ![Sample Dialog listing showing the upstream ID, supported features, separate input and output rates and the enabled main account](./images/catalog-listing.png)
 
-If you see **Details may be outdated**, follow **Provider documentation** to confirm the current rates and restrictions.
+When **Pricing** names [AI Model Catalog](https://models.wardnai.dev/), the worker found a matching API listing for that provider and upstream ID. Expand **Provider specifications** to see the public listing and its last check. The reviewed gateway entry determines which operations the adapter supports. **Details may be outdated** refers to that review.
+
+A shutdown notice applies to the provider listing where it appears. A suggested replacement can require different permissions. Check [Model Details](./model-details.mdx#check-provider-support-and-retirement) before switching.
 
 Select **main** to check [workspace access](./workspace-models.mdx#check-access) or **Open Playground** to try the model on that account. For a direct request, use `main/dialog`. The **Upstream ID** `dialog` identifies the model at the provider.

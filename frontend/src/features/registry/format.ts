@@ -91,7 +91,7 @@ export function units(rate: Price) {
   return rate.unit && rate.unit !== "token" ? rate.unit : "1M tokens";
 }
 export function textRate(o: Offer, direction: "input" | "output") {
-  return o.facts.prices?.find(
+  return pricesFor(o).find(
     (p) =>
       !p.variable &&
       !p.starts &&
@@ -105,6 +105,30 @@ export function textRate(o: Offer, direction: "input" | "output") {
       (!p.medium || p.medium === "text") &&
       (!p.unit || p.unit === "token"),
   );
+}
+export function pricesFor(o: Offer) {
+  return o.public_prices?.rates ?? o.facts.prices ?? [];
+}
+
+export function retirementLabel(offers: Offer[]) {
+  const retired = offers.filter((o) => o.catalog?.status === "retired").length;
+  if (retired)
+    return retired === offers.length ? "Retired" : "Some listings retired";
+  const scheduled = offers.filter(
+    (o) => o.catalog?.retirement || o.facts.retirement,
+  ).length;
+  if (scheduled)
+    return scheduled === offers.length
+      ? "Scheduled for retirement"
+      : "Some listings retiring";
+  const deprecated = offers.filter(
+    (o) => o.catalog?.status === "deprecated",
+  ).length;
+  if (deprecated)
+    return deprecated === offers.length
+      ? "Deprecated"
+      : "Some listings deprecated";
+  return "";
 }
 export const reviewed = (iso: string) =>
   new Date(

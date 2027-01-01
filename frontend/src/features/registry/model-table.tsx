@@ -28,12 +28,18 @@ import {
   operations,
   page,
   providerName,
+  retirementLabel,
   shortDate,
   type CatalogContext,
 } from "./format";
 import { type Row, availability } from "./model-row";
 import { PricePair } from "./price-pair";
 import { OfferingState } from "./offering-state";
+
+function RetirementLabel({ offers }: Readonly<{ offers: MatchingOffer[] }>) {
+  const label = retirementLabel(offers);
+  return label ? <small className="catalog-retiring">{label}</small> : null;
+}
 
 function localRow(ctx: CatalogContext, local: LocalModel): Row {
   const key = modelKey(local.account, local.model);
@@ -252,13 +258,7 @@ export function ModelTable({
                 <div className="catalog-name">
                   <Link href={m.href}>{m.name}</Link>
                   <small>{m.subtitle}</small>
-                  {m.offerings.some((o) => o.facts.retirement) && (
-                    <small className="catalog-retiring">
-                      {m.offerings.every((o) => o.facts.retirement)
-                        ? "Scheduled for retirement"
-                        : "Some listings retiring"}
-                    </small>
-                  )}
+                  <RetirementLabel offers={m.offerings} />
                 </div>
               </div>
             ),

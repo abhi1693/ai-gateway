@@ -7,12 +7,14 @@ import httpx
 import metadata_worker as worker
 import pytest
 from catalog_sync import insights
-from catalog_sync.model_facts import SyncSettings, identity, native, number
+from catalog_sync.model_facts import SyncSettings, identity, native
 from fastapi import HTTPException
+from models.facts import number
 from observability import measurements
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
+from test_model_catalog_sync import INDEX, LABEL, Publisher, listing
 
 CONFIG = SyncSettings(metadata_public_sync=True)
 MODEL = "gpt-sample"
@@ -73,78 +75,13 @@ async def test_hidden_snapshot_models_stay_unavailable_when_offline(storage):
     assert exc.value.status_code == 404
 
 
-async def test_sync_lock_refresh_and_private_ids(storage, monkeypatch):
-    monkeypatch.setattr(worker, "FEEDS", {"models.dev": worker.FEEDS["models.dev"]})
+async def test_sync_lock_refresh_and_private_ids(storage):
     row = await seed(storage)
-    calls = []
-
-    def send(request):
-        assert "authorization" not in request.headers
-        calls.append(str(request.url))
-        if request.url.host == "models.dev":
-            assert str(request.url) == "https://models.dev/api.json"
-            return httpx.Response(
-                200,
-                json={
-                    "openai": {
-                        "models": {
-                            MODEL: {"id": MODEL, "cost": {"input": 2, "output": 8}}
-                        }
-                    }
-                },
-            )
-        assert request.url.host == "openrouter.ai"
-        if request.url.path.endswith("/endpoints"):
-            assert request.url.path == "/api/v1/models/" + KEY + "/endpoints"
-            return httpx.Response(
-                200,
-                json={
-                    "data": {
-                        "id": KEY,
-                        "endpoints": [
-                            {
-                                "name": "test",
-                                "latency_last_30m": {"p50": 0.3},
-                                "throughput_last_30m": None,
-                            }
-                        ],
-                    }
-                },
-            )
-        return httpx.Response(
-            200,
-            json={
-                "data": [
-                    {
-                        "id": KEY,
-                        "pricing": {"prompt": "0.000001"},
-                        "benchmarks": {
-                            "artificial_analysis": {"intelligence_index": 57}
-                        },
-                    }
-                ]
-            },
-        )
-
-    transport = httpx.MockTransport(send)
-    await asyncio.gather(
-        worker.sync(storage, CONFIG, transport), worker.sync(storage, CONFIG, transport)
-    )
-    await worker.sync(storage, CONFIG, transport)
-    assert len(calls) == 3
-    assert not any("private-name" in url for url in calls)
-    async with AsyncSession(storage) as s, s.begin():
-        prices = await s.get(db.PublicFeed, "models.dev")
-        assert prices.data[KEY][0]["rates"][1]["usd"] == 8
-        prices.checked = 1
-        feed = await s.get(db.PublicFeed, "openrouter")
-        assert feed.data[KEY]["input_usd"] == 1
-        feed.checked = 1
-    await worker.sync(
-        storage,
-        CONFIG,
-        httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []})),
-    )
+    server = Publisher(int(time.time()) - 1)
+    server.publish("openai", listing(MODEL, provider="openai"))
+    await asyncio.gather(server.sync(storage), server.sync(storage))
+    await server.sync(storage)
+    assert server.calls == [INDEX, "/v1/shards/openai.json"]
     result = (
         await insights.enrich(
             storage,
@@ -156,119 +93,17 @@ async def test_sync_lock_refresh_and_private_ids(storage, monkeypatch):
     )[0]
     assert "hidden" not in result["models"]
     detail = result["insights"][MODEL]
-    assert detail["values"] == {"intelligence_index": 57, "context": 12000}
-    assert set(detail["stale"]) == {"Provider", "OpenRouter"}
-    assert detail["endpoints"]["test"] == {"latency_p50": 0.3}
+    assert detail["values"] == {"context": 12000}
+    assert detail["stale"] == ["Provider"]
     assert detail["subscription"]
     assert detail["sources"]["context"] == "Provider"
+    assert detail["catalog"] is None
+    assert detail["public_prices"] is None
     await worker.sync(
         storage,
         SyncSettings(metadata_public_sync=False),
         httpx.MockTransport(lambda _: pytest.fail("disabled")),
     )
-    async with AsyncSession(storage) as s:
-        assert (await s.get(db.PublicFeed, "openrouter")).checked == 1
-        prices = await s.get(db.PublicFeed, "models.dev")
-        assert prices.checked == 1
-        assert prices.data[KEY][0]["rates"][0]["usd"] == 2
-
-
-async def test_empty_public_endpoints_are_cached_but_invalid_replies_keep_evidence(
-    storage,
-):
-    await seed(storage)
-    checked = int(time.time())
-    endpoint = "endpoint/" + KEY
-    async with AsyncSession(storage) as s, s.begin():
-        for key in worker.FEEDS:
-            s.add(db.PublicFeed(key=key, checked=checked, data={}))
-        s.add(
-            db.PublicFeed(
-                key="openrouter", checked=checked, data={KEY: {"context": 12000}}
-            )
-        )
-        s.add(
-            db.PublicFeed(
-                key=endpoint,
-                checked=checked - 86400,
-                data={"earlier": {"latency_p50": 1}},
-            )
-        )
-
-    calls = []
-
-    def respond(request):
-        calls.append(request.url.path)
-        assert request.url.path == "/api/v1/models/" + KEY + "/endpoints"
-        return httpx.Response(200, json={"data": payload})
-
-    transport = httpx.MockTransport(respond)
-    for invalid_payload in (
-        {"id": "other/model", "endpoints": []},
-        {"id": KEY, "endpoints": {}},
-        {"id": KEY, "endpoints": [{"name": None}]},
-        {"id": KEY},
-    ):
-        payload = invalid_payload
-        await worker.sync(storage, CONFIG, transport)
-        async with AsyncSession(storage) as s:
-            previous = await s.get(db.PublicFeed, endpoint)
-            assert previous.checked == checked - 86400
-            assert "earlier" in previous.data
-
-    payload = {"id": KEY, "endpoints": []}
-    await worker.sync(storage, CONFIG, transport)
-    await worker.sync(storage, CONFIG, transport)
-    assert len(calls) == 5
-    async with AsyncSession(storage) as s:
-        fresh = await s.get(db.PublicFeed, endpoint)
-        assert fresh.checked >= checked
-        assert fresh.data == {}
-    assert await worker.pending(
-        storage, fresh.checked + CONFIG.metadata_endpoint_seconds, CONFIG
-    ) == [KEY]
-
-
-async def test_mismatched_public_ids_wait_for_the_next_interval(storage, monkeypatch):
-    await seed(storage)
-    now = int(time.time())
-    monkeypatch.setattr(worker, "time", SimpleNamespace(time=lambda: now))
-    async with AsyncSession(storage) as s, s.begin():
-        for key in worker.FEEDS:
-            s.add(db.PublicFeed(key=key, checked=now, data={}))
-        s.add(
-            db.PublicFeed(key="openrouter", checked=now, data={KEY: {"context": 100}})
-        )
-
-    checked = []
-
-    def send(request):
-        assert request.url.path == "/api/v1/models/" + KEY + "/endpoints"
-        checked.append(now)
-        model = "openai/other" if len(checked) == 1 else KEY
-        return httpx.Response(
-            200, json={"data": {"id": model, "endpoints": [{"name": "api"}]}}
-        )
-
-    retry_after = {}
-    transport = httpx.MockTransport(send)
-    config = SyncSettings(
-        metadata_public_sync=True,
-        metadata_catalog_seconds=900,
-        metadata_endpoint_seconds=300,
-    )
-    await worker.sync(storage, config, transport, retry_after=retry_after)
-    now += 299
-    await worker.sync(storage, config, transport, retry_after=retry_after)
-    assert len(checked) == 1
-    async with AsyncSession(storage) as s:
-        assert await s.get(db.PublicFeed, "endpoint/" + KEY) is None
-    now += 1
-    await worker.sync(storage, config, transport, retry_after=retry_after)
-    assert len(checked) == 2
-    assert not retry_after
-    async with AsyncSession(storage) as s:
-        assert (await s.get(db.PublicFeed, "endpoint/" + KEY)).checked == now
 
 
 def test_custom_urls_cannot_inherit_prices():
@@ -375,7 +210,7 @@ async def test_telemetry_windows_isolation_and_retention(storage):
             not in (await measurements.summary(s, "local", now + 400))["one", MODEL]
         )
         assert not await measurements.summary(s, "local", now + 31 * 86400)
-    await worker.pending(storage, now + 31 * 86400, CONFIG)
+    await worker.prune(storage, now + 31 * 86400)
     async with AsyncSession(storage) as s:
         assert not (await s.exec(select(db.ModelMinute))).all()
 
@@ -434,8 +269,9 @@ def test_schema_validation_is_local_and_bounded():
 
 
 async def test_google_resource_names_stay_intact():
-    from catalog_sync.model_facts import public_id, reference_id
+    from catalog_sync.model_facts import reference_id
     from config.settings import Provider
+    from price_feeds.rates import price_id
 
     from catalog import connection, http_models
 
@@ -470,33 +306,28 @@ async def test_google_resource_names_stay_intact():
     )
     assert models == {"models/gemini-example": "listed"}
     assert facts == {"models/gemini-example": {"input": 555, "output": 42}}
-    assert public_id("gemini", "models/gemini-example") == "google/gemini-example"
+    assert price_id("gemini", "models/gemini-example") == "gemini/gemini-example"
     assert reference_id("gemini", "models/gemini-example") == "gemini-example"
     assert reference_id("openai", "models/gemini-example") == "models/gemini-example"
 
 
 async def test_postgres_filters_feed_keys_before_returning_reference_data(storage):
-    row = await seed(storage)
+    await seed(storage)
     async with AsyncSession(storage) as session, session.begin():
         snapshots = {"one": await session.get(db.InventorySnapshot, ("local", "one"))}
-        for key, data in (
-            (
-                "openrouter",
-                {KEY: {"intelligence_index": 77}, "other/irrelevant": {"context": 5}},
-            ),
-            ("endpoint/" + KEY, {"matched": {}}),
-            ("endpoint/other/irrelevant", {"unused": {}}),
-        ):
+        for key in ("openrouter", "endpoint/" + KEY, LABEL):
+            data = {
+                KEY: {"context": 77},
+                "other/irrelevant": {"context": 5},
+                "_index": {"v": 1},
+            }
             session.add(db.PublicFeed(key=key, checked=100, data=data))
         await session.flush()
-        for ranking in [True, False]:
-            feeds = await insights.reference_feeds(
-                session, row.config, snapshots, ranking
-            )
-            assert feeds["openrouter"].checked == 100
-            assert feeds["openrouter"].data == {KEY: {"intelligence_index": 77}}
-            assert ("endpoint/" + KEY in feeds) != ranking
-            assert "endpoint/other/irrelevant" not in feeds
+        config = {"accounts": {"one": {"auth": "api"}}, "providers": {}}
+        feeds = await insights.reference_feeds(session, config, snapshots)
+        assert set(feeds) == {LABEL}
+        assert feeds[LABEL].checked == 100
+        assert feeds[LABEL].data == {KEY: {"context": 77}, "_index": {"v": 1}}
         private = {
             "accounts": {},
             "providers": {
@@ -506,29 +337,27 @@ async def test_postgres_filters_feed_keys_before_returning_reference_data(storag
                 }
             },
         }
-        assert await insights.reference_feeds(session, private, snapshots, True) == {}
+        assert await insights.reference_feeds(session, private, snapshots) == {}
 
 
 async def test_public_price_projection_and_expiry(storage):
     from costs.pricing import price_book
-    from price_feeds import FEEDS
 
-    costs = {
-        MODEL: {"input": 2, "output": 8, "cache_read": 0},
-        "tiered": {"input": 2, "output": 8, "tiers": [{}]},
-        "unsupported": {"input": 2, "output": 8, "unrecognized": 10},
-        "invalid": {"input": -1, "output": 8},
-    }
-    models = {k: {"id": k, "cost": v} for k, v in costs.items()}
-    prices = FEEDS["models.dev"].parse({"openai": {"models": models}})
-    assert set(prices) == {KEY}
     await seed(storage)
     config = {"accounts": {"one": {"auth": "api"}}, "providers": {}}
+    server = Publisher(100)
+    server.publish(
+        "openai",
+        listing(
+            MODEL,
+            provider="openai",
+            prices={"input": "2", "output": "8", "cache_read": "0"},
+        ),
+    )
+    await server.sync(storage)
     async with AsyncSession(storage) as session, session.begin():
         snap = await session.get(db.InventorySnapshot, ("local", "one"))
-        session.add(db.PublicFeed(key="models.dev", checked=100, data=prices))
-        await session.flush()
-        feeds = await insights.reference_feeds(session, config, {"one": snap}, True)
+        feeds = await insights.reference_feeds(session, config, {"one": snap})
         session.expunge(snap)
 
     def book(now, native=None):
@@ -550,10 +379,11 @@ async def test_public_price_projection_and_expiry(storage):
             r["direction"]: (r["source"], r["usd"]) for r in price_book(None, info, now)
         }
 
-    assert book(101)["output"] == ("models.dev", 8)
+    assert book(101)["output"] == (LABEL, 8)
+    assert book(101)["cache_read"] == (LABEL, 0)
     partial = book(101, {"input_usd": 3})
     assert partial["input"] == ("Provider", 3)
-    assert partial["output"] == ("models.dev", 8)
+    assert partial["output"] == (LABEL, 8)
     assert book(100 + CONFIG.metadata_price_seconds) == {}
 
 
@@ -599,48 +429,22 @@ async def test_monitoring_failure_does_not_skip_cost_or_registry_refresh(
     registry.assert_awaited_once()
 
 
-@pytest.mark.parametrize("status", [404, 410, 503])
-async def test_endpoint_http_errors_keep_snapshot_and_identify_public_model(
-    storage, caplog, status
-):
-    now = int(time.time())
-    key = "endpoint/" + KEY
-    await worker.save(storage, key, {"previous": {}}, now - 1000)
-    retry_after = {}
-    caplog.set_level("INFO", logger="metadata")
-    transport = httpx.MockTransport(
-        lambda request: httpx.Response(status, text="sensitive-response")
+def test_openrouter_benchmarks_are_scoped_to_the_discovered_account():
+    row = {
+        "benchmarks": {
+            "artificial_analysis": {
+                "intelligence_index": 56,
+                "decision_index": float("nan"),
+                "coding_agent_index": 44,
+                "other": 100,
+            }
+        }
+    }
+    assert native(row, "openrouter") == {
+        "intelligence_index": 56,
+        "coding_agent_index": 44,
+    }
+    assert native(row, "openai") == {}
+    assert (
+        native({"benchmarks": {"artificial_analysis": "unknown"}}, "openrouter") == {}
     )
-    async with httpx.AsyncClient(transport=transport) as client:
-        cycle = worker._Refresh(storage, client, CONFIG, now, retry_after)
-        await cycle.fetch(
-            key, worker.BASE + "/" + KEY + "/endpoints?secret=value", worker.endpoints
-        )
-    assert KEY in caplog.text
-    assert f"HTTP {status}" in caplog.text
-    assert "sensitive-response" not in caplog.text
-    assert "secret=value" not in caplog.text
-    assert retry_after == ({} if status == 503 else {KEY: now + 900})
-    async with AsyncSession(storage) as session:
-        old = await session.get(db.PublicFeed, key)
-        assert old.checked == now - 1000
-        assert old.data == {"previous": {}}
-
-
-async def test_endpoint_snapshot_rejects_suffix_only_model_id(storage):
-    now = int(time.time())
-    key = "endpoint/" + KEY
-    await worker.save(storage, key, {"previous": {}}, now - 1000)
-    retry_after = {}
-    payload = {"data": {"id": MODEL, "endpoints": []}}
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
-
-    async with httpx.AsyncClient(transport=transport) as client:
-        cycle = worker._Refresh(storage, client, CONFIG, now, retry_after)
-        await cycle.fetch(key, worker.BASE + "/" + KEY + "/endpoints", worker.endpoints)
-
-    assert retry_after == {KEY: now + CONFIG.metadata_endpoint_seconds}
-    async with AsyncSession(storage) as session:
-        old = await session.get(db.PublicFeed, key)
-        assert old.checked == now - 1000
-        assert old.data == {"previous": {}}

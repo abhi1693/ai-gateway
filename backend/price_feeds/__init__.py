@@ -1,70 +1,49 @@
-"""Public price downloads, in fallback order. Each has an independent snapshot."""
+"""Select an operation-specific, unexpired Wardn rate table."""
 
 from collections.abc import Sequence
 from typing import Any
 
-from .base import Feed
-from .genai import GenAIPrices
-from .litellm import LiteLLM
-from .llm_prices import LLMPrices
-from .models_dev import ModelsDev
-from .portkey import PROVIDERS, Portkey
-from .rates import Block, Rate, effective
+from catalog_sync import public_models
 
-FEEDS: dict[str, Feed] = {
-    "genai-prices": GenAIPrices(),
-    "litellm": LiteLLM(),
-    "models.dev": ModelsDev(),
-    **{"portkey-" + provider: Portkey(provider) for provider in PROVIDERS},
-    "llm-prices": LLMPrices(),
-}
+from .rates import Block
 
 
-def covers_variable_prices(
-    blocks: list[Block], rates: list[Rate], reviewed: Sequence[dict[str, Any]]
-) -> bool:
-    if any("date" in b or "window" in b for b in blocks if "tier" not in b):
-        return True
-    # A context tier on a different unit (e.g. cached input) cannot
-    # establish the price of a variable output token.
-    tiered = {
+def covers_variable_prices(standard: Block, reviewed: Sequence[dict[str, Any]]) -> bool:
+    # Match the exact charge for both context tiers and time-limited prices.
+    # A deadline alone could describe a review or retirement.
+    covered = {
         (r["medium"], r["direction"], r["unit"])
-        for r in rates
-        if "max_context" in r and "tier" not in r
+        for r in standard["rates"]
+        if "max_context" in r
     }
+    covered.update(tuple(charge) for charge in standard.get("timed", []))
     return all(
-        (r.get("medium", "text"), r["direction"], r.get("unit", "token")) in tiered
+        (r.get("medium", "text"), r["direction"], r.get("unit", "token")) in covered
         for r in reviewed
+        if r.get("variable")
     )
 
 
 def select_prices(
-    feeds: dict[str, Any],
-    key: str,
+    reference: public_models.Reference,
     now: float,
-    ttl: int,
     reviewed: Sequence[dict[str, Any]] = (),
     *,
     operation: str = "chat",
 ) -> dict[str, Any] | None:
-    """Take one whole table, preferring fresh data. No blending across vendors."""
-    if any(not r.get("variable") for r in reviewed):
+    if not reference.blocks or now >= reference.price_expires:
         return None
-    # Decisions use the ordinary text token table. Image-only rates may be
-    # used only when the reviewed listing confirms the image operation.
-    scope = "chat" if operation == "decision" else operation
-    stale = None
-    for source in FEEDS:
-        feed = feeds.get(source)
-        if not feed or not isinstance(blocks := feed.data.get(key), list) or not blocks:
-            continue
-        if blocks[0].get("operation", "chat") != scope:
-            continue
-        rates, expires = effective(blocks, now, feed.checked + ttl)
-        if reviewed and not covers_variable_prices(blocks, rates, reviewed):
-            continue
-        result = {"source": source, "rates": rates, "expires": expires}
-        if now < expires:
-            return result
-        stale = stale or result
-    return stale
+    standard, *tiers = reference.blocks
+    if standard["operation"] != operation or not covers_variable_prices(
+        standard, reviewed
+    ):
+        return None
+    rates = [*standard["rates"]]
+    for tier in tiers:
+        rates.extend({**r, "tier": tier["tier"]} for r in tier["rates"])
+    return {
+        "source": public_models.SOURCE,
+        "rates": rates,
+        "expires": reference.price_expires,
+        "operation": operation,
+    }

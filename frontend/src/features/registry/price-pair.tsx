@@ -1,7 +1,7 @@
 "use client";
 
 import type { MatchingOffer } from "./filters";
-import { distinct, textRate, usd, units } from "./format";
+import { distinct, pricesFor, textRate, usd, units } from "./format";
 
 function tokenPrice(offer: MatchingOffer) {
   const input = textRate(offer, "input");
@@ -15,11 +15,14 @@ function tokenPrice(offer: MatchingOffer) {
 
 function rate(o: MatchingOffer) {
   if (!o.matches.some((p) => p.operation === o.facts.operation)) return;
-  const { operation, prices = [] } = o.facts;
+  const { operation } = o.facts;
+  const prices = pricesFor(o);
   if (!prices.length) return;
   if (["chat", "embedding", "decision"].includes(operation)) {
     const rate = tokenPrice(o);
     if (rate) return rate;
+    if (o.public_prices)
+      return { amount: "Tiered rates", unit: "By context length" };
   }
   const primary =
     prices.find(

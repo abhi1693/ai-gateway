@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from catalog_sync import insights, model_facts, private_refresh
+from catalog_sync import insights, private_refresh
 from fastapi import HTTPException
 from model_registry.schema import offering_id
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -13,59 +13,29 @@ from storage import database as db
 from test_metadata import CONFIG, KEY, MODEL, load, seed
 
 
-@pytest.mark.parametrize("parse", [model_facts.endpoints, model_facts.public_catalog])
-def test_non_object_feeds_are_invalid(parse):
-    with pytest.raises(TypeError, match="public feed object"):
-        parse([])
-
-
-def test_public_feeds_ignore_unusable_ids_and_distinguish_repeated_tiers():
-    data = [
-        {"id": value, "context_length": 512} for value in (None, "bad\nid", "", KEY)
-    ]
-    assert list(model_facts.public_catalog({"data": data})) == [KEY]
-    endpoints = [
-        {"name": "Edge", "tag": tier, "uptime_last_5m": 90 + index}
-        for index, tier in enumerate(["standard", "fast", "fast", "bad\ntier"])
-    ]
-    feeds = model_facts.endpoints({"data": {"endpoints": endpoints}})
-    assert {name: item["uptime_5m"] for name, item in feeds.items()} == {
-        "Edge": 90,
-        "Edge · fast": 91,
-        "Edge · fast (2)": 92,
-        "Edge · variant": 93,
-    }
-
-
-def test_endpoint_expires_independently_of_native_and_reviewed_sources():
+def test_cached_public_endpoints_are_ignored_and_observed_windows_remain():
     now = 1_800_000_000
-    checked = now - CONFIG.metadata_endpoint_seconds
-    endpoint = SimpleNamespace(checked=checked, data={"Edge": {"uptime_5m": 99}})
-    feeds = {"endpoint/" + KEY: endpoint}
+    endpoint = SimpleNamespace(checked=now, data={"Edge": {"uptime_5m": 99}})
     snapshot = db.InventorySnapshot(owner="local", name="one", data={}, checked=now - 1)
-
-    def view(at):
-        return insights.combine(
-            "openai",
-            False,
-            MODEL,
-            {"context": 123},
-            snapshot,
-            feeds,
-            {},
-            {},
-            "one",
-            at,
-            CONFIG,
-            False,
-        )
-
-    assert "Endpoints" not in view(now - 1)["stale"]
-    result = view(now)
-    assert result["stale"] == ["Endpoints"]
-    assert result["endpoints"] == endpoint.data
-    assert result["times"]["Endpoints"] == checked
-    assert result["values"]["context"] == 123
+    measured = {"5m": {"requests": 2, "success_pct": 50}}
+    result = insights.combine(
+        "openai",
+        False,
+        MODEL,
+        {"context": 123},
+        snapshot,
+        {"endpoint/" + KEY: endpoint},
+        {},
+        {("one", MODEL): measured},
+        "one",
+        now,
+        CONFIG,
+        False,
+    )
+    assert result["windows"] == measured
+    assert result["values"] == {"context": 123}
+    assert "endpoints" not in result
+    assert "Endpoints" not in result["times"]
 
 
 @pytest.mark.parametrize("has_facts", [True, False])

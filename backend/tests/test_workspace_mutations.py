@@ -146,7 +146,6 @@ async def test_batched_catalog_output_preserves_escaped_ids_and_validates_last_e
             "stale": [],
             "overrides": {},
             "windows": {},
-            "endpoints": {},
             "subscription": False,
         }
         for i in range(INSIGHT_BATCH * 2 + 1)

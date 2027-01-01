@@ -5,6 +5,7 @@ from decimal import Decimal as D
 from types import SimpleNamespace
 
 import pytest
+from catalog_sync import public_models
 from costs import ledger
 from costs.catalog import catalog_pricing
 from costs.pricing import Pricing, conditions, decimal, price_book, usd
@@ -572,7 +573,7 @@ def test_winning_rate_is_independent_of_source_order():
     from costs.rates import rates_for
 
     registry = rate("input", 1, tier="priority", min_context=100)
-    feed = rate("input", 2, source="genai-prices")
+    feed = rate("input", 2, source=public_models.SOURCE, public=True, tier="priority")
     provider = rate("input", 3, source="Provider")
     override = rate("input", 4, source="Override")
     conflict = rate("input", 5, source="Override")

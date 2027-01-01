@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from catalog_sync import public_models
 from catalog_sync.insights import projected_feeds
 from catalog_sync.model_facts import SyncSettings
 from observability.usage import Usage, valid_count
@@ -129,21 +130,23 @@ class Socket:
             and binding.provider == "openai"
             and not binding.subscription
             and self.sync.metadata_public_sync
+            and self.sync.model_catalog_url
         ):
             key = price_id(binding.provider, model)
             if key is None:
                 return info
-            feeds = await projected_feeds(s, set(), {key})
-            public = select_prices(
-                feeds,
-                key,
-                now,
-                self.sync.metadata_price_seconds,
-                reviewed_rates(contract, now),
+            feeds = await projected_feeds(s, {key})
+            feed = feeds.get(public_models.SOURCE)
+            reference = (
+                public_models.lookup(feed.data, key, now, self.sync) if feed else None
             )
-            if public:
-                source = public["source"]
-                info.update(public_prices=public, times={source: feeds[source].checked})
+            if reference and (
+                public := select_prices(reference, now, reviewed_rates(contract, now))
+            ):
+                info.update(
+                    public_prices=public,
+                    times={public_models.SOURCE: reference.price_checked},
+                )
         return info
 
     def _intent(

@@ -24,11 +24,21 @@ If you plan to change access, check **Referenced by** first. Open any listed [mo
 
 Under **Specifications**, check **Context tokens** and any separate input and output limits. For example, a model with a 128,000-token context and an 8,192-token output limit can generate at most 8,192 tokens in one response.
 
-Expand **Public rates** or **Private rates** when available to inspect pricing tiers. To enter negotiated prices, use [Metadata Overrides](./metadata-overrides.mdx). To verify what a past request cost, open its [pricing details](../budgets-and-costs/call-costs-and-pricing-details.mdx).
+Expand **Public rates** to see the unit, context thresholds and service tiers the gateway can use from [AI Model Catalog](https://models.wardnai.dev/). For a Batch job, look for **Tier batch**. **Private rates** shows any negotiated prices you entered in [Metadata Overrides](./metadata-overrides.mdx).
+
+For peak and off-peak pricing, the gateway needs a current rate and a validity period for each variable charge. It stops using that rate when the period ends or the source expires, whichever comes first.
+
+For example, at $0.19 per million input tokens and $1.50 per million output tokens, 10,000 input tokens and 2,000 output tokens cost $0.0049. To verify the rates used for an earlier call, open its [pricing details](../budgets-and-costs/call-costs-and-pricing-details.mdx).
+
+## Check provider support and retirement
+
+Expand **Provider specifications** to see the public listing’s status, canonical ID, capabilities, supported parameters and reasoning levels when available. A parameter can appear here even if the gateway adapter or your account restricts it. Check **Workspace permissions** before using it.
+
+If a provider announces a shutdown, check the date and **Provider recommendations** above the specifications. Confirm that your account can access a replacement and test it in Playground before changing your application or aliases. The gateway keeps your current targets until you change them.
 
 ## Read workspace performance
 
-**Workspace performance** opens on the last **24h**. Switch to **5m** or **1h** to investigate a recent slowdown, or **7d** or **30d** to compare against a longer period. The measurements exclude batch jobs.
+**Workspace performance** opens on the last **24h**. Switch to **5m** or **1h** to investigate a recent slowdown, or **7d** or **30d** to compare against a longer period. These figures come from requests through this workspace. They exclude batch jobs and external provider benchmarks.
 
 ![Sample workspace performance showing 120 successful requests and 95% structured output validity](./images/workspace-performance.png)
 

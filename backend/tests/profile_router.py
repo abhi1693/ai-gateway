@@ -12,6 +12,8 @@ from contextlib import asynccontextmanager
 
 import httpx
 from api import console
+from catalog_sync import public_models
+from catalog_sync.model_facts import SyncSettings
 from config.settings import MonitoringSettings
 from identity.token_policy import Policy, describe
 from observability import monitoring, telemetry
@@ -122,10 +124,13 @@ async def test_profile(storage, monkeypatch):
         # A large unrelated shared feed should have little impact on a small alias.
         s.add(
             db.PublicFeed(
-                key="openrouter",
+                key=public_models.SOURCE,
                 checked=int(time.time()),
                 data={
-                    "openai/m": {"intelligence_index": 50},
+                    public_models.INDEX: {
+                        "origin": SyncSettings().model_catalog_url,
+                        "sources": {},
+                    },
                     **{
                         f"other/{i}": {"context": 8192, "padding": "x" * 160}
                         for i in range(20000)
@@ -160,7 +165,10 @@ async def test_profile(storage, monkeypatch):
                 ("FOR UPDATE" in statement and "workspace" in statement)
                 or "lock_settlement(" in statement
                 or "settle_request(" in statement
-                or ("register_request(" in statement and parameters["started"] is None)
+                or (
+                    "register_request(" in statement
+                    and parameters.get("started") is None
+                )
             ):
                 lock_queries.append(duration_ms)
 

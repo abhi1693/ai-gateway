@@ -12,6 +12,8 @@ import {
 } from "@/ui/organisms/detail";
 import { imageSummary } from "@/lib/image-features";
 import { display, usd, fields } from "./specifications";
+import { ProviderSpecifications } from "./provider-specifications";
+import { RetirementNotice } from "@/features/registry/retirement-notice";
 
 import { date } from "@/ui/date";
 
@@ -88,11 +90,10 @@ export function ModelInsights({
   const [period, setPeriod] = useState("24h");
   const stats = info?.windows[period];
   const items = info ? specifications(info) : [];
-  const endpoints = Object.entries(info?.endpoints ?? {});
   const updated = Object.entries(info?.times ?? {});
   const renderDetails = () => {
     if (items.length) return <DetailList items={items} />;
-    return !info?.public_prices ? (
+    return !info?.public_prices && !info?.catalog ? (
       <p className="detail-note">No specifications reported for this model.</p>
     ) : null;
   };
@@ -114,7 +115,9 @@ export function ModelInsights({
             Stale data from {info.stale.join(", ")}.
           </p>
         ) : null}
+        {info?.catalog && <RetirementNotice listing={info.catalog} />}
         {renderDetails()}
+        {info?.catalog && <ProviderSpecifications listing={info.catalog} />}
         {info?.public_prices && (
           <Disclosure
             className="detail-more"
@@ -141,36 +144,6 @@ export function ModelInsights({
             Last updated ·{" "}
             {updated.map(([source, at]) => source + " " + date(at)).join(" · ")}
           </small>
-        )}
-        {endpoints.length > 0 && (
-          <Disclosure
-            className="detail-more"
-            summary={<>OpenRouter endpoint comparisons · {endpoints.length}</>}
-          >
-            <p className="detail-note">
-              External observations over 30 minutes. These rates apply through
-              OpenRouter.
-            </p>
-            {endpoints.map(([name, v]) => (
-              <section key={name}>
-                <h3>{name}</h3>
-                <DetailList
-                  items={[
-                    [
-                      "Input / output per 1M",
-                      usd(v.input_usd) + " / " + usd(v.output_usd),
-                    ],
-                    ["Uptime", display(v.uptime_30m, "%")],
-                    ["Median latency", display(v.latency_p50, " s")],
-                    [
-                      "Median throughput",
-                      display(v.throughput_p50, " tokens/s"),
-                    ],
-                  ]}
-                />
-              </section>
-            ))}
-          </Disclosure>
         )}
       </DetailSection>
       <DetailSection

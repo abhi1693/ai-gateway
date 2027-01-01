@@ -5,6 +5,8 @@ const {
   local,
   models,
   accountInventory,
+  publicListing,
+  publishedPrices,
 } = require("./catalog-data.ts");
 const { choose } = require("./combobox.cjs");
 const { oauthAccount } = require("./app-data.ts");
@@ -32,6 +34,67 @@ function result(page, name) {
     .getByRole("row")
     .filter({ has: page.getByRole("link", { name, exact: true }) });
 }
+
+test("published specifications refresh catalog prices and retirement without changing availability", async ({
+  page,
+  app,
+}) => {
+  const data = structuredClone(catalog);
+  const dialog = data.models.find((model) => model.id === "dialog");
+  Object.assign(dialog.offerings[0], {
+    catalog: publicListing,
+    public_prices: publishedPrices,
+  });
+  await page.route(accountCatalog, (route) => route.fulfill({ json: data }));
+  await app.open("/models");
+  const row = result(page, "Dialog");
+  await expect(row).toContainText("1 enabled");
+  await expect(row).toContainText("$0.19 / $1.50");
+  await row.getByRole("link", { name: "Dialog", exact: true }).click();
+  await expect(page.getByText(/Scheduled shutdown.*2031/)).toBeVisible();
+  await expect(page.getByText("dialog-next", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Pricing · AI Model Catalog" }),
+  ).toBeVisible();
+  await expect(page.getByText(/\$0\.19 .*1M tokens/)).toBeVisible();
+  await page.getByText("Provider specifications", { exact: true }).click();
+  await expect(
+    page.getByText("temperature, max_completion_tokens"),
+  ).toBeVisible();
+});
+
+test("the table distinguishes past shutdowns from future ones and flat from tiered prices", async ({
+  page,
+  app,
+}) => {
+  const data = structuredClone(catalog);
+  const vector = data.models.find((model) => model.id === "vector")
+    .offerings[0];
+  vector.public_prices = {
+    ...publishedPrices,
+    operation: "embedding",
+    rates: [
+      { direction: "input", usd: 1, max_context: 5000 },
+      { direction: "input", usd: 2, min_context: 5001 },
+    ],
+  };
+  const motion = data.models.find((model) => model.id === "motion")
+    .offerings[0];
+  motion.catalog = {
+    ...publicListing,
+    status: "retired",
+    retirement: "2025-01-15",
+    replacements: [],
+  };
+  await page.route(accountCatalog, (route) => route.fulfill({ json: data }));
+  await app.open("/models");
+  await expect(result(page, "Motion")).toContainText("Retired");
+  await expect(result(page, "Vector")).toContainText("Tiered rates");
+  await result(page, "Motion")
+    .getByRole("link", { name: "Motion", exact: true })
+    .click();
+  await expect(page.getByText("Retired · Jan 15, 2025")).toBeVisible();
+});
 
 test("a stale inventory is hidden until both catalog revisions agree", async ({
   page,

@@ -171,9 +171,6 @@ function models(data) {
           times: { Provider: now, Registry: now },
           stale: [],
           overrides: {},
-          endpoints: {
-            "External comparison": { latency_p50: 0.25, uptime_30m: 99.8 },
-          },
           windows: {
             "24h": {
               requests: 40,
@@ -199,10 +196,10 @@ function models(data) {
           "openai/gpt-oss-120b": {
             subscription: false,
             values: { request_usd: 0.003 },
-            sources: { request_usd: "genai-prices" },
-            times: { "genai-prices": now },
+            sources: { request_usd: "AI Model Catalog" },
+            times: { "AI Model Catalog": now },
             public_prices: {
-              source: "genai-prices",
+              source: "AI Model Catalog",
               expires: now + 21600,
               rates: [
                 { direction: "input", usd: 1, max_context: 5000 },
@@ -215,7 +212,6 @@ function models(data) {
             },
             overrides: {},
             stale: [],
-            endpoints: {},
             windows: {},
           },
         },
@@ -229,7 +225,6 @@ function models(data) {
             times: { Provider: now },
             overrides: {},
             stale: [],
-            endpoints: {},
             windows: {},
           },
         },
@@ -1118,7 +1113,7 @@ async function capture(browser, width, height) {
   await p.getByText("No requests recorded in this window.").waitFor();
   await go(modelUrl("east", "openai/gpt-oss-120b"));
   await text("Request fee").waitFor();
-  await text("Public rates · genai-prices").click();
+  await text("Public rates · AI Model Catalog").click();
   await text("≤ 5000 input tokens").first().waitFor();
   await text("≥ 5001 input tokens").first().waitFor();
   await snap("model-public-prices", text("Tier priority"));

@@ -180,11 +180,16 @@
   border-bottom: 1px solid var(--line);
 }
 .catalog-retirement {
-  padding: var(--space-3) var(--catalog-space);
+  padding: var(--space-3) var(--catalog-space, var(--space-3));
   font-size: var(--support);
   background: color-mix(in srgb, var(--warning) 9%, var(--paper));
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
+}
+.detail-section .catalog-retirement {
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 .catalog-retirement > div {
   display: flex;

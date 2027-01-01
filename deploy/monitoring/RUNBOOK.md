@@ -14,7 +14,11 @@ Check `docker compose logs worker`, database connectivity, schema version, clean
 
 ## Public catalogs
 
-Check worker connectivity, upstream response status, the configured feed schedule and recent successful refreshes. The example warns after two missed intervals. Inspect `ai_gateway_feed_age_ratio` by `feed` for OpenRouter, genai-prices, LiteLLM, models.dev, llm-prices and each Portkey file. A ratio of 1 means the refresh interval elapsed. Compare `METADATA_PRICE_SECONDS` on the worker and router if prices appear stale. Leave intentionally disabled public sync disabled. Avoid sending private model names or connection URLs to a public feed.
+Inspect `ai_gateway_feed_age_ratio{feed="AI Model Catalog"}`. A ratio of 1 means the regular index interval elapsed. The example warns after two missed intervals. The series is absent when catalog sync is disabled.
+
+Check worker logs for `Catalog refresh failed`. Confirm the worker can reach `/v1/index.json`, `/v1/changes` and the provider files on the configured HTTPS origin. HTTP 429 pauses requests for the server’s `Retry-After` interval. A digest mismatch can happen during publication. The worker keeps the prior snapshot and retries from the index. Keep private names, connection URLs and credentials out of these checks.
+
+The metric tracks successful index polls, including `304` responses. A compact change check cannot renew the snapshot. For a missing rate, inspect `sources[].stale` and `sources[].checked_at` in the index, then check `pricing_status`, `valid_until`, retirement and any correction expiry on the exact provider listing. Compare [sync settings](../../catalog/README.md#sync-public-model-data) on the worker and router.
 
 ## Database connections
 

@@ -111,7 +111,10 @@ def _provider_rates(
 
 
 def price_book(
-    contract: Contract | None, insight: dict[str, Any], at: float
+    contract: Contract | None,
+    insight: dict[str, Any],
+    at: float,
+    operation: str | None = None,
 ) -> list[Rate]:
     """Keep a small, immutable copy. Stale/missing metadata grants no rate."""
     rows = [
@@ -124,10 +127,20 @@ def price_book(
         public
         and at < public["expires"]
         and public["source"] not in insight.get("stale", ())
+        and (
+            not operation
+            or not public.get("operation")
+            or public["operation"] == operation
+        )
     ):
         source = public["source"]
         for r in public["rates"]:
-            snapshot = {**r, "source": source, "checked": insight["times"][source]}
+            snapshot = {
+                **r,
+                "source": source,
+                "checked": insight["times"][source],
+                "public": True,
+            }
             if r.get("tier"):
                 snapshot["variant"] = True
             rows.append(snapshot)
@@ -219,8 +232,8 @@ def valid_private_rates(prices: Iterable[Price]) -> bool:
     return not any(_conflict(a, b) for a, b in combinations(rows, 2))
 
 
-# Synced feeds rank between reviewed registry prices and OpenRouter.
-_SOURCE_PRIORITY = {"Registry": 0, "OpenRouter": 2, "Provider": 3, "Override": 4}
+# Catalog rates rank above reviewed prices, below account-specific evidence.
+_SOURCE_PRIORITY = {"Registry": 0, "Provider": 2, "Override": 3}
 
 
 def rates_for(
@@ -229,18 +242,18 @@ def rates_for(
     """A more specific selector wins within a source. Fail closed on ambiguity."""
     rates: Prices = {}
     order: dict[tuple[str, str], tuple[int, int]] = {}
-    # A published tier replaces a whole unit's schedule. If the provider
-    # omits a long-context price, don't silently apply the standard tier.
-    replaced = {
-        (r["source"], r["medium"], r["direction"])
-        for r in rows
-        if r.get("variant") and r.get("tier") == options.get("tier")
-    }
+    # A public service tier is a complete schedule. Never substitute standard
+    # charges for missing units or an unpublished priority tier.
+    requested = options.get("tier")
     for r in rows:
         if not applies(r, day, inputs, options):
             continue
         key = (r["medium"], r["direction"])
-        if not r.get("variant") and (r["source"], *key) in replaced:
+        if (
+            r.get("public")
+            and not r.get("tier")
+            and requested not in (None, "auto", "default", "standard")
+        ):
             continue
         weight = (_SOURCE_PRIORITY.get(r["source"], 1), specificity(r))
         previous = order.get(key)

@@ -11,11 +11,10 @@ import metadata_worker as worker
 import pytest
 from api import console
 from catalog_sync.model_facts import GROK_FEED, GROK_STABLE
-from config.settings import OPENAI_BASE
 from identity.token_policy import Policy
 from sqlmodel.ext.asyncio.session import AsyncSession
 from storage import database as db
-from test_metadata import CONFIG, KEY, MODEL
+from test_metadata import CONFIG
 from test_routing import seed
 
 
@@ -81,11 +80,9 @@ async def test_grok_version_feed_is_requested_only_when_needed_and_bounded(stora
     now = int(time.time())
     settings = CONFIG.model_copy(update={"grok_client_version": ""})
     async with storage.connect() as conn:
-        feeds = await worker._due_feeds(conn, now, settings)
-        assert (GROK_FEED, GROK_STABLE, worker.grok_version) in feeds
+        assert await worker._grok_due(conn, now, settings)
         pinned = settings.model_copy(update={"grok_client_version": "1.2.3"})
-        jobs = await worker._due_feeds(conn, now, pinned)
-        assert GROK_FEED not in [key for key, _, _ in jobs]
+        assert not await worker._grok_due(conn, now, pinned)
 
     data = iter([b" 1.2.3\n", b"a" * 65])
 
@@ -94,47 +91,34 @@ async def test_grok_version_feed_is_requested_only_when_needed_and_bounded(stora
         return httpx.Response(200, content=next(data))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-        assert await worker.download(client, GROK_STABLE) == "1.2.3"
+        assert await worker.grok_release(client) == {"version": "1.2.3"}
         with pytest.raises(ValueError, match="oversized feed"):
-            await worker.download(client, GROK_STABLE)
+            await worker.grok_release(client)
 
 
-async def test_endpoint_updates_keep_last_good_snapshot_when_payload_has_no_object(
-    storage, caplog
-):
-    now = int(time.time())
-    await worker.save(storage, "openrouter", {KEY: {"context": 500}}, now)
-    prior = {"service": {"uptime_5m": 99}}
-    endpoint = "endpoint/" + KEY
-    await worker.save(storage, endpoint, prior, now - 10000)
+async def test_release_check_is_independent_of_public_rate_errors(storage, caplog):
     async with AsyncSession(storage) as session, session.begin():
         workspace = await session.get(db.Workspace, "local")
-        workspace.config = {
-            **workspace.config,
-            "providers": {"api": {"provider_id": "openai", "base_url": OPENAI_BASE}},
-        }
-        session.add(
-            db.InventorySnapshot(
-                owner="local",
-                name="api",
-                checked=now,
-                data={"models": {MODEL: "listed", "private": "listed"}},
-            )
-        )
-    assert await worker.pending(storage, now, CONFIG) == [KEY]
+        workspace.config = {**workspace.config, "providers": {"work": {"oauth": "xai"}}}
+    calls = []
 
-    def invalid(request):
-        assert request.url.path.endswith("/" + KEY + "/endpoints")
-        return httpx.Response(200, json={"data": ["private details"]})
+    def send(request):
+        calls.append(str(request.url))
+        if str(request.url) == GROK_STABLE:
+            return httpx.Response(200, content=b"1.2.3")
+        return httpx.Response(503, content=b"private details")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(invalid)) as client:
-        await worker._Refresh(storage, client, CONFIG, now, {}).refresh_endpoints()
-    assert "TypeError" in caplog.text
-    assert "private details" not in caplog.text
+    await worker.sync(
+        storage,
+        CONFIG.model_copy(update={"grok_client_version": ""}),
+        httpx.MockTransport(send),
+    )
+    assert set(calls) == {CONFIG.model_catalog_url + "/v1/index.json", GROK_STABLE}
+    assert "HTTP 503" in caplog.text and "private details" not in caplog.text
     async with AsyncSession(storage) as session:
-        latest = await session.get(db.PublicFeed, endpoint)
-        assert latest.data == prior
-        assert latest.checked == now - 10000
+        assert (await session.get(db.PublicFeed, GROK_FEED)).data == {
+            "version": "1.2.3"
+        }
 
 
 async def test_worker_reports_interrupted_inference_once(storage, caplog):

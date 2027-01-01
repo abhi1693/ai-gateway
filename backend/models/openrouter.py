@@ -29,6 +29,15 @@ class OpenRouterModel(Model):
         top = row.get("top_provider")
         if isinstance(top, dict) and type(top.get("max_completion_tokens")) is int:
             info.setdefault("output", top["max_completion_tokens"])
+        benchmarks = row.get("benchmarks")
+        scores = (
+            benchmarks.get("artificial_analysis")
+            if isinstance(benchmarks, dict)
+            else None
+        )
+        if isinstance(scores, dict):
+            for key in ("intelligence_index", "decision_index", "coding_agent_index"):
+                info[key] = number(scores.get(key))
         prices = row.get("pricing")
         if isinstance(prices, dict):
             # A model may publish zero token prices and bill per request.
