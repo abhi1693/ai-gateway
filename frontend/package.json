@@ -17,7 +17,7 @@
     "test:workspace": "playwright test"
   },
   "dependencies": {
-    "@assistant-ui/react": "0.16.0",
+    "@assistant-ui/react": "0.16.1",
     "@assistant-ui/react-markdown": "0.14.31",
     "@clerk/shared": "4.55.0",
     "@lobehub/icons-static-svg": "1.107.0",
